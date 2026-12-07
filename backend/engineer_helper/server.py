@@ -1,0 +1,213 @@
+import argparse
+import base64
+import json
+import logging
+import os
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+from mimetypes import guess_type
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
+from urllib.parse import urlsplit
+
+import requests
+from PIL import Image, ImageOps
+
+from .pipeline import analyze_image, configure_runtime
+from .qwen import MODEL
+from .vision import TASK_SIZES
+
+
+MAX_UPLOAD_BYTES = 16 * 1024 * 1024
+MAX_IMAGE_PIXELS = 60_000_000
+IMAGE_TYPES = {"image/png": "PNG", "image/jpeg": "JPEG"}
+STATIC_ASSETS = {
+    "/": "index.html",
+    "/index.html": "index.html",
+    "/app.js": "app.js",
+    "/style.css": "style.css",
+    "/demo/card.json": "demo/card.json",
+    "/demo/shaft.svg": "demo/shaft.svg",
+}
+
+
+def save_upload(data, content_type, path):
+    try:
+        with Image.open(
+            BytesIO(data), formats=[IMAGE_TYPES[content_type]]
+        ) as source:
+            if source.width * source.height > MAX_IMAGE_PIXELS:
+                raise ValueError("Лист должен содержать не более 60 Мп.")
+            image = ImageOps.exif_transpose(source).convert("RGB")
+            image.save(path)
+    except (OSError, Image.DecompressionBombError) as error:
+        raise ValueError(
+            "Проверьте, что файл открывается как PNG или JPEG."
+        ) from error
+
+
+class AnalysisServer(ThreadingHTTPServer):
+    def __init__(self, address, settings):
+        super().__init__(address, DrawingHandler)
+        self.settings = settings
+        self.analysis_lock = Lock()
+
+    def configuration(self):
+        weights = [self.settings.weights / f"{name}.pt" for name in TASK_SIZES]
+        if self.settings.scene_weights:
+            weights.append(self.settings.scene_weights)
+        missing = [path.name for path in weights if not path.is_file()]
+        has_key = bool(os.getenv("QWEN_API_KEY", "").strip())
+        return {
+            "available": has_key and not missing,
+            "has_key": has_key,
+            "missing_weights": missing,
+            "model": os.getenv("QWEN_MODEL", MODEL),
+        }
+
+    def analyze(self, data, content_type):
+        settings = self.settings
+        with TemporaryDirectory(prefix="engineer-helper-") as temporary:
+            path = Path(temporary) / "drawing.png"
+            save_upload(data, content_type, path)
+            _, result = analyze_image(
+                path, settings.weights, settings.device, settings.scene_weights
+            )
+            preview = base64.b64encode(path.read_bytes()).decode("ascii")
+        keys = (
+            "card",
+            "regions",
+            "size",
+            "stock_check",
+            "machine_hints",
+            "model",
+        )
+        return {
+            **{key: result[key] for key in keys},
+            "image": f"data:image/png;base64,{preview}",
+        }
+
+
+class DrawingHandler(BaseHTTPRequestHandler):
+    def send_body(self, status, content_type, body):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_json(self, status, payload):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_body(status, "application/json; charset=utf-8", body)
+
+    def do_GET(self):
+        route = urlsplit(self.path).path
+        if route == "/api/status":
+            self.send_json(HTTPStatus.OK, self.server.configuration())
+            return
+        asset = STATIC_ASSETS.get(route)
+        if asset is None:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        path = self.server.settings.client_dir / asset
+        try:
+            body = path.read_bytes()
+        except FileNotFoundError:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        content_type = guess_type(path)[0] or "application/octet-stream"
+        self.send_body(HTTPStatus.OK, content_type, body)
+
+    def do_POST(self):
+        if urlsplit(self.path).path != "/api/analyze":
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        content_type = self.headers.get_content_type()
+        length = self.headers.get("Content-Length", "")
+        if content_type not in IMAGE_TYPES:
+            self.send_json(
+                HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                {"error": "Загрузите PNG или JPEG."},
+            )
+            return
+        if len(length) > 10 or not length.isascii() or not length.isdecimal():
+            self.send_json(
+                HTTPStatus.BAD_REQUEST, {"error": "Укажите размер файла."}
+            )
+            return
+        length = int(length)
+        if length == 0 or length > MAX_UPLOAD_BYTES:
+            self.send_json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                {"error": "Размер файла должен быть от 1 байта до 16 МБ."},
+            )
+            return
+        if not self.server.configuration()["available"]:
+            self.send_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"error": "Настройте ключ Qwen и веса YOLO на сервере."},
+            )
+            return
+        if not self.server.analysis_lock.acquire(blocking=False):
+            self.send_json(
+                HTTPStatus.CONFLICT,
+                {"error": "Сервер уже обрабатывает один лист."},
+            )
+            return
+        try:
+            self.connection.settimeout(30)
+            data = self.rfile.read(length)
+            if len(data) != length:
+                raise ValueError("Загрузка файла прервалась.")
+            self.connection.settimeout(None)
+            result = self.server.analyze(data, content_type)
+        except ValueError as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except (OSError, RuntimeError, requests.RequestException) as error:
+            logging.error("Drawing analysis failed: %s", type(error).__name__)
+            self.send_json(
+                HTTPStatus.BAD_GATEWAY,
+                {
+                    "error": "Анализ завершился ошибкой. Проверьте устройство YOLO и подключение к API Qwen."
+                },
+            )
+        else:
+            self.send_json(HTTPStatus.OK, result)
+        finally:
+            self.server.analysis_lock.release()
+
+
+def main():
+    root = Path.cwd()
+    parser = argparse.ArgumentParser(
+        description="Run the local drawing prototype."
+    )
+    parser.add_argument("--client-dir", type=Path, default=root / "client")
+    parser.add_argument("--env-file", type=Path)
+    parser.add_argument("--weights", type=Path, default=root / "weights")
+    parser.add_argument("--scene-weights", type=Path)
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--port", type=int, default=8765)
+    settings = parser.parse_args()
+    if not (settings.client_dir / "index.html").is_file():
+        parser.error(
+            "Запустите из корня репозитория или укажите --client-dir."
+        )
+    configure_runtime(root, settings.env_file)
+    with AnalysisServer(("127.0.0.1", settings.port), settings) as server:
+        print(
+            f"EngineerHelper · http://127.0.0.1:{server.server_port}",
+            flush=True,
+        )
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

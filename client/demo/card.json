@@ -1,0 +1,64 @@
+{
+  "image": "./demo/shaft.svg",
+  "size": [980, 690],
+  "regions": {
+    "title": {"box": [577, 603, 856, 635], "class": "title_block"},
+    "stock": {"box": [586, 635, 814, 656], "class": "title_cell"},
+    "scale": {"box": [871, 604, 921, 629], "class": "title_cell"},
+    "d1": {"box": [464, 129, 510, 153], "class": "dimension"},
+    "d2": {"box": [130, 288, 153, 354], "class": "dimension"},
+    "d3": {"box": [463, 297, 492, 344], "class": "dimension"},
+    "d4": {"box": [817, 287, 841, 355], "class": "dimension"},
+    "d5": {"box": [255, 446, 296, 470], "class": "dimension"},
+    "d6": {"box": [471, 446, 511, 470], "class": "dimension"},
+    "d7": {"box": [684, 446, 724, 470], "class": "dimension"},
+    "req1": {"box": [85, 527, 317, 552], "class": "tech_requirement"},
+    "req2": {"box": [85, 555, 466, 580], "class": "tech_requirement"},
+    "ra1": {"box": [788, 111, 887, 146], "class": "general_roughness"},
+    "ra2": {"box": [364, 205, 451, 237], "class": "roughness_mark"}
+  },
+  "card": {
+    "document_type": "part_drawing",
+    "title": {
+      "name": {"raw": "Ступенчатый вал", "region": "title"},
+      "material_grade": {"raw": "Сталь 45", "region": "title"},
+      "material_standard": {"raw": "ГОСТ 1050-88", "region": "title"},
+      "scale": {"raw": "1:1", "region": "scale"}
+    },
+    "stock": {"raw": "45-В ГОСТ 2590-88", "form": "round", "region": "stock"},
+    "dimensions": [
+      {"raw": "116", "feature": "Общая длина вала", "kind": "size", "region": "d1"},
+      {"raw": "⌀28h7", "feature": "Диаметр левой шейки", "kind": "external_diameter", "region": "d2"},
+      {"raw": "⌀48", "feature": "Наружный диаметр средней ступени", "kind": "external_diameter", "region": "d3"},
+      {"raw": "⌀32h7", "feature": "Диаметр правой шейки", "kind": "external_diameter", "region": "d4"},
+      {"raw": "28", "feature": "Длина левой шейки", "kind": "size", "region": "d5"},
+      {"raw": "62", "feature": "Длина средней ступени", "kind": "size", "region": "d6"},
+      {"raw": "26", "feature": "Длина правой шейки", "kind": "size", "region": "d7"}
+    ],
+    "geometric_tolerances": [],
+    "requirements": [
+      {"raw": "Неуказанные фаски 1×45°.", "region": "req1"},
+      {"raw": "Неуказанные предельные отклонения ±IT14/2.", "region": "req2"}
+    ],
+    "roughness": [
+      {"raw": "Ra 3,2", "region": "ra1"},
+      {"raw": "Ra 1,6", "region": "ra2"}
+    ],
+    "operations": [
+      {"kind": "turning", "reason": "Обработка наружных ступеней и торцов.", "region": "d3"},
+      {"kind": "inspection", "reason": "Контроль диаметров шеек с полем допуска h7.", "region": "d2"}
+    ],
+    "review": ["Проверить фактический диаметр заготовки и припуск."]
+  },
+  "stock_check": {
+    "status": "nominal_conflict",
+    "stock_mm": 45,
+    "finished_mm": 48,
+    "evidence": ["stock", "d3"],
+    "message": "Заготовка ⌀45 меньше наружной ступени ⌀48. Уточните диаметр заготовки."
+  },
+  "machine_hints": [
+    {"operation": "Наружное точение", "candidate": "Токарный станок или токарный центр", "reason": "Обработка наружных ступеней и торцов.", "checks": "Рабочий диаметр, закрепление и достижимая точность.", "region": "d3"},
+    {"operation": "Контроль", "candidate": "Измерительный пост", "reason": "Контроль диаметров шеек с полем допуска h7.", "checks": "Выбор средства измерений и базирования.", "region": "d2"}
+  ]
+}

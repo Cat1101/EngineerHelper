@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "engineer-helper"
+version = "0.1.0.dev0"
+description = "EngineerHelper drawing analysis prototype"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24,<3",
+    "opencv-python>=4.8,<5",
+    "Pillow>=11,<14",
+    "requests>=2.28,<3",
+    "torch>=2.0",
+    "ultralytics==8.4.228",
+]
+
+[project.optional-dependencies]
+archived-scans = ["onnxruntime>=1.17,<2"]
+dev = ["ruff>=0.15,<1"]
+
+[project.scripts]
+engineer-helper = "engineer_helper.server:main"
+engineer-analyze = "engineer_helper.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["backend"]
+
+[tool.setuptools.package-data]
+engineer_helper = ["page.html", "skills/qwen-scan-dimensions/*.md", "skills/qwen-scan-dimensions/references/*.md"]
+
+[tool.ruff]
+line-length = 79
+target-version = "py310"
