@@ -18,19 +18,22 @@ from engineer_helper.server import AnalysisServer, save_upload
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class DemoCardTest(unittest.TestCase):
-    def test_demo_matches_stock_rule_and_regions(self):
-        fixture_path = ROOT / "client" / "demo" / "card.json"
-        demo = json.loads(fixture_path.read_text(encoding="utf-8"))
-        self.assertTrue((ROOT / "client" / demo["image"]).is_file())
-        result = round_stock_check(demo["card"])
-        for field in ("status", "stock_mm", "finished_mm", "evidence"):
-            self.assertEqual(result[field], demo["stock_check"][field])
-        width, height = demo["size"]
-        for region in demo["regions"].values():
-            left, top, right, bottom = region["box"]
-            self.assertTrue(0 <= left < right <= width)
-            self.assertTrue(0 <= top < bottom <= height)
+class DrawingTest(unittest.TestCase):
+    def test_round_stock_must_cover_outer_diameter(self):
+        card = {
+            "document_type": "part_drawing",
+            "stock": {
+                "raw": "45-В ГОСТ 2590-88",
+                "form": "round",
+                "region": "stock",
+            },
+            "dimensions": [
+                {"raw": "⌀48", "kind": "external_diameter", "region": "outer"}
+            ],
+        }
+        result = round_stock_check(card)
+        self.assertEqual(result["status"], "nominal_conflict")
+        self.assertEqual(result["evidence"], ["stock", "outer"])
 
     def test_upload_must_match_declared_image_type(self):
         data = BytesIO()
@@ -59,12 +62,19 @@ class LocalApiTest(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.address = f"http://127.0.0.1:{self.server.server_port}"
 
-    def test_home_and_demo_are_served(self):
+    def test_home_starts_with_an_empty_upload_screen(self):
         with urlopen(self.address, timeout=5) as response:
-            self.assertIn(b"EngineerHelper", response.read())
-        with urlopen(f"{self.address}/demo/card.json", timeout=5) as response:
-            result = json.load(response)
-        self.assertEqual(result["stock_check"]["status"], "nominal_conflict")
+            home = response.read().decode("utf-8")
+        self.assertIn('id="upload-button"', home)
+        self.assertIn('id="workspace" hidden', home)
+        self.assertNotIn("demo-button", home)
+        with urlopen(f"{self.address}/card-editor.js", timeout=5) as response:
+            self.assertEqual(
+                response.headers.get_content_type(), "text/javascript"
+            )
+        with self.assertRaises(HTTPError) as error:
+            urlopen(f"{self.address}/demo/shaft.svg", timeout=5)
+        self.assertEqual(error.exception.code, 404)
 
     def test_upload_routes_to_analysis_and_rejects_text(self):
         request = Request(
@@ -92,3 +102,51 @@ class LocalApiTest(unittest.TestCase):
         with self.assertRaises(HTTPError) as error:
             urlopen(request, timeout=5)
         self.assertEqual(error.exception.code, 415)
+
+    def test_checks_accept_dimensions_entered_without_a_yolo_region(self):
+        card = {
+            "document_type": "part_drawing",
+            "title": dict.fromkeys(
+                (
+                    "name",
+                    "designation",
+                    "material_grade",
+                    "material_standard",
+                    "scale",
+                    "mass",
+                )
+            ),
+            "stock": {"raw": "15", "form": "round", "region": ""},
+            "dimensions": [
+                {
+                    "raw": "⌀16,2",
+                    "feature": "Ступень вала",
+                    "kind": "external_diameter",
+                    "region": "",
+                    "source": "engineer",
+                }
+            ],
+            "requirements": [],
+            "operations": [],
+            "review": [],
+        }
+        request = Request(
+            f"{self.address}/api/checks",
+            data=json.dumps({"card": card, "regions": {}}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urlopen(request, timeout=5) as response:
+            result = json.load(response)
+        self.assertEqual(result["stock_check"]["status"], "nominal_conflict")
+        self.assertEqual(result["stock_check"]["finished_mm"], 16.2)
+        self.assertIn("⌀16,2", result["stock_check"]["message"])
+
+    def test_checks_reject_malformed_card(self):
+        request = Request(
+            f"{self.address}/api/checks",
+            data=b'{"card": [], "regions": {}}',
+            headers={"Content-Type": "application/json"},
+        )
+        with self.assertRaises(HTTPError) as error:
+            urlopen(request, timeout=5)
+        self.assertEqual(error.exception.code, 400)

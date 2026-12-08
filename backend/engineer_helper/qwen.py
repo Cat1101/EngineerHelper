@@ -132,14 +132,16 @@ def parse_response(content):
     return json.loads(match[1] if match else text)
 
 
-def evidence(value, drawing, field):
+def evidence(value, regions, field, allow_unlinked):
     if not isinstance(value, dict) or not isinstance(value.get("raw"), str):
         raise ValueError(f"Ожидалось поле raw в {field}")
-    if value.get("region") not in drawing.regions or not value["raw"].strip():
+    region = value.get("region")
+    linked = region in regions or (allow_unlinked and region == "")
+    if not linked or not value["raw"].strip():
         raise ValueError(f"Пустое значение или неизвестная область в {field}")
 
 
-def validate(card, drawing):
+def validate(card, regions, *, allow_unlinked=False):
     if not isinstance(card, dict):
         raise ValueError("Карточка должна быть объектом JSON")
     if card["document_type"] not in (
@@ -151,10 +153,10 @@ def validate(card, drawing):
     for name in TITLE_FIELDS:
         item = card["title"][name]
         if item is not None:
-            evidence(item, drawing, name)
+            evidence(item, regions, name, allow_unlinked)
     stock = card["stock"]
     if stock is not None:
-        evidence(stock, drawing, "stock")
+        evidence(stock, regions, "stock", allow_unlinked)
         if stock["form"] not in (
             "round",
             "sheet",
@@ -167,7 +169,7 @@ def validate(card, drawing):
         if not isinstance(card[name], list):
             raise ValueError(f"{name} должен быть списком")
     for item in card["dimensions"]:
-        evidence(item, drawing, "dimensions")
+        evidence(item, regions, "dimensions", allow_unlinked)
         if item["kind"] not in (
             "external_diameter",
             "hole_diameter",
@@ -179,11 +181,11 @@ def validate(card, drawing):
         if not isinstance(item["feature"], str):
             raise ValueError("Ожидалось описание элемента для размера")
     for item in card["requirements"]:
-        evidence(item, drawing, "requirements")
+        evidence(item, regions, "requirements", allow_unlinked)
     for item in card["operations"]:
         if item["kind"] not in OPERATION_OPTIONS:
             raise ValueError("Неизвестная операция")
-        if item["region"] not in drawing.regions or not isinstance(
+        if item["region"] not in regions or not isinstance(
             item["reason"], str
         ):
             raise ValueError(
@@ -695,7 +697,8 @@ class QwenClient:
                     messages, structured=True, max_tokens=2400
                 )
                 card = validate(
-                    parse_response(answer.get("content") or ""), drawing
+                    parse_response(answer.get("content") or ""),
+                    drawing.regions,
                 )
                 if not any(card["title"].values()) and not card["dimensions"]:
                     raise ValueError(

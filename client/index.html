@@ -13,7 +13,7 @@
       <a class="brand" href="./" aria-label="EngineerHelper, главная">
         <span class="brand-mark" aria-hidden="true">EH</span> EngineerHelper
       </a>
-      <span class="connection" id="connection">Режим демонстрации</span>
+      <span class="connection" id="connection">Подключение к серверу…</span>
     </div>
   </header>
 
@@ -21,22 +21,22 @@
     <div class="heading">
       <div>
         <h1 id="drawing-name">Разбор чертежа</h1>
-        <p id="drawing-meta">Чертёж детали</p>
+        <p id="drawing-meta">Загрузите PNG или JPEG до 16 МБ.</p>
       </div>
       <div class="actions">
-        <button id="demo-button" type="button" class="button">Демо-лист</button>
+        <button id="resume" type="button" class="button" hidden>Открыть черновик</button>
         <button id="upload-button" type="button" class="button primary">Открыть чертёж</button>
         <input id="upload" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
       </div>
     </div>
     <p id="notice" class="notice" role="status" hidden></p>
 
-    <div class="workspace">
+    <div class="workspace" id="workspace" hidden>
       <section class="panel drawing-panel" aria-labelledby="drawing-panel-title">
         <div class="panel-header">
           <div>
             <h2 id="drawing-panel-title">Чертёж</h2>
-            <p id="file-name">Лист 1</p>
+            <p id="file-name"></p>
           </div>
           <div class="zoom-controls" aria-label="Масштаб просмотра">
             <button type="button" id="zoom-out" aria-label="Уменьшить">−</button>
@@ -45,29 +45,47 @@
           </div>
         </div>
         <div class="viewport" id="viewport" tabindex="0" aria-label="Изображение чертежа с прокруткой">
-          <figure class="sheet" id="sheet" hidden>
+          <figure class="sheet" id="sheet">
             <img id="sheet-image" alt="Рабочий чертёж детали">
             <div class="selection" id="selection" aria-hidden="true" hidden></div>
           </figure>
         </div>
-        <p class="sheet-caption" id="sheet-caption">Выберите запись в карточке, чтобы увидеть её на листе.</p>
+        <p class="sheet-caption" id="sheet-caption" hidden></p>
       </section>
 
       <section class="panel card-panel" aria-labelledby="card-panel-title">
         <div class="panel-header">
           <h2 id="card-panel-title">Карточка технолога</h2>
-          <button type="button" class="button small" id="export" disabled>Скачать JSON</button>
+          <div class="actions" id="card-actions" hidden>
+            <button type="button" class="button small" id="undo" disabled>Отменить правку</button>
+            <button type="button" class="button small" id="edit-stamp">Править штамп</button>
+          </div>
         </div>
-        <dl id="stamp" class="stamp"></dl>
+        <p class="card-status" id="card-status" role="status" hidden></p>
+        <dl id="stamp" class="stamp" hidden></dl>
         <div id="stock-check" class="check" hidden></div>
-        <div class="tabs" role="tablist" aria-label="Разделы карточки">
+        <div class="tabs" id="card-tabs" role="tablist" aria-label="Разделы карточки" hidden>
           <button type="button" id="tab-dimensions" role="tab" aria-selected="true" aria-controls="details" data-tab="dimensions">Размеры</button>
           <button type="button" id="tab-requirements" role="tab" aria-selected="false" aria-controls="details" data-tab="requirements" tabindex="-1">Требования</button>
           <button type="button" id="tab-equipment" role="tab" aria-selected="false" aria-controls="details" data-tab="equipment" tabindex="-1">Станки</button>
+          <button type="button" id="tab-report" role="tab" aria-selected="false" aria-controls="details" data-tab="report" tabindex="-1">Отчёт</button>
         </div>
-        <div id="details" class="details" role="tabpanel" aria-labelledby="tab-dimensions" tabindex="0"></div>
+        <p id="review-notice" class="review-notice" role="status" hidden></p>
+        <form id="card-editor" class="card-editor" aria-labelledby="editor-title" hidden>
+          <h3 id="editor-title" tabindex="-1"></h3>
+          <p id="editor-original" class="editor-original" hidden></p>
+          <div id="editor-fields" class="editor-fields"></div>
+          <p id="editor-error" class="editor-error" role="alert" hidden></p>
+          <div class="actions editor-actions">
+            <button type="submit" class="button primary small" id="editor-save">Сохранить</button>
+            <button type="button" class="button small" id="editor-cancel">Отмена</button>
+            <button type="button" class="button small danger" id="editor-delete" hidden>Убрать запись</button>
+          </div>
+        </form>
+        <div id="details" class="details" role="tabpanel" aria-labelledby="tab-dimensions" tabindex="0" hidden></div>
       </section>
     </div>
+    <article id="print-report" hidden></article>
   </main>
 </body>
 </html>

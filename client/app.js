@@ -1,3 +1,6 @@
+import { applyEdit, dimensionDescription, editorFields, GEAR_FIELDS, RECORD_GROUPS, TITLE_FIELDS } from "./card-editor.js";
+import { readDraft, saveDraft } from "./draft.js";
+
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 const ui = {
@@ -6,7 +9,7 @@ const ui = {
   connection: byId("connection"),
   upload: byId("upload"),
   uploadButton: byId("upload-button"),
-  demoButton: byId("demo-button"),
+  workspace: byId("workspace"),
   notice: byId("notice"),
   fileName: byId("file-name"),
   sheet: byId("sheet"),
@@ -16,8 +19,22 @@ const ui = {
   viewport: byId("viewport"),
   stamp: byId("stamp"),
   check: byId("stock-check"),
+  cardStatus: byId("card-status"),
+  cardTabs: byId("card-tabs"),
+  cardActions: byId("card-actions"),
+  reviewNotice: byId("review-notice"),
   details: byId("details"),
-  download: byId("export"),
+  resume: byId("resume"),
+  undo: byId("undo"),
+  editor: byId("card-editor"),
+  editorTitle: byId("editor-title"),
+  editorFields: byId("editor-fields"),
+  editorOriginal: byId("editor-original"),
+  editorError: byId("editor-error"),
+  editorSave: byId("editor-save"),
+  editorCancel: byId("editor-cancel"),
+  editorDelete: byId("editor-delete"),
+  printReport: byId("print-report"),
   zoomIn: byId("zoom-in"),
   zoomOut: byId("zoom-out"),
   zoomReset: byId("zoom-reset"),
@@ -28,6 +45,10 @@ let activeTab = "dimensions";
 let selected = null;
 let zoom = 100;
 let isBusy = false;
+let previewUrl = null;
+let previous = null;
+let edit = null;
+let savingEdit = false;
 
 function node(tag, className = "", text = "") {
   const element = document.createElement(tag);
@@ -42,10 +63,31 @@ function notice(text = "", isError = false) {
   ui.notice.hidden = !text;
 }
 
+function reviewNotice(text = "") {
+  ui.reviewNotice.textContent = text;
+  ui.reviewNotice.hidden = !text;
+}
+
+function action(label, run, className = "button small") {
+  const button = node("button", className, label);
+  button.type = "button";
+  button.addEventListener("click", run);
+  return button;
+}
+
+async function persistDraft() {
+  try {
+    await saveDraft(current);
+    return true;
+  } catch {
+    reviewNotice("Браузер не сохранил черновик. Скачайте карточку во вкладке «Отчёт».");
+    return false;
+  }
+}
+
 function setBusy(value) {
   isBusy = value;
   ui.uploadButton.disabled = value;
-  ui.demoButton.disabled = value;
   ui.uploadButton.textContent = value ? "Идёт анализ…" : "Открыть чертёж";
 }
 
@@ -60,16 +102,6 @@ async function json(url, options) {
   return result;
 }
 
-async function loadDemo() {
-  try {
-    const result = await json("./demo/card.json");
-    show(result, "Демонстрационный лист", true);
-    notice();
-  } catch (error) {
-    notice(`Демонстрационный лист не загрузился. ${error.message}`, true);
-  }
-}
-
 function stockLabel(stock) {
   if (!stock?.raw) return "";
   const forms = { round: "Круг", sheet: "Лист", strip: "Полоса" };
@@ -78,36 +110,77 @@ function stockLabel(stock) {
   return `${form} ${stock.raw}`;
 }
 
-function show(result, filename, demo = false) {
-  current = { ...result, filename, demo };
+function showPreview(file) {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = URL.createObjectURL(file);
+  current = null;
+  previous = null;
+  closeEditor(false);
+  reviewNotice();
+  ui.resume.hidden = true;
+  ui.printReport.hidden = true;
   selected = null;
-  const { card, image } = result;
+  ui.image.src = previewUrl;
+  ui.name.textContent = file.name;
+  ui.meta.hidden = true;
+  ui.fileName.textContent = file.name;
+  ui.selection.hidden = true;
+  ui.caption.hidden = true;
+  ui.stamp.hidden = true;
+  ui.check.hidden = true;
+  ui.cardActions.hidden = true;
+  ui.cardTabs.hidden = true;
+  ui.details.hidden = true;
+  ui.cardStatus.textContent = "YOLO ищет области, Qwen читает подписи. Анализ может занять несколько минут.";
+  ui.cardStatus.dataset.error = "false";
+  ui.cardStatus.hidden = false;
+  ui.workspace.hidden = false;
+  ui.viewport.scrollTo(0, 0);
+  setZoom(100);
+}
+
+function show(result, filename) {
+  current = { review_state: { checked: false, note: "" }, ...result, filename };
+  ui.fileName.textContent = filename;
+  ui.workspace.hidden = false;
+  ui.resume.hidden = true;
+  ui.image.src = result.image;
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+  ui.cardStatus.hidden = true;
+  ui.cardActions.hidden = false;
+  ui.caption.hidden = false;
+  ui.cardTabs.hidden = false;
+  ui.details.hidden = false;
+  setZoom(100);
+  renderCardHeader();
+  setTab("dimensions");
+  selectRegion(null, false);
+}
+
+function renderCardHeader() {
+  const { card, filename, model } = current;
   const { title } = card;
   const type = { part_drawing: "Чертёж детали", assembly_drawing: "Сборочный чертёж" };
   ui.name.textContent = title.name?.raw || filename;
-  ui.meta.textContent = [type[card.document_type] || "Чертёж", title.designation?.raw, demo ? "Демо" : result.model]
+  ui.meta.textContent = [type[card.document_type] || "Чертёж", title.designation?.raw, model]
     .filter(Boolean).join(" · ");
-  ui.fileName.textContent = filename;
-  ui.image.src = image;
-  ui.sheet.hidden = false;
-  ui.download.disabled = false;
-  setZoom(100);
+  ui.meta.hidden = false;
+  ui.undo.disabled = !previous;
   renderStamp();
   renderCheck();
-  setTab("dimensions");
-  selectRegion(demo ? result.stock_check?.evidence?.[1] : null, false);
 }
 
 function renderStamp() {
   const { title, stock } = current.card;
   const fields = [
-    ["Материал", [title.material_grade?.raw, title.material_standard?.raw].filter(Boolean).join(" "), title.material_grade?.region || title.material_standard?.region],
-    ["Заготовка", stockLabel(stock), stock?.region],
-    ["Масштаб", title.scale?.raw, title.scale?.region],
-    ["Масса", title.mass?.raw, title.mass?.region],
+    ["Материал", [title.material_grade?.raw, title.material_standard?.raw].filter(Boolean).join(" "), title.material_grade?.region || title.material_standard?.region, [title.material_grade, title.material_standard]],
+    ["Заготовка", stockLabel(stock), stock?.region, [stock]],
+    ["Масштаб", title.scale?.raw, title.scale?.region, [title.scale]],
+    ["Масса", title.mass?.raw, title.mass?.region, [title.mass]],
   ];
   ui.stamp.replaceChildren();
-  for (const [label, raw, region] of fields) {
+  for (const [label, raw, region, sources] of fields) {
     if (!raw) continue;
     const field = node("div");
     const value = node("dd");
@@ -119,6 +192,7 @@ function renderStamp() {
     } else {
       value.textContent = raw;
     }
+    if (sources.some((item) => item?.source === "engineer")) value.append(manualLabel());
     field.append(node("dt", "", label), value);
     ui.stamp.append(field);
   }
@@ -152,36 +226,58 @@ function group(title, records) {
   ui.details.append(...records);
 }
 
+function manualLabel() {
+  return node("span", "manual-label", "Вручную");
+}
+
+function editableGroup(section) {
+  const [title, , addLabel] = RECORD_GROUPS[section];
+  const header = node("div", "group-header");
+  header.append(node("h3", "group-title", title), action(addLabel, (event) => openEditor(section, null, event.currentTarget)));
+  ui.details.append(header);
+  for (const [index, item] of (current.card[section] || []).entries()) {
+    const wrapper = node("div", "editable-record");
+    const record = row(item.raw, dimensionDescription(item), item.region, !item.feature);
+    if (item.source === "engineer") record.querySelector(".record-value").append(manualLabel());
+    const button = action("Править", (event) => openEditor(section, index, event.currentTarget), "record-edit");
+    button.setAttribute("aria-label", `Править ${item.raw}`);
+    wrapper.append(record, button);
+    ui.details.append(wrapper);
+  }
+}
+
 function renderDetails() {
   ui.details.replaceChildren();
   if (!current) return;
   const { card, machine_hints: machines } = current;
   if (activeTab === "dimensions") {
-    group("Размерные подписи", card.dimensions?.map((item) => row(item.raw, item.feature, item.region)));
-    group("Геометрические допуски", card.geometric_tolerances?.map((item) => row(item.raw, item.feature, item.region)));
+    editableGroup("dimensions");
+    editableGroup("geometric_tolerances");
     const gear = card.gear_table;
+    const gearAction = action(gear ? "Править таблицу венца" : "Добавить параметры венца",
+      (event) => openEditor("gear_table", null, event.currentTarget));
     if (gear) {
-      const labels = {
-        module: "Модуль", tooth_count: "Число зубьев", reference_profile: "Исходный контур",
-        shift_coefficient: "Смещение", accuracy_standard: "ГОСТ степени точности",
-        accuracy: "Степень точности", pitch_diameter: "Делительный диаметр",
-      };
-      group("Параметры венца", Object.entries(gear.fields).map(([key, raw]) => row(raw, labels[key] || key, gear.region)));
+      group("Параметры венца", Object.entries(gear.fields).map(([key, raw]) => row(raw, GEAR_FIELDS[key] || key, gear.region)));
+      if (gear.source === "engineer") ui.details.append(manualLabel());
     }
+    ui.details.append(gearAction);
   } else if (activeTab === "requirements") {
-    group("Технические требования", card.requirements?.map((item) => row(item.raw, "", item.region, true)));
-    group("Шероховатость", card.roughness?.map((item) => row(item.raw, "", item.region, true)));
-    group("Местные обозначения", card.local_requirements?.map((item) => row(item.raw, "", item.region, true)));
+    editableGroup("requirements");
+    editableGroup("roughness");
+    editableGroup("local_requirements");
     group("Сверить по листу", card.review?.map((text) => row(text, "", null, true)));
-  } else {
+  } else if (activeTab === "equipment") {
     group("Предварительный подбор", machines?.map((item) => row(
       item.operation, [item.candidate, item.reason, item.checks].filter(Boolean).join(" · "), item.region, true,
     )));
+  } else {
+    renderReportControls();
   }
   if (!ui.details.children.length) ui.details.append(node("p", "empty", "Раздел пока пуст."));
 }
 
 function setTab(tab, focus = false) {
+  if (activeTab === "report") saveReportNote();
   activeTab = tab;
   for (const button of tabs) {
     const active = button.dataset.tab === tab;
@@ -193,6 +289,199 @@ function setTab(tab, focus = false) {
     }
   }
   renderDetails();
+}
+
+function openEditor(section, index, trigger) {
+  if (!current) return;
+  if (edit) {
+    ui.editorTitle.focus();
+    return;
+  }
+  edit = { section, index, trigger };
+  const item = index === null ? null : current.card[section]?.[index];
+  const labels = { stamp: "Штамп и заготовка", gear_table: "Параметры венца" };
+  ui.editorTitle.textContent = labels[section] || RECORD_GROUPS[section][1];
+  ui.editorFields.replaceChildren();
+  for (const [key, title, value, options = {}] of editorFields(current.card, edit)) {
+    const label = node("label", "editor-field");
+    const input = node(options.options ? "select" : options.multiline ? "textarea" : "input");
+    input.name = key;
+    const labelText = node("span", "", title);
+    labelText.id = `editor-label-${key}`;
+    input.setAttribute("aria-labelledby", labelText.id);
+    if (options.options) {
+      for (const [value, text] of Object.entries(options.options)) {
+        const option = node("option", "", text);
+        option.value = value;
+        input.append(option);
+      }
+    } else {
+      input.maxLength = options.multiline ? 6000 : 500;
+      input.required = Boolean(options.required);
+    }
+    input.value = value ?? "";
+    label.append(labelText, input);
+    ui.editorFields.append(label);
+  }
+  ui.editorOriginal.textContent = item?.raw ? `Текущая запись · ${item.raw}` : "";
+  ui.editorOriginal.hidden = !item?.raw;
+  ui.editorDelete.hidden = !item;
+  ui.editorError.hidden = true;
+  ui.editor.hidden = false;
+  if (item?.region) selectRegion(item.region);
+  else if (section === "gear_table") selectRegion(current.card.gear_table?.region);
+  ui.editorTitle.focus();
+}
+
+function closeEditor(restoreFocus = true) {
+  ui.editor.hidden = true;
+  if (restoreFocus && edit) {
+    const fallback = tabs.find((button) => button.dataset.tab === activeTab);
+    (edit.trigger?.isConnected ? edit.trigger : fallback).focus();
+  }
+  edit = null;
+}
+
+async function saveEdit(remove = false) {
+  if (!edit || savingEdit) return;
+  const fields = [...new FormData(ui.editor)];
+  const values = remove ? null : Object.fromEntries(fields.map(([key, value]) => [key, value.trim()]));
+  if (!remove && [...ui.editorFields.querySelectorAll("[required]")].some((input) => !values[input.name])) {
+    ui.editorError.textContent = "Заполните подпись и описание записи.";
+    ui.editorError.hidden = false;
+    return;
+  }
+  const { card: oldCard, stock_check, machine_hints } = current;
+  const card = applyEdit(oldCard, edit, values);
+  if (JSON.stringify(card) === JSON.stringify(oldCard)) {
+    closeEditor();
+    return;
+  }
+  const needsChecks = edit.section === "dimensions" || edit.section === "stamp";
+  savingEdit = true;
+  ui.editorError.hidden = true;
+  for (const control of ui.editor.elements) control.disabled = true;
+  ui.uploadButton.disabled = true;
+  ui.undo.disabled = true;
+  try {
+    const checks = needsChecks ? await json("./api/checks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ card, regions: current.regions }),
+    }) : {};
+    previous = { card: oldCard, stock_check, machine_hints };
+    current = { ...current, ...checks, card, review_state: { ...current.review_state, checked: false } };
+    const oldFocus = edit.trigger;
+    closeEditor(false);
+    renderCardHeader();
+    renderDetails();
+    selectRegion(remove ? null : selected, false);
+    const fallback = tabs.find((button) => button.dataset.tab === activeTab);
+    (oldFocus?.isConnected ? oldFocus : fallback).focus({ preventScroll: true });
+    reviewNotice(remove ? "Запись убрана из карточки." : "Правка внесена в карточку.");
+    await persistDraft();
+  } catch (error) {
+    ui.editorError.textContent = error.message;
+    ui.editorError.hidden = false;
+  } finally {
+    savingEdit = false;
+    for (const control of ui.editor.elements) control.disabled = false;
+    ui.uploadButton.disabled = false;
+    ui.undo.disabled = !previous;
+  }
+}
+
+async function undoEdit() {
+  if (!previous || savingEdit) return;
+  closeEditor(false);
+  current = { ...current, ...previous, review_state: { ...current.review_state, checked: false } };
+  previous = null;
+  renderCardHeader();
+  renderDetails();
+  selectRegion(null, false);
+  reviewNotice("Последняя правка отменена.");
+  await persistDraft();
+}
+
+function renderReportControls() {
+  const report = node("div", "report-controls");
+  const checkedLabel = node("label", "check-label", "Сверено с чертежом");
+  const checked = node("input");
+  checked.type = "checkbox";
+  checked.checked = current.review_state.checked;
+  checkedLabel.prepend(checked);
+  const noteLabel = node("label", "editor-field", "Комментарий инженера к отчёту");
+  const note = node("textarea");
+  note.id = "report-note";
+  note.value = current.review_state.note;
+  note.maxLength = 6000;
+  noteLabel.append(note);
+  const reportActions = node("div", "actions");
+  reportActions.append(
+    action("Сохранить комментарий", async () => {
+      saveReportNote();
+      if (await persistDraft()) reviewNotice("Комментарий сохранён.");
+    }, "button"),
+    action("Печать / PDF", () => window.print(), "button primary"),
+    action("Скачать JSON", download, "button"),
+  );
+  checked.addEventListener("change", () => {
+    current.review_state.checked = checked.checked;
+    persistDraft();
+  });
+  note.addEventListener("blur", saveReportNote);
+  report.append(checkedLabel, noteLabel, reportActions);
+  ui.details.append(report);
+}
+
+function saveReportNote() {
+  const note = byId("report-note");
+  if (!current || !note || current.review_state.note === note.value.trim()) return;
+  current.review_state.note = note.value.trim();
+  persistDraft();
+}
+
+function buildPrintReport() {
+  if (!current) return;
+  saveReportNote();
+  const { card, review_state: review, filename, image, stock_check: check, machine_hints: machines } = current;
+  const page = ui.printReport;
+  page.replaceChildren(
+    node("h1", "", card.title.name?.raw || filename),
+    node("p", "print-meta", `${filename} · ${review.checked ? "Сверено с чертежом" : "Черновик"}`),
+  );
+  const sheet = node("img", "print-sheet");
+  sheet.src = image;
+  sheet.alt = "Чертёж детали";
+  page.append(sheet);
+  printSection(page, "Штамп и заготовка", [
+    ...Object.entries(TITLE_FIELDS).map(([field, label]) => [label, card.title[field]?.raw]),
+    ["Заготовка", stockLabel(card.stock)],
+  ].filter(([, value]) => value).map(([label, value]) => `${label} — ${value}`));
+  if (check?.status !== "not_applicable" && check?.message) {
+    printSection(page, "Проверка заготовки", [check.message]);
+  }
+  for (const [key, [title]] of Object.entries(RECORD_GROUPS)) {
+    printSection(page, title, (card[key] || []).map((item) => [
+      item.raw, dimensionDescription(item), item.source === "engineer" ? "Вручную" : "",
+    ].filter(Boolean).join(" · ")));
+  }
+  printSection(page, "Параметры венца", Object.entries(card.gear_table?.fields || {}).map(
+    ([key, value]) => `${GEAR_FIELDS[key] || key} — ${value}`,
+  ));
+  printSection(page, "Предварительный подбор станков", machines.map((item) => [
+    item.operation, item.candidate, item.status, item.reason, item.checks,
+  ].filter(Boolean).join(" · ")));
+  printSection(page, "Сверить по листу", card.review);
+  printSection(page, "Комментарий инженера", review.note ? [review.note] : []);
+  page.hidden = false;
+}
+
+function printSection(page, title, lines) {
+  if (!lines?.length) return;
+  const list = node("ul");
+  list.append(...lines.map((line) => node("li", "", line)));
+  page.append(node("h2", "", title), list);
 }
 
 function selectRegion(region, scroll = true) {
@@ -232,12 +521,12 @@ function setZoom(value) {
   zoom = Math.max(100, Math.min(300, value));
   ui.sheet.style.width = `${zoom}%`;
   ui.zoomReset.textContent = `${zoom}%`;
-  ui.zoomIn.disabled = !current || zoom === 300;
-  ui.zoomOut.disabled = !current || zoom === 100;
+  ui.zoomIn.disabled = ui.workspace.hidden || zoom === 300;
+  ui.zoomOut.disabled = ui.workspace.hidden || zoom === 100;
 }
 
 async function upload(file) {
-  if (!file || isBusy) return;
+  if (!file || isBusy || savingEdit) return;
   if (!["image/png", "image/jpeg"].includes(file.type)) {
     notice("Поддерживаются PNG и JPEG. PDF можно сначала экспортировать в изображение.", true);
     return;
@@ -247,23 +536,26 @@ async function upload(file) {
     return;
   }
   setBusy(true);
-  notice("YOLO ищет области, Qwen читает подписи. Анализ может занять несколько минут.");
+  notice();
+  showPreview(file);
   try {
     const result = await json("./api/analyze", {
       method: "POST", headers: { "Content-Type": file.type }, body: file,
     });
     show(result, file.name);
     notice("Черновая карточка готова.");
+    await persistDraft();
   } catch (error) {
-    notice(error.message, true);
+    ui.cardStatus.textContent = error.message;
+    ui.cardStatus.dataset.error = "true";
   } finally {
     setBusy(false);
-    ui.upload.value = "";
   }
 }
 
 function download() {
   if (!current) return;
+  saveReportNote();
   const { image, ...payload } = current;
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -285,17 +577,38 @@ for (const [index, button] of tabs.entries()) {
   });
 }
 ui.uploadButton.addEventListener("click", () => ui.upload.click());
-ui.upload.addEventListener("change", () => upload(ui.upload.files[0]));
-ui.demoButton.addEventListener("click", loadDemo);
+ui.upload.addEventListener("change", () => {
+  const file = ui.upload.files[0];
+  ui.upload.value = "";
+  upload(file);
+});
 ui.zoomOut.addEventListener("click", () => setZoom(zoom - 25));
 ui.zoomIn.addEventListener("click", () => setZoom(zoom + 25));
 ui.zoomReset.addEventListener("click", () => setZoom(100));
-ui.download.addEventListener("click", download);
+ui.undo.addEventListener("click", undoEdit);
+byId("edit-stamp").addEventListener("click", (event) => openEditor("stamp", null, event.currentTarget));
+ui.editor.addEventListener("submit", (event) => {
+  event.preventDefault();
+  saveEdit();
+});
+ui.editorCancel.addEventListener("click", () => closeEditor());
+ui.editorDelete.addEventListener("click", () => saveEdit(true));
+ui.resume.addEventListener("click", async () => {
+  try {
+    const draft = await readDraft();
+    if (draft && !isBusy && !current) show(draft, draft.filename);
+  } catch {
+    notice("Браузер не открыл сохранённый черновик.", true);
+  }
+});
+window.addEventListener("beforeprint", buildPrintReport);
+readDraft().then((draft) => {
+  ui.resume.hidden = !draft || Boolean(current) || isBusy;
+}).catch(() => {});
 setZoom(100);
-loadDemo();
 json("./api/status").then((status) => {
   ui.connection.dataset.online = String(status.available);
   ui.connection.textContent = status.available ? "Анализ доступен" : "Сервер без ключа или весов";
 }).catch(() => {
-  ui.connection.textContent = "Режим демонстрации";
+  ui.connection.textContent = "Сервер анализа недоступен";
 });

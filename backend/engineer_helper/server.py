@@ -6,7 +6,6 @@ import os
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
-from mimetypes import guess_type
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -16,20 +15,27 @@ import requests
 from PIL import Image, ImageOps
 
 from .pipeline import analyze_image, configure_runtime
-from .qwen import MODEL
+from .qwen import MODEL, validate
+from .rules import machine_hints, round_stock_check
 from .vision import TASK_SIZES
 
 
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024
+MAX_CARD_BYTES = 2 * 1024 * 1024
 MAX_IMAGE_PIXELS = 60_000_000
 IMAGE_TYPES = {"image/png": "PNG", "image/jpeg": "JPEG"}
 STATIC_ASSETS = {
     "/": "index.html",
     "/index.html": "index.html",
     "/app.js": "app.js",
+    "/card-editor.js": "card-editor.js",
+    "/draft.js": "draft.js",
     "/style.css": "style.css",
-    "/demo/card.json": "demo/card.json",
-    "/demo/shaft.svg": "demo/shaft.svg",
+}
+ASSET_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
 }
 
 
@@ -119,13 +125,62 @@ class DrawingHandler(BaseHTTPRequestHandler):
         except FileNotFoundError:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
-        content_type = guess_type(path)[0] or "application/octet-stream"
-        self.send_body(HTTPStatus.OK, content_type, body)
+        self.send_body(HTTPStatus.OK, ASSET_TYPES[path.suffix], body)
 
     def do_POST(self):
-        if urlsplit(self.path).path != "/api/analyze":
+        route = urlsplit(self.path).path
+        if route == "/api/checks":
+            self.check_card()
+        elif route == "/api/analyze":
+            self.analyze_drawing()
+        else:
             self.send_error(HTTPStatus.NOT_FOUND)
+
+    def check_card(self):
+        if self.headers.get_content_type() != "application/json":
+            self.send_json(
+                HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                {"error": "Ожидается карточка в JSON."},
+            )
             return
+        length = self.headers.get("Content-Length", "")
+        if (
+            not length.isascii()
+            or not length.isdecimal()
+            or len(length) > 10
+            or not 0 < int(length) <= MAX_CARD_BYTES
+        ):
+            self.send_json(
+                HTTPStatus.BAD_REQUEST, {"error": "Неверный размер карточки."}
+            )
+            return
+        try:
+            self.connection.settimeout(30)
+            payload = json.loads(self.rfile.read(int(length)))
+            regions = payload["regions"]
+            if not isinstance(regions, dict) or not all(
+                isinstance(region, dict)
+                and isinstance(region.get("class"), str)
+                for region in regions.values()
+            ):
+                raise ValueError("Неверные области карточки.")
+            card = validate(payload["card"], regions, allow_unlinked=True)
+            stock_check = round_stock_check(card)
+            hints = machine_hints(card, stock_check, regions)
+        except (ValueError, KeyError, TypeError, RecursionError, TimeoutError):
+            self.send_json(
+                HTTPStatus.BAD_REQUEST,
+                {
+                    "error": "Не удалось пересчитать проверки. Проверьте поля карточки."
+                },
+            )
+        else:
+            self.send_json(
+                HTTPStatus.OK,
+                {"stock_check": stock_check, "machine_hints": hints},
+            )
+
+    def analyze_drawing(self):
         content_type = self.headers.get_content_type()
         length = self.headers.get("Content-Length", "")
         if content_type not in IMAGE_TYPES:

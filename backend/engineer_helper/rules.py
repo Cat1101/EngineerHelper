@@ -2,7 +2,7 @@ import re
 
 
 ROUND_STOCK = re.compile(
-    r"^\s*(?:круг\s+)?[⌀Ø]?\s*(\d+(?:[,.]\d+)?)\s*(?:[-–−]|ГОСТ\b)",
+    r"^\s*(?:круг\s+)?[⌀Ø∅]?\s*(\d+(?:[,.]\d+)?)\s*(?:[-–−]|ГОСТ\b|$)",
     re.IGNORECASE,
 )
 DIAMETER = re.compile(r"[⌀Ø∅]\s*(\d+(?:[,.]\d+)?)", re.IGNORECASE)
@@ -70,7 +70,9 @@ def round_stock_check(card):
     for dimension in dimensions:
         if dimension["kind"] != "external_diameter":
             continue
-        match = DIAMETER.search(dimension["raw"])
+        match = DIAMETER.search(dimension["raw"]) or re.match(
+            r"^\s*(\d+(?:[,.]\d+)?)", dimension["raw"]
+        )
         if match:
             outer.append((float(match[1].replace(",", ".")), dimension))
 
@@ -88,10 +90,15 @@ def round_stock_check(card):
         "evidence": [stock["region"], dimension["region"]],
     }
     if stock_mm < finished_mm:
+        stock_label = f"{stock_mm:g}".replace(".", ",")
+        finished_label = f"{finished_mm:g}".replace(".", ",")
         return {
             **result,
             "status": "nominal_conflict",
-            "message": f"Для точения из круга по штампу: заготовка ⌀{stock_mm:g} меньше наружной ступени ⌀{finished_mm:g}. Уточните заготовку.",
+            "message": (
+                f"Заготовка ⌀{stock_label} меньше наружной ступени "
+                f"⌀{finished_label}. Уточните заготовку."
+            ),
         }
     return {
         **result,
@@ -103,8 +110,11 @@ def round_stock_check(card):
 def machine_hints(card, stock_check, regions):
     hole_evidence = any(
         dimension["kind"] == "hole_diameter"
-        and regions[dimension["region"]]["class"]
-        in {"dimension", "hole_callout"}
+        and (
+            dimension.get("source") == "engineer"
+            or regions.get(dimension["region"], {}).get("class")
+            in {"dimension", "hole_callout"}
+        )
         for dimension in card["dimensions"]
     ) or any(item["class"] == "hole_callout" for item in regions.values())
     name = (card["title"].get("name") or {}).get("raw", "").casefold()
