@@ -220,7 +220,7 @@ class QwenClient:
         api_key = os.getenv("QWEN_API_KEY", "").strip()
         if not api_key:
             raise ValueError(
-                "Укажите QWEN_API_KEY в окружении или в eskd-mvp/.env"
+                "Укажите QWEN_API_KEY в окружении или в .env проекта"
             )
         self.url = (
             os.getenv("QWEN_BASE_URL", BASE_URL).rstrip("/")
