@@ -39,6 +39,7 @@ const ui = {
   editorError: byId("editor-error"),
   editorSave: byId("editor-save"),
   editorCancel: byId("editor-cancel"),
+  editorLocation: byId("editor-location"),
   editorDelete: byId("editor-delete"),
   printReport: byId("print-report"),
   zoomIn: byId("zoom-in"),
@@ -442,6 +443,7 @@ function openEditor(section, index, trigger) {
   ui.editorOriginal.textContent = item?.raw ? `Текущая запись · ${item.raw}` : "";
   ui.editorOriginal.hidden = !item?.raw;
   ui.editorDelete.hidden = !item;
+  ui.editorLocation.hidden = !RECORD_GROUPS[section];
   ui.editorError.hidden = true;
   ui.editor.hidden = false;
   if (item?.region) selectRegion(item.region);
@@ -451,11 +453,46 @@ function openEditor(section, index, trigger) {
 
 function closeEditor(restoreFocus = true) {
   ui.editor.hidden = true;
+  delete ui.image.dataset.marking;
+  if (edit?.marking || edit?.box) selectRegion(selected, false);
   if (restoreFocus && edit) {
     const fallback = tabs.find((button) => button.dataset.tab === activeTab);
     (edit.trigger?.isConnected ? edit.trigger : fallback).focus();
   }
   edit = null;
+}
+
+function startMarking() {
+  if (!edit || savingEdit) return;
+  edit.marking = true;
+  edit.corner = null;
+  edit.box = null;
+  ui.image.dataset.marking = "true";
+  ui.selection.hidden = true;
+  ui.caption.textContent = "Нажмите на первый угол области с подписью.";
+}
+
+function markLocation(event) {
+  if (!edit?.marking || savingEdit) return;
+  const bounds = ui.image.getBoundingClientRect();
+  const [width, height] = current.size;
+  const x = Math.round((event.clientX - bounds.left) / bounds.width * width);
+  const y = Math.round((event.clientY - bounds.top) / bounds.height * height);
+  if (!edit.corner) {
+    edit.corner = [x, y];
+    ui.caption.textContent = "Нажмите на противоположный угол.";
+    return;
+  }
+  const [firstX, firstY] = edit.corner;
+  if (Math.abs(firstX - x) < 2 || Math.abs(firstY - y) < 2) {
+    ui.caption.textContent = "Выберите угол дальше от первой точки.";
+    return;
+  }
+  edit.box = [Math.min(firstX, x), Math.min(firstY, y), Math.max(firstX, x), Math.max(firstY, y)];
+  edit.marking = false;
+  delete ui.image.dataset.marking;
+  paintSelection(edit.box);
+  ui.caption.textContent = "Область выбрана. Сохраните запись для привязки.";
 }
 
 async function saveEdit(remove = false) {
@@ -467,7 +504,13 @@ async function saveEdit(remove = false) {
     ui.editorError.hidden = false;
     return;
   }
-  const { card: oldCard, stock_check, machine_hints } = current;
+  const { card: oldCard, regions: oldRegions, stock_check, machine_hints } = current;
+  let regions = oldRegions;
+  if (edit.box && values) {
+    values.region = `manual-${crypto.randomUUID()}`;
+    const regionClass = edit.section === "dimensions" ? "dimension" : edit.section;
+    regions = { ...oldRegions, [values.region]: { box: edit.box, class: regionClass } };
+  }
   const card = applyEdit(oldCard, edit, values);
   if (JSON.stringify(card) === JSON.stringify(oldCard)) {
     closeEditor();
@@ -483,11 +526,11 @@ async function saveEdit(remove = false) {
     const checks = needsChecks ? await json("./api/checks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ card, regions: current.regions }),
+      body: JSON.stringify({ card, regions }),
     }) : {};
-    previous = { card: oldCard, stock_check, machine_hints };
+    previous = { card: oldCard, regions: oldRegions, stock_check, machine_hints };
     current = {
-      ...current, ...checks, card, original_card: current.original_card || oldCard,
+      ...current, ...checks, card, regions, original_card: current.original_card || oldCard,
       operation_stale: Boolean(current.operation),
       review_state: { ...current.review_state, checked: false },
     };
@@ -495,7 +538,7 @@ async function saveEdit(remove = false) {
     closeEditor(false);
     renderCardHeader();
     renderDetails();
-    selectRegion(remove ? null : selected, false);
+    selectRegion(remove ? null : (values.region || selected), false);
     const fallback = tabs.find((button) => button.dataset.tab === activeTab);
     (oldFocus?.isConnected ? oldFocus : fallback).focus({ preventScroll: true });
     reviewNotice(remove ? "Запись убрана из карточки." : "Правка внесена в карточку.");
@@ -618,14 +661,7 @@ function selectRegion(region, scroll = true) {
     ui.caption.textContent = "Выберите запись в карточке, чтобы увидеть её на листе.";
     return;
   }
-  const [width, height] = current.size;
-  const [left, top, right, bottom] = selectedBox;
-  const percent = (value, total) => `${100 * value / total}%`;
-  Object.assign(ui.selection.style, {
-    left: percent(left, width), top: percent(top, height),
-    width: percent(right - left, width), height: percent(bottom - top, height),
-  });
-  ui.selection.hidden = false;
+  paintSelection(selectedBox);
   const value = ui.details.querySelector('[aria-pressed="true"] .record-value');
   ui.caption.textContent = value ? `Выделено на чертеже · ${value.textContent}` : "Выделена область на чертеже.";
   if (scroll) {
@@ -638,6 +674,17 @@ function selectRegion(region, scroll = true) {
       });
     }
   }
+}
+
+function paintSelection(box) {
+  const [width, height] = current.size;
+  const [left, top, right, bottom] = box;
+  const percent = (value, total) => `${100 * value / total}%`;
+  Object.assign(ui.selection.style, {
+    left: percent(left, width), top: percent(top, height),
+    width: percent(right - left, width), height: percent(bottom - top, height),
+  });
+  ui.selection.hidden = false;
 }
 
 function setZoom(value) {
@@ -776,6 +823,8 @@ ui.editor.addEventListener("submit", (event) => {
   saveEdit();
 });
 ui.editorCancel.addEventListener("click", () => closeEditor());
+ui.editorLocation.addEventListener("click", startMarking);
+ui.image.addEventListener("click", markLocation);
 ui.editorDelete.addEventListener("click", () => saveEdit(true));
 ui.resume.addEventListener("click", async () => {
   try {

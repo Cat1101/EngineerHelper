@@ -60,6 +60,7 @@ h2 { font-size: 1rem; line-height: 1.25; }
 .viewport { max-height: 72vh; overflow: auto; min-height: 190px; padding: clamp(9px, 2.3vw, 24px); background: #e0e9e4; }
 .sheet { position: relative; margin: auto; width: 100%; }
 .sheet img { display: block; width: 100%; height: auto; background: white; box-shadow: 0 2px 6px #17372b26; }
+.sheet img[data-marking] { cursor: crosshair; }
 .selection { position: absolute; outline: 2px solid #07826a; background: #12a68d30; pointer-events: none; }
 .sheet-caption { padding: 11px 18px; border-top: 1px solid var(--border); }
 

@@ -93,6 +93,7 @@ export function applyEdit(card, { section, index }, values) {
     return edited;
   }
   const item = { ...items[index], raw: values.raw, region: items[index]?.region || "", source: "engineer" };
+  if (values.region) item.region = values.region;
   if (section === "dimensions" || section === "geometric_tolerances") item.feature = values.feature;
   if (section === "dimensions") {
     item.kind = values.kind;
