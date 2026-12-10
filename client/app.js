@@ -186,7 +186,8 @@ function renderCardHeader() {
   const type = { part_drawing: "Чертёж детали", assembly_drawing: "Сборочный чертёж" };
   ui.name.textContent = title.name?.raw || filename;
   ui.meta.textContent = [type[card.document_type] || "Чертёж", title.designation?.raw,
-    model || (current.manual ? "Карточка заполнена вручную" : "")]
+    model || (current.pdf_text ? "Текстовый слой PDF"
+      : current.manual ? "Карточка заполнена вручную" : "")]
     .filter(Boolean).join(" · ");
   ui.meta.hidden = false;
   ui.undo.disabled = !previous;
@@ -348,6 +349,9 @@ function editableGroup(section) {
     const wrapper = node("div", "editable-record");
     const record = row(item.raw, dimensionDescription(item), item.region, !item.feature);
     if (item.source === "engineer") record.querySelector(".record-value").append(manualLabel());
+    if (item.text_status === "needs_review") {
+      record.querySelector(".record-value").append(node("span", "manual-label", "Сверить текст"));
+    }
     const button = action("Править", (event) => openEditor(section, index, event.currentTarget), "record-edit");
     button.setAttribute("aria-label", `Править ${item.raw}`);
     wrapper.append(record, button);
@@ -734,6 +738,13 @@ async function upload(file, page = 1) {
     if (isPdf) {
       const preview = await json(`./api/preview${suffix}`, request);
       pendingSheet.preview = preview;
+      if (preview.pdf_text) {
+        show(preview, file.name);
+        pendingSheet = null;
+        notice("Подписи извлечены из текстового слоя PDF.");
+        await persistDraft();
+        return;
+      }
       ui.image.src = preview.image;
       ui.image.hidden = false;
       ui.fileName.textContent = `${file.name} · стр. ${page}`;

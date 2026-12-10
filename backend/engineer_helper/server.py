@@ -17,6 +17,7 @@ from PIL import Image, ImageOps
 
 from .casting import Foundry, casting_check
 from .operation_draft import create_draft
+from .pdf_card import build_pdf_card
 from .pdf_input import PDF_TYPE, render_pdf
 from .pipeline import analyze_image, configure_runtime
 from .plant_catalog import Catalog, operation_resources
@@ -43,6 +44,10 @@ ASSET_TYPES = {
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
 }
+
+
+class AnalysisUnavailable(RuntimeError):
+    pass
 
 
 def save_upload(data, content_type, path):
@@ -114,6 +119,17 @@ class AnalysisServer(ThreadingHTTPServer):
         with TemporaryDirectory(prefix="engineer-helper-") as temporary:
             path = Path(temporary) / "drawing.png"
             source = drawing_file(data, content_type, path, page)
+            preview = preview_payload(path, source)
+            native = self.pdf_card(path, source, preview)
+            if native:
+                return {**preview, **native}
+            if (
+                content_type == PDF_TYPE
+                and not self.configuration()["available"]
+            ):
+                raise AnalysisUnavailable(
+                    "Для листа без пригодного текстового слоя настройте Qwen и веса YOLO."
+                )
             _, result = analyze_image(
                 path,
                 settings.weights,
@@ -122,7 +138,6 @@ class AnalysisServer(ThreadingHTTPServer):
                 grouped_callouts=content_type == PDF_TYPE,
             )
             result["stock_check"] = self.check_stock(result["card"])
-            preview = preview_payload(path, source)
         keys = (
             "card",
             "regions",
@@ -150,7 +165,15 @@ class AnalysisServer(ThreadingHTTPServer):
         ) as directory:
             path = Path(directory) / "drawing.png"
             source = drawing_file(data, content_type, path, page)
-            return preview_payload(path, source)
+            preview = preview_payload(path, source)
+            return {**preview, **(self.pdf_card(path, source, preview) or {})}
+
+    def pdf_card(self, path, source, preview):
+        if source is None:
+            return None
+        return build_pdf_card(
+            path.with_suffix(".pdf"), source["page"], preview["size"]
+        )
 
 
 class DrawingHandler(BaseHTTPRequestHandler):
@@ -322,7 +345,11 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 {"error": "Размер файла должен быть от 1 байта до 16 МБ."},
             )
             return
-        if not preview and not self.server.configuration()["available"]:
+        if (
+            not preview
+            and content_type != PDF_TYPE
+            and not self.server.configuration()["available"]
+        ):
             self.send_json(
                 HTTPStatus.SERVICE_UNAVAILABLE,
                 {"error": "Настройте ключ Qwen и веса YOLO на сервере."},
@@ -351,6 +378,10 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 result = self.server.analyze(data, content_type)
         except ValueError as error:
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except AnalysisUnavailable as error:
+            self.send_json(
+                HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(error)}
+            )
         except (OSError, RuntimeError, requests.RequestException) as error:
             logging.error("Drawing analysis failed: %s", type(error).__name__)
             self.send_json(
