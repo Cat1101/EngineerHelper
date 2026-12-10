@@ -115,7 +115,11 @@ class AnalysisServer(ThreadingHTTPServer):
             path = Path(temporary) / "drawing.png"
             source = drawing_file(data, content_type, path, page)
             _, result = analyze_image(
-                path, settings.weights, settings.device, settings.scene_weights
+                path,
+                settings.weights,
+                settings.device,
+                settings.scene_weights,
+                grouped_callouts=content_type == PDF_TYPE,
             )
             result["stock_check"] = self.check_stock(result["card"])
             preview = preview_payload(path, source)
@@ -129,6 +133,14 @@ class AnalysisServer(ThreadingHTTPServer):
         )
         return {
             **{key: result[key] for key in keys},
+            **{
+                key: result[key]
+                for key in (
+                    "scan_dimension_skill",
+                    "scan_dimension_skill_version",
+                )
+                if key in result
+            },
             **preview,
         }
 

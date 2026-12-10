@@ -5,6 +5,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .grouped_callouts import GROUPED_CALLOUT
 from .line_ocr import crop_line
 from .ocr_refinement import dimension_readings
 
@@ -608,6 +609,7 @@ def measurement_scan_regions(drawing, readings):
             region
             for region in drawing.regions.values()
             if region["class"] in NUMERIC_CLASSES
+            or region["class"] == GROUPED_CALLOUT
             or region["class"] == "scan_text"
             and (
                 near_dimension_arrow(region["box"], arrows)

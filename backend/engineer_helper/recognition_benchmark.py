@@ -5,12 +5,15 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
+from .grouped_callouts import GROUPED_CALLOUT
+
 NUMERIC_REGIONS = {
     "dimension",
     "deviation",
     "hole_callout",
     "gdt_value",
     "scan_text",
+    GROUPED_CALLOUT,
 }
 EQUIVALENT_SIGNS = str.maketrans("МХхНØ∅−", "MXxH⌀⌀-")
 

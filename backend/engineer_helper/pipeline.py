@@ -6,6 +6,7 @@ from time import perf_counter
 
 import requests
 
+from .grouped_callouts import propose_lines
 from .qwen import (
     MODEL,
     SCAN_DIMENSION_SKILL_VERSION,
@@ -22,6 +23,7 @@ class ProcessingOptions:
     overview_only: bool = False
     refine_from: Path | None = None
     review_ocr: bool = False
+    grouped_callouts: bool = False
 
 
 def configure_runtime(root, env_file=None):
@@ -52,19 +54,32 @@ def find_regions(paths, weights, device, *, scan=False, scene_weights=None):
     }
 
 
-def analyze_image(path, weights, device, scene_weights=None):
+def analyze_image(
+    path, weights, device, scene_weights=None, *, grouped_callouts=False
+):
     client = QwenClient()
     predictions = find_regions(
         [path], weights, device, scan=True, scene_weights=scene_weights
     )
     return process_file(
-        path, predictions[path.name], client, ProcessingOptions(), None, None
+        path,
+        predictions[path.name],
+        client,
+        ProcessingOptions(grouped_callouts=grouped_callouts),
+        None,
+        None,
     )
 
 
 def process_file(path, source_regions, client, args, ocr_model, scan_readers):
     print(f"Лист {path.name}", flush=True)
     scan_mode = bool(scan_readers) or args.qwen_scan
+    if (
+        args.qwen_scan
+        and getattr(args, "grouped_callouts", False)
+        and client is not None
+    ):
+        source_regions = [*source_regions, *propose_lines(source_regions)]
     drawing = Drawing(path, source_regions, scan=scan_mode)
     scan_regions = None
     scan_values = None
