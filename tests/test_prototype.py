@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 
 from PIL import Image
 
+from engineer_helper.casting import Foundry
 from engineer_helper.plant_catalog import Catalog, tap_record
 from engineer_helper.rules import round_stock_check
 from engineer_helper.server import AnalysisServer, save_upload
@@ -271,6 +272,45 @@ class LocalApiTest(unittest.TestCase):
         self.assertEqual(result["stock_check"]["status"], "nominal_conflict")
         self.assertEqual(result["stock_check"]["finished_mm"], 16.2)
         self.assertIn("⌀16,2", result["stock_check"]["message"])
+
+    def test_foundry_uses_casting_mass_instead_of_stamp_mass(self):
+        self.server.foundry = Foundry(7, 120, "Shop F", "limits.pdf", 4)
+        card = {
+            "document_type": "part_drawing",
+            "title": dict.fromkeys(
+                (
+                    "name",
+                    "designation",
+                    "material_grade",
+                    "material_standard",
+                    "scale",
+                    "mass",
+                )
+            ),
+            "stock": {"raw": "Отливка", "form": "casting", "region": ""},
+            "dimensions": [],
+            "requirements": [],
+            "operations": [],
+            "review": [],
+        }
+        card["title"]["mass"] = {"raw": "6,4", "region": ""}
+
+        def check():
+            request = Request(
+                f"{self.address}/api/checks",
+                data=json.dumps({"card": card, "regions": {}}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)["stock_check"]
+
+        self.assertEqual(check()["status"], "needs_input")
+        card["stock"]["cast_mass_kg"] = "7,0"
+        result = check()
+        self.assertEqual(result["status"], "check_allowance")
+        self.assertEqual(result["source"]["page"], 4)
+        card["stock"]["cast_mass_kg"] = "6,9"
+        self.assertEqual(check()["status"], "nominal_conflict")
 
     def test_checks_reject_malformed_card(self):
         request = Request(

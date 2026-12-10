@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 from PIL import Image, ImageOps
 
+from .casting import Foundry, casting_check
 from .operation_draft import create_draft
 from .pdf_input import PDF_TYPE, render_pdf
 from .pipeline import analyze_image, configure_runtime
@@ -83,6 +84,16 @@ class AnalysisServer(ThreadingHTTPServer):
         self.settings = settings
         self.analysis_lock = Lock()
         self.catalog = getattr(settings, "plant_catalog", Catalog())
+        self.foundry = getattr(settings, "foundry", None)
+
+    def check_stock(self, card):
+        stock = card.get("stock") or {}
+        if (
+            card["document_type"] == "part_drawing"
+            and stock.get("form") == "casting"
+        ):
+            return casting_check(stock, self.foundry)
+        return round_stock_check(card)
 
     def configuration(self):
         weights = [self.settings.weights / f"{name}.pt" for name in TASK_SIZES]
@@ -106,6 +117,7 @@ class AnalysisServer(ThreadingHTTPServer):
             _, result = analyze_image(
                 path, settings.weights, settings.device, settings.scene_weights
             )
+            result["stock_check"] = self.check_stock(result["card"])
             preview = preview_payload(path, source)
         keys = (
             "card",
@@ -247,7 +259,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
             ):
                 raise ValueError("Неверные области карточки.")
             card = validate(payload["card"], regions, allow_unlinked=True)
-            stock_check = round_stock_check(card)
+            stock_check = self.server.check_stock(card)
             hints = machine_hints(card, stock_check, regions)
         except (ValueError, KeyError, TypeError):
             self.send_json(
@@ -354,6 +366,7 @@ def main():
     parser.add_argument("--weights", type=Path, default=root / "weights")
     parser.add_argument("--machine-catalog", type=Path)
     parser.add_argument("--tool-inventory", type=Path)
+    parser.add_argument("--foundry-capability", type=Path)
     parser.add_argument("--scene-weights", type=Path)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--port", type=int, default=8765)
@@ -366,6 +379,8 @@ def main():
         settings.plant_catalog = Catalog.from_paths(
             settings.machine_catalog, settings.tool_inventory
         )
+        if settings.foundry_capability:
+            settings.foundry = Foundry.load(settings.foundry_capability)
     except (OSError, TypeError, ValueError) as error:
         parser.error(str(error))
     configure_runtime(root, settings.env_file)

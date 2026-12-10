@@ -345,7 +345,12 @@ def apply_scan_card(card, readings, roles, gear, stock, drawing, annotations):
     )
     card["roughness"] = annotations["roughness"]
     card["gear_table"] = gear
-    card["stock"] = stock if stock and re.search(r"\d", stock["raw"]) else None
+    card["stock"] = (
+        stock
+        if stock
+        and (stock["form"] == "casting" or re.search(r"\d", stock["raw"]))
+        else None
+    )
     if gear:
         finalize_gear_card(card, roles, drawing)
     elif any(

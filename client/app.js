@@ -116,10 +116,11 @@ async function json(url, options) {
 
 function stockLabel(stock) {
   if (!stock?.raw) return "";
-  const forms = { round: "Круг", sheet: "Лист", strip: "Полоса" };
+  const forms = { round: "Круг", sheet: "Лист", strip: "Полоса", casting: "Отливка" };
   const form = forms[stock.form];
-  if (!form || stock.raw.toLowerCase().startsWith(form.toLowerCase())) return stock.raw;
-  return `${form} ${stock.raw}`;
+  const label = !form || stock.raw.toLowerCase().startsWith(form.toLowerCase())
+    ? stock.raw : `${form} ${stock.raw}`;
+  return stock.cast_mass_kg ? `${label} · ${stock.cast_mass_kg} кг` : label;
 }
 
 function showPreview(file, isPdf) {
@@ -226,6 +227,11 @@ function renderCheck() {
   ui.check.hidden = !check?.message || check.status === "not_applicable";
   ui.check.dataset.status = check?.status || "";
   ui.check.textContent = check?.message || "";
+  if (check?.source) {
+    const { source, minimum_kg: minimum, maximum_kg: maximum } = check;
+    ui.check.append(node("span", "record-extra",
+      `${source.shop} · ${minimum}–${maximum} кг · ${source.document}, стр. ${source.page}`));
+  }
 }
 
 function row(value, detail, region, wide = false) {

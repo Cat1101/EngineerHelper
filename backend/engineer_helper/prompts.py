@@ -31,7 +31,9 @@ inspect_region для мелких или неоднозначных надпи�
 }
 Значение поля title — null или {"raw":"строка", "region":"r12"}.
 stock — null или объект с raw (обозначение проката без слова «Круг»), region,
-form из round, sheet, strip, other, unknown.
+form из round, sheet, strip, casting, other, unknown.
+Форму casting указывай по явному обозначению заготовки-отливки. Масса
+в штампе относится к готовой детали. Записывай её только в title.mass.
 dimensions — список объектов raw, region, feature (к чему относится размер),
 kind из external_diameter, hole_diameter, size, angle, other. Сохраняй отдельно
 одинаковые числа на разных размерных линиях. Не включай цифры из штампа.

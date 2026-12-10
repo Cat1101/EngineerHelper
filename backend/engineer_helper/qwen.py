@@ -63,7 +63,16 @@ def card_schema():
     stock = object_schema(
         {
             **field,
-            "form": {"enum": ["round", "sheet", "strip", "other", "unknown"]},
+            "form": {
+                "enum": [
+                    "round",
+                    "sheet",
+                    "strip",
+                    "casting",
+                    "other",
+                    "unknown",
+                ]
+            },
         }
     ) | {"type": nullable}
     dimensions = object_schema(
@@ -161,6 +170,7 @@ def validate(card, regions, *, allow_unlinked=False):
             "round",
             "sheet",
             "strip",
+            "casting",
             "other",
             "unknown",
         ):
@@ -316,7 +326,7 @@ class QwenClient:
         question = (
             "Дословно скопируй из штампа поля. Ответ строками: Название=..., "
             "Обозначение=..., Заготовка=..., Материал=..., Масса=..., Масштаб=... . "
-            "В заготовке сохрани слова Круг, Лист или Полоса и ГОСТ. "
+            "В заготовке сохрани слова Круг, Лист, Полоса или Отливка и ГОСТ. "
             "В материале сохрани марку и ГОСТ. Пустое поле оставь пустым."
         )
         raw = self.read_image(
@@ -343,9 +353,14 @@ class QwenClient:
         if material:
             title["material_grade"] = {"raw": material[1], "region": region}
             title["material_standard"] = {"raw": material[2], "region": region}
-        stock = re.fullmatch(
-            r"(Круг|Лист|Полоса)\s+(.+)", lines.get("заготовка", ""), re.I
-        )
+        stock_text = lines.get("заготовка", "")
+        if re.fullmatch(r"Отливка\b.*", stock_text, re.IGNORECASE):
+            return title, {
+                "raw": stock_text,
+                "region": region,
+                "form": "casting",
+            }
+        stock = re.fullmatch(r"(Круг|Лист|Полоса)\s+(.+)", stock_text, re.I)
         if stock:
             forms = {"круг": "round", "лист": "sheet", "полоса": "strip"}
             return title, {
