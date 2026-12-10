@@ -1,6 +1,7 @@
 import re
 
 from .plant_catalog import operation_resources
+from .time_readiness import TIME_FIELDS, time_readiness
 
 PREPARATION = {
     "drill": "Просверлить отверстия под выбранный способ получения резьбы",
@@ -22,6 +23,7 @@ TEXT_FIELDS = (
     "threading",
     "machine",
     "tool",
+    *TIME_FIELDS,
 )
 
 
@@ -133,4 +135,5 @@ def create_draft(dimension, catalog, values):
         "tool": tool,
         "transitions": transitions,
         "missing": missing,
+        "time_readiness": time_readiness(fields, confirmed),
     }

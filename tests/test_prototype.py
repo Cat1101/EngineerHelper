@@ -133,10 +133,28 @@ class LocalApiTest(unittest.TestCase):
         self.assertEqual(
             [step["count"] for step in result["transitions"]], [3] * 3
         )
+        self.assertEqual(len(result["time_readiness"]["piece"]["missing"]), 2)
+        self.assertEqual(len(result["time_readiness"]["setup"]["missing"]), 1)
+        with urlopen(
+            request(
+                {
+                    **fields,
+                    "setup_reference": "Setup worksheet row 2",
+                    "batch_size": "20",
+                }
+            ),
+            timeout=5,
+        ) as response:
+            timing = json.load(response)["time_readiness"]
+        self.assertEqual(
+            timing["setup"], {"missing": [], "unit": "мин/партию"}
+        )
+        self.assertEqual(timing["batch_size"], 20)
         for change in (
             {"count": "4"},
             {"machine": "unknown"},
             {"resource_evidence": ""},
+            {"batch_size": "1.5"},
         ):
             with self.subTest(change=change):
                 with self.assertRaises(HTTPError) as error:

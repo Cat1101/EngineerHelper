@@ -40,6 +40,14 @@ export function operationForm(resources, saved, save) {
   buttons.append(submitButton("Сохранить черновик", "draft"),
     submitButton("Подтвердить операцию", "confirm", "primary"));
 
+  const timing = element("fieldset", "", "operation-time");
+  timing.append(
+    element("legend", "Исходные данные для нормирования"),
+    field("mode_reference", "Режимы и рабочие ходы по переходам · ссылка или запись", fields.mode_reference),
+    field("piece_reference", "Методика Тшт и исходные минуты · источник", fields.piece_reference),
+    field("setup_reference", "Состав наладки и исходные минуты Тпз · источник", fields.setup_reference),
+    field("batch_size", "Размер партии, шт.", fields.batch_size),
+  );
   form.append(
     element("h4", "Черновик операции"),
     field("scope", "Исполнение и вид на листе", fields.scope),
@@ -60,6 +68,7 @@ export function operationForm(resources, saved, save) {
     field("resource_evidence", "Что подтверждает совместимость станка и метчика", fields.resource_evidence),
     field("author", "Технолог · имя или роль", fields.author),
     field("note", "Комментарий технолога", fields.note),
+    timing,
     buttons,
     status,
   );
@@ -78,6 +87,34 @@ export function operationForm(resources, saved, save) {
     }
   });
   return form;
+}
+
+function addTimeReadiness(panel, timing, fields, stale) {
+  if (!timing) return;
+  const section = element("section", "", "operation-time");
+  section.append(element("h4", "Готовность к нормированию"));
+  if (stale) {
+    section.append(element("p", "Обновите операцию и повторите проверку входных данных."));
+    panel.append(section);
+    return;
+  }
+  for (const [label, result] of [["Тшт", timing.piece], ["Тпз", timing.setup]]) {
+    const text = result.missing.length ? "Нужны исходные данные" : "Входы указаны, ожидается расчёт нормировщика";
+    section.append(element("p", `${label} · ${result.unit} · ${text}`));
+    const list = element("ul");
+    for (const item of result.missing) list.append(element("li", `${item.input} · ${item.owner}`));
+    if (list.childElementCount) section.append(list);
+  }
+  const sources = [fields.mode_reference, fields.piece_reference, fields.setup_reference].filter(Boolean);
+  if (sources.length) {
+    const list = element("ul");
+    for (const source of sources) list.append(element("li", source));
+    section.append(element("h4", "Указанные источники"), list);
+  }
+  const batch = timing.batch_size ? `Размер партии · ${timing.batch_size} шт.`
+    : "Размер партии понадобится для расчёта времени на всю партию.";
+  section.append(element("p", batch));
+  panel.append(section);
 }
 
 export function operationSummary(operation, stale, openRegion) {
@@ -117,5 +154,6 @@ export function operationSummary(operation, stale, openRegion) {
     for (const question of operation.missing) list.append(element("li", question));
     panel.append(element("h4", "Что уточнить технологу"), list);
   }
+  addTimeReadiness(panel, operation.time_readiness, operation.fields, stale);
   return panel;
 }

@@ -174,3 +174,15 @@ button.record:hover { background: #f0f7f3; }
   padding: 0.8rem 0;
   border-top: 1px solid #b7ccc2;
 }
+
+.operation-time {
+  min-width: 0;
+  padding: 0.6rem;
+  border: 1px solid #b7ccc2;
+  border-radius: 6px;
+}
+
+fieldset.operation-time {
+  display: grid;
+  gap: 0.45rem;
+}
