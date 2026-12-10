@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import requests
 from PIL import Image, ImageOps
 
+from .operation_draft import create_draft
 from .pipeline import analyze_image, configure_runtime
 from .plant_catalog import Catalog, operation_resources
 from .qwen import MODEL, validate
@@ -31,6 +32,7 @@ STATIC_ASSETS = {
     "/app.js": "app.js",
     "/card-editor.js": "card-editor.js",
     "/draft.js": "draft.js",
+    "/operation.js": "operation.js",
     "/style.css": "style.css",
 }
 ASSET_TYPES = {
@@ -137,6 +139,8 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.analyze_drawing()
         elif route == "/api/operation-resources":
             self.lookup_operation()
+        elif route == "/api/operation-draft":
+            self.lookup_operation(save_draft=True)
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -173,7 +177,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
             return None
         return payload
 
-    def lookup_operation(self):
+    def lookup_operation(self, *, save_draft=False):
         payload = self.read_card_payload()
         if payload is None:
             return
@@ -188,7 +192,12 @@ class DrawingHandler(BaseHTTPRequestHandler):
             )
             return
         try:
-            result = operation_resources(dimension, self.server.catalog)
+            if save_draft:
+                result = create_draft(
+                    dimension, self.server.catalog, payload.get("fields")
+                )
+            else:
+                result = operation_resources(dimension, self.server.catalog)
         except ValueError as error:
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
         else:

@@ -3,6 +3,7 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
 
 from .thread_labels import THREAD, normalize_thread_text, thread_callout
 
@@ -14,6 +15,11 @@ INVENTORY_HEADER = (
     "Номенклатура, Базовая единица измерения",
     "Конечный остаток",
 )
+
+
+def resource_id(kind, *evidence):
+    data = json.dumps(evidence, ensure_ascii=False, sort_keys=True).encode()
+    return f"{kind}-{sha256(data).hexdigest()[:20]}"
 
 
 @dataclass(frozen=True)
@@ -108,7 +114,9 @@ def read_machines(path):
         seen.add(key)
         machines.append(
             {
-                "id": f"machine-{len(machines) + 1}",
+                "id": resource_id(
+                    "machine", name, shop, document, page, operations, evidence
+                ),
                 "model": name.strip(),
                 "shop": shop.strip(),
                 "operations": operations,
@@ -135,7 +143,7 @@ def tap_record(name, quantity, source):
     match = threads[0]
     unit = re.search(r",\s*([а-яёa-z.]+)\s*$", name, re.IGNORECASE)
     return {
-        "id": f"tap-{source['row']}",
+        "id": resource_id("tap", name, quantity, source),
         "name": name,
         "quantity": quantity,
         "unit": unit[1] if unit else "",

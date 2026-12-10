@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 
 from PIL import Image
 
+from engineer_helper.plant_catalog import Catalog, tap_record
 from engineer_helper.rules import round_stock_check
 from engineer_helper.server import AnalysisServer, save_upload
 
@@ -82,6 +83,69 @@ class LocalApiTest(unittest.TestCase):
         self.assertEqual(
             result["sources_loaded"], {"machines": False, "tools": False}
         )
+
+    def test_confirmed_operation_requires_evidence_and_resolves_catalog_ids(
+        self,
+    ):
+        machine = {
+            "id": "test-machine",
+            "model": "Training 01",
+            "shop": "Shop A",
+            "operations": ["drilling"],
+            "source": {"document": "equipment.pdf", "page": 3},
+        }
+        source = {"document": "stock.xlsx", "row": 10, "date": "2026-01-01"}
+        tool = tap_record("Метчик M6-6H, шт", 4, source)
+        self.server.catalog = Catalog((machine,), (tool,))
+        dimension = {
+            "raw": "3 отв. M6-6H",
+            "feature": "Thread",
+            "region": "d17",
+        }
+        fields = {
+            "scope": "00 / view A",
+            "hole": "From view A",
+            "setup": "From setup sheet",
+            "resource_evidence": "Passport and approved setup",
+            "preparation": "drill",
+            "threading": "cut",
+            "count": "3",
+            "author": "Technologist",
+            "machine": machine["id"],
+            "tool": tool["id"],
+            "confirm": True,
+        }
+
+        def request(values):
+            return Request(
+                f"{self.address}/api/operation-draft",
+                data=json.dumps(
+                    {"dimension": dimension, "fields": values}
+                ).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+
+        with urlopen(request(fields), timeout=5) as response:
+            result = json.load(response)
+        self.assertEqual(result["status"], "confirmed")
+        self.assertEqual(result["machine"]["source"]["page"], 3)
+        self.assertEqual(result["tool"]["source"]["row"], 10)
+        self.assertEqual(
+            [step["count"] for step in result["transitions"]], [3] * 3
+        )
+        for change in (
+            {"count": "4"},
+            {"machine": "unknown"},
+            {"resource_evidence": ""},
+        ):
+            with self.subTest(change=change):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(request({**fields, **change}), timeout=5)
+                self.assertEqual(error.exception.code, 400)
+        with urlopen(request({}), timeout=5) as response:
+            draft = json.load(response)
+        self.assertEqual(draft["status"], "draft")
+        self.assertTrue(draft["missing"])
 
     def test_home_starts_with_an_empty_upload_screen(self):
         with urlopen(self.address, timeout=5) as response:

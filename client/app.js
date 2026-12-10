@@ -1,5 +1,6 @@
 import { applyEdit, dimensionDescription, editorFields, GEAR_FIELDS, RECORD_GROUPS, TITLE_FIELDS } from "./card-editor.js";
 import { readDraft, saveDraft } from "./draft.js";
+import { operationForm, operationSummary } from "./operation.js";
 
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -267,10 +268,12 @@ function showResources(panel, result) {
   panel.append(node("h4", "", "Вопросы к операции"), list);
 }
 
-function resourceLookup(container, item) {
+function resourceLookup(container, item, index) {
   const panel = node("div", "resource-results");
   panel.setAttribute("aria-live", "polite");
   const button = action("Подобрать ресурсы", async () => {
+    const drawing = current;
+    const dimension = { raw: item.raw, feature: item.feature, region: item.region };
     if (item.region) selectRegion(item.region);
     button.disabled = true;
     panel.replaceChildren(node("p", "", "Идёт поиск в каталогах…"));
@@ -278,9 +281,28 @@ function resourceLookup(container, item) {
       const result = await json("./api/operation-resources", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dimension: { raw: item.raw, feature: item.feature, region: item.region } }),
+        body: JSON.stringify({ dimension }),
       });
+      if (current !== drawing || !panel.isConnected) return;
       showResources(panel, result);
+      const saved = drawing.operation;
+      const sameSignature = saved?.index === index && saved.dimension.raw === dimension.raw
+        && saved.dimension.region === dimension.region;
+      panel.append(operationForm(result, sameSignature ? saved : null, async (fields) => {
+        const operation = await json("./api/operation-draft", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dimension, fields }),
+        });
+        if (current !== drawing || !panel.isConnected) return;
+        const history = drawing.operation_history || [];
+        drawing.operation_history = saved ? [...history, saved] : history;
+        drawing.operation = { ...operation, index, saved_at: new Date().toISOString() };
+        drawing.operation_stale = false;
+        renderDetails();
+        ui.details.querySelector(".operation-summary button")?.focus();
+        await persistDraft();
+      }));
     } catch (error) {
       panel.replaceChildren(node("p", "", error.message));
     } finally {
@@ -327,17 +349,20 @@ function renderDetails() {
     editableGroup("local_requirements");
     group("Сверить по листу", card.review?.map((text) => row(text, "", null, true)));
   } else if (activeTab === "equipment") {
+    if (current.operation) {
+      ui.details.append(operationSummary(current.operation, current.operation_stale, selectRegion));
+    }
     group("Предварительный подбор", machines?.map((item) => row(
       item.operation, [item.candidate, item.reason, item.checks].filter(Boolean).join(" · "), item.region, true,
     )));
     const threaded = card.document_type === "part_drawing"
-      ? card.dimensions.filter((item) => /[mм]\d{1,3}/i.test(item.raw)) : [];
+      ? [...card.dimensions.entries()].filter(([, item]) => /[MМ]\d{1,3}/.test(item.raw)) : [];
     if (threaded.length) {
       ui.details.append(node("h3", "group-title", "Поиск по резьбовой подписи"));
-      for (const item of threaded) {
+      for (const [index, item] of threaded) {
         const container = node("section", "resource-lookup");
         container.append(row(item.raw, item.feature, item.region));
-        resourceLookup(container, item);
+        resourceLookup(container, item, index);
         ui.details.append(container);
       }
     }
@@ -441,7 +466,11 @@ async function saveEdit(remove = false) {
       body: JSON.stringify({ card, regions: current.regions }),
     }) : {};
     previous = { card: oldCard, stock_check, machine_hints };
-    current = { ...current, ...checks, card, review_state: { ...current.review_state, checked: false } };
+    current = {
+      ...current, ...checks, card, original_card: current.original_card || oldCard,
+      operation_stale: Boolean(current.operation),
+      review_state: { ...current.review_state, checked: false },
+    };
     const oldFocus = edit.trigger;
     closeEditor(false);
     renderCardHeader();
@@ -465,7 +494,10 @@ async function saveEdit(remove = false) {
 async function undoEdit() {
   if (!previous || savingEdit) return;
   closeEditor(false);
-  current = { ...current, ...previous, review_state: { ...current.review_state, checked: false } };
+  current = {
+    ...current, ...previous, operation_stale: Boolean(current.operation),
+    review_state: { ...current.review_state, checked: false },
+  };
   previous = null;
   renderCardHeader();
   renderDetails();

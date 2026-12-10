@@ -149,3 +149,28 @@ button.record:hover { background: #f0f7f3; }
 .resource-entry p {
   margin: 0.25rem 0;
 }
+
+.operation-summary {
+  padding: 0.65rem 0.8rem;
+  background: var(--pale);
+  border-radius: 8px;
+}
+
+.operation-summary h3,
+.operation-form h4 {
+  margin: 0 0 0.5rem;
+}
+
+.operation-summary p,
+.operation-summary li,
+.operation-message {
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.operation-form {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.8rem 0;
+  border-top: 1px solid #b7ccc2;
+}
