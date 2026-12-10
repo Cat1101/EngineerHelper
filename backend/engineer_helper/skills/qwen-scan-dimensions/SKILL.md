@@ -41,6 +41,7 @@ description: Transcribe small dimension labels, fits, and stacked limit deviatio
 и уже видимые символы при автоматическом принятии повторного чтения.
 
 Для подписей в карточке используй [привязку к геометрии](references/features.md).
+Резьбовые надписи сверяй по [правилам чтения резьбы](references/threaded-holes.md).
 Читай [параметры венца](references/gear-table.md) с отдельной вырезки таблицы.
 Для рамок допусков и обозначений шероховатости используй
 [чтение местных обозначений](references/machining-annotations.md).

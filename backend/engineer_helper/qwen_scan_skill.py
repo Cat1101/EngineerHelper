@@ -16,6 +16,7 @@ from .scan_ocr import (
     normalize_scan_diameter,
     parallel_line_rotation,
 )
+from .thread_labels import thread_callout
 from .vision import encode_image, is_vertical
 
 
@@ -32,7 +33,9 @@ STACKED_TEXT = re.compile(r"[+−-]\d+(?:[.,]\d+)?\s*/\s*[+−-]\d")
 @lru_cache(maxsize=1)
 def skill_instructions():
     _, _, body = SKILL_FILE.read_text(encoding="utf-8").split("---", 2)
-    return body.partition("## Повторное чтение")[0].strip()
+    main = body.partition("## Повторное чтение")[0].strip()
+    thread_notes = SKILL_FILE.with_name("references") / "threaded-holes.md"
+    return f"{main}\n\n{thread_notes.read_text(encoding='utf-8').strip()}"
 
 
 @lru_cache(maxsize=1)
@@ -101,7 +104,8 @@ def read_batch(client, overview, gray, regions, rotations):
         if isinstance(raw, str):
             raw = normalize_scan_diameter(raw.strip())
             if is_view_scale(raw) or (
-                SCAN_NUMBER.fullmatch(raw) and raw.count("(") == raw.count(")")
+                (SCAN_NUMBER.fullmatch(raw) or thread_callout(raw))
+                and raw.count("(") == raw.count(")")
             ):
                 readings[key] = raw
     return readings

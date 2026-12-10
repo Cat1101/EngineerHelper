@@ -8,8 +8,8 @@ from engineer_helper.plant_catalog import (
     operation_resources,
     read_machines,
     tap_record,
-    thread_callout,
 )
+from engineer_helper.thread_labels import thread_callout
 
 
 class PlantCatalogTest(unittest.TestCase):
@@ -23,6 +23,8 @@ class PlantCatalogTest(unittest.TestCase):
         self.assertIsNone(thread_callout("M5")["count"])
         self.assertIsNone(thread_callout("Е(2:1)"))
         self.assertIsNone(thread_callout("M5-6h"))
+        self.assertIsNone(thread_callout("m5"))
+        self.assertEqual(thread_callout("3×М8-6Н")["count"], 3)
         self.assertIsNone(thread_callout("R5"))
 
     def test_resources_keep_stock_and_evidence_and_exclude_wrong_pitch(self):

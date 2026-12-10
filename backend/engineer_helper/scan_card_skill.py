@@ -7,6 +7,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .qwen_scan_skill import SKILL_FILE, STACKED_TEXT, ask
 from .rules import DIAMETER
+from .thread_labels import thread_callout
 from .vision import encode_image
 
 
@@ -140,6 +141,15 @@ def read_features(client, drawing, readings, title=None):
 
 
 def feature_for(raw, role=None):
+    if thread := thread_callout(raw):
+        if thread["count"]:
+            return (
+                f"Метрическая резьба в группе отверстий ({thread['count']} шт.)",
+                "hole_diameter",
+            )
+        if thread["tolerance"] or role == "hole":
+            return "Внутренняя метрическая резьба", "hole_diameter"
+        return "Метрическая резьба", "other"
     if HOLE_LABEL.match(raw) or re.match(r"^\d+\s+отв", raw, re.I):
         return "Количество и диаметр отверстий", "hole_diameter"
     if re.search(r"[xXхХ×]\s*\d+(?:[.,]\d+)?°", raw):

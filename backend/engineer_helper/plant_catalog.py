@@ -1,16 +1,11 @@
 import json
 import math
 import re
-import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 
-THREAD = r"m(?P<diameter>[1-9]\d{0,2})(?:\s*x\s*(?P<pitch>\d+(?:\.\d+)?))?"
-CALLOUT = re.compile(
-    rf"(?:(?P<count>[1-9]\d{{0,3}})\s*отв\.?\s*)?{THREAD}"
-    r"(?:\s*[- ]\s*(?P<tolerance>\d{1,2}h))?"
-    r"(?:\s*[-.]?\s*(?P<suffix_count>[1-9]\d{0,3})\s*отв\.?)?"
-)
+from .thread_labels import THREAD, normalize_thread_text, thread_callout
+
 TOOL_THREAD = re.compile(
     rf"(?<![\w.]){THREAD}(?:[ -]+(?P<tolerance>\d{{1,2}}h))?"
     r"(?!\w|\.\d|\s*x\s*\d)"
@@ -19,31 +14,6 @@ INVENTORY_HEADER = (
     "Номенклатура, Базовая единица измерения",
     "Конечный остаток",
 )
-
-
-def normalize(text):
-    return (
-        unicodedata.normalize("NFKC", text)
-        .casefold()
-        .translate(str.maketrans("мхн×,−–—", "mxhx.---"))
-    )
-
-
-def thread_callout(raw):
-    if re.search(r"\d[hн]\b", raw):
-        return None
-    match = CALLOUT.fullmatch(normalize(raw).strip())
-    if not match or (match["count"] and match["suffix_count"]):
-        return None
-    count = match["count"] or match["suffix_count"]
-    return {
-        "diameter_mm": int(match["diameter"]),
-        "pitch_mm": float(match["pitch"]) if match["pitch"] else None,
-        "tolerance": match["tolerance"].upper()
-        if match["tolerance"]
-        else None,
-        "count": int(count) if count else None,
-    }
 
 
 @dataclass(frozen=True)
@@ -159,7 +129,7 @@ def tap_record(name, quantity, source):
         return None
     if type(quantity) is bool:
         return None
-    threads = list(TOOL_THREAD.finditer(normalize(name)))
+    threads = list(TOOL_THREAD.finditer(normalize_thread_text(name)))
     if len(threads) != 1:
         return None
     match = threads[0]

@@ -12,7 +12,7 @@ from .vision import encode_image, is_vertical, view_position
 
 
 MODEL = "qwen/qwen3-vl-8b-instruct"
-SCAN_DIMENSION_SKILL_VERSION = 6
+SCAN_DIMENSION_SKILL_VERSION = 7
 BASE_URL = "https://polza.ai/api/v1"
 API_LOCK = Lock()
 TITLE_FIELDS = (
