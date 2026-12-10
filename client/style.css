@@ -175,6 +175,10 @@ button.record:hover { background: #f0f7f3; }
   border-top: 1px solid #b7ccc2;
 }
 
+.fallback-actions {
+  padding: 0 0.8rem 0.7rem;
+}
+
 .operation-time {
   min-width: 0;
   padding: 0.6rem;

@@ -23,6 +23,9 @@ const ui = {
   stamp: byId("stamp"),
   check: byId("stock-check"),
   cardStatus: byId("card-status"),
+  fallbackActions: byId("fallback-actions"),
+  retryAnalysis: byId("retry-analysis"),
+  manualCard: byId("manual-card"),
   cardTabs: byId("card-tabs"),
   cardActions: byId("card-actions"),
   reviewNotice: byId("review-notice"),
@@ -53,6 +56,7 @@ let previous = null;
 let edit = null;
 let savingEdit = false;
 let pdfFile = null;
+let pendingSheet = null;
 
 function node(tag, className = "", text = "") {
   const element = document.createElement(tag);
@@ -93,6 +97,8 @@ function setBusy(value) {
   isBusy = value;
   ui.uploadButton.disabled = value;
   for (const control of ui.pdfPageForm.elements) control.disabled = value;
+  ui.retryAnalysis.disabled = value;
+  ui.manualCard.disabled = value;
   ui.uploadButton.textContent = value ? "Идёт анализ…" : "Открыть чертёж";
 }
 
@@ -136,6 +142,7 @@ function showPreview(file, isPdf) {
   ui.stamp.hidden = true;
   ui.check.hidden = true;
   ui.cardActions.hidden = true;
+  ui.fallbackActions.hidden = true;
   ui.cardTabs.hidden = true;
   ui.details.hidden = true;
   ui.cardStatus.textContent = isPdf ? "Открываю страницу PDF…"
@@ -160,6 +167,7 @@ function show(result, filename) {
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = null;
   ui.cardStatus.hidden = true;
+  ui.fallbackActions.hidden = true;
   ui.cardActions.hidden = false;
   ui.caption.hidden = false;
   ui.cardTabs.hidden = false;
@@ -175,7 +183,8 @@ function renderCardHeader() {
   const { title } = card;
   const type = { part_drawing: "Чертёж детали", assembly_drawing: "Сборочный чертёж" };
   ui.name.textContent = title.name?.raw || filename;
-  ui.meta.textContent = [type[card.document_type] || "Чертёж", title.designation?.raw, model]
+  ui.meta.textContent = [type[card.document_type] || "Чертёж", title.designation?.raw,
+    model || (current.manual ? "Карточка заполнена вручную" : "")]
     .filter(Boolean).join(" · ");
   ui.meta.hidden = false;
   ui.undo.disabled = !previous;
@@ -661,6 +670,7 @@ async function upload(file, page = 1) {
   const isPdf = contentType === "application/pdf";
   const suffix = isPdf ? `?page=${page}` : "";
   const request = { method: "POST", headers: { "Content-Type": contentType }, body: file };
+  pendingSheet = { file, page, suffix, request, preview: null };
   pdfFile = isPdf ? file : null;
   ui.pdfPage.value = page;
   ui.pdfPageForm.hidden = !isPdf;
@@ -670,6 +680,7 @@ async function upload(file, page = 1) {
   try {
     if (isPdf) {
       const preview = await json(`./api/preview${suffix}`, request);
+      pendingSheet.preview = preview;
       ui.image.src = preview.image;
       ui.image.hidden = false;
       ui.fileName.textContent = `${file.name} · стр. ${page}`;
@@ -677,11 +688,42 @@ async function upload(file, page = 1) {
     }
     const result = await json(`./api/analyze${suffix}`, request);
     show(result, file.name);
+    pendingSheet = null;
     notice("Черновая карточка готова.");
     await persistDraft();
   } catch (error) {
     ui.cardStatus.textContent = error.message;
     ui.cardStatus.dataset.error = "true";
+    ui.fallbackActions.hidden = false;
+    ui.manualCard.hidden = isPdf && !pendingSheet.preview;
+    readDraft().then((draft) => {
+      if (draft && !current && !isBusy) ui.resume.hidden = false;
+    }).catch(() => {});
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function openManualCard() {
+  if (!pendingSheet || isBusy) return;
+  const { file, suffix, request, preview } = pendingSheet;
+  setBusy(true);
+  try {
+    const sheet = preview || await json(`./api/preview${suffix}`, request);
+    const title = Object.fromEntries(Object.keys(TITLE_FIELDS).map((field) => [field, null]));
+    const card = {
+      document_type: "part_drawing", title, stock: null,
+      dimensions: [], requirements: [], operations: [], review: [],
+    };
+    show({
+      ...sheet, card, manual: true, regions: {}, machine_hints: [],
+      stock_check: { status: "not_applicable" },
+    }, file.name);
+    pendingSheet = null;
+    notice("Добавьте подписи и требования по листу.");
+    await persistDraft();
+  } catch (error) {
+    ui.cardStatus.textContent = error.message;
   } finally {
     setBusy(false);
   }
@@ -720,6 +762,10 @@ ui.pdfPageForm.addEventListener("submit", (event) => {
   event.preventDefault();
   upload(pdfFile, ui.pdfPage.valueAsNumber);
 });
+ui.retryAnalysis.addEventListener("click", () => {
+  if (pendingSheet) upload(pendingSheet.file, pendingSheet.page);
+});
+ui.manualCard.addEventListener("click", openManualCard);
 ui.zoomOut.addEventListener("click", () => setZoom(zoom - 25));
 ui.zoomIn.addEventListener("click", () => setZoom(zoom + 25));
 ui.zoomReset.addEventListener("click", () => setZoom(100));
@@ -734,7 +780,12 @@ ui.editorDelete.addEventListener("click", () => saveEdit(true));
 ui.resume.addEventListener("click", async () => {
   try {
     const draft = await readDraft();
-    if (draft && !isBusy && !current) show(draft, draft.filename);
+    if (draft && !isBusy && !current) {
+      pendingSheet = null;
+      pdfFile = null;
+      ui.pdfPageForm.hidden = true;
+      show(draft, draft.filename);
+    }
   } catch {
     notice("Браузер не открыл сохранённый черновик.", true);
   }
