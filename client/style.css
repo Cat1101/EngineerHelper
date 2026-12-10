@@ -133,3 +133,19 @@ button.record:hover { background: #f0f7f3; }
   .button { padding-inline: 9px; }
   .connection { font-size: .7rem; }
 }
+.resource-lookup {
+  padding-block: 0.6rem;
+  border-bottom: 1px solid currentColor;
+}
+
+.resource-results h4 {
+  margin-bottom: 0.4rem;
+}
+
+.resource-entry {
+  margin-block: 0.7rem;
+}
+
+.resource-entry p {
+  margin: 0.25rem 0;
+}

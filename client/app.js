@@ -230,6 +230,66 @@ function manualLabel() {
   return node("span", "manual-label", "Вручную");
 }
 
+function resourceLine(parent, heading, detail) {
+  const entry = node("div", "resource-entry");
+  entry.append(node("strong", "", heading), node("p", "record-extra", detail));
+  parent.append(entry);
+}
+
+function showResources(panel, result) {
+  panel.replaceChildren(node("h4", "", "Кандидаты из каталогов"));
+  const { thread, machines, tools, sources_loaded: sources, checks } = result;
+  const count = thread.count ? `Повторов по подписи — ${thread.count}.` : "Уточните количество отверстий.";
+  panel.append(node("p", "", `${count} Сверьте исполнение и выноску на листе.`));
+  if (!sources.machines) {
+    panel.append(node("p", "", "Каталог оборудования не подключён."));
+  } else if (!machines.length) {
+    panel.append(node("p", "", "В каталоге нет кандидатов для сверления."));
+  }
+  for (const machine of machines) {
+    resourceLine(panel, `${machine.model} · ${machine.shop}`,
+      `${machine.source.document}, стр. ${machine.source.page}. ${machine.evidence} Проверьте установ и возможности модели.`);
+  }
+  if (!sources.tools) {
+    panel.append(node("p", "", "Складская ведомость не подключена."));
+  } else if (!tools.length) {
+    panel.append(node("p", "", "Метчики с такими параметрами в ведомости не найдены."));
+  }
+  for (const tool of tools) {
+    const source = tool.source;
+    const type = tool.forming ? "Бесстружечное исполнение. " : "";
+    resourceLine(panel, tool.name,
+      `${type}Остаток на ${source.date} — ${tool.quantity} ${tool.unit}. ` +
+      `${source.document}, лист «${source.sheet}», строка ${source.row}. Проверьте ${tool.checks.join(", ").toLowerCase()}.`);
+  }
+  const list = node("ul");
+  list.append(...checks.map((check) => node("li", "", check)));
+  panel.append(node("h4", "", "Вопросы к операции"), list);
+}
+
+function resourceLookup(container, item) {
+  const panel = node("div", "resource-results");
+  panel.setAttribute("aria-live", "polite");
+  const button = action("Подобрать ресурсы", async () => {
+    if (item.region) selectRegion(item.region);
+    button.disabled = true;
+    panel.replaceChildren(node("p", "", "Идёт поиск в каталогах…"));
+    try {
+      const result = await json("./api/operation-resources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dimension: { raw: item.raw, feature: item.feature, region: item.region } }),
+      });
+      showResources(panel, result);
+    } catch (error) {
+      panel.replaceChildren(node("p", "", error.message));
+    } finally {
+      button.disabled = false;
+    }
+  });
+  container.append(button, panel);
+}
+
 function editableGroup(section) {
   const [title, , addLabel] = RECORD_GROUPS[section];
   const header = node("div", "group-header");
@@ -270,6 +330,17 @@ function renderDetails() {
     group("Предварительный подбор", machines?.map((item) => row(
       item.operation, [item.candidate, item.reason, item.checks].filter(Boolean).join(" · "), item.region, true,
     )));
+    const threaded = card.document_type === "part_drawing"
+      ? card.dimensions.filter((item) => /[mм]\d{1,3}/i.test(item.raw)) : [];
+    if (threaded.length) {
+      ui.details.append(node("h3", "group-title", "Поиск по резьбовой подписи"));
+      for (const item of threaded) {
+        const container = node("section", "resource-lookup");
+        container.append(row(item.raw, item.feature, item.region));
+        resourceLookup(container, item);
+        ui.details.append(container);
+      }
+    }
   } else {
     renderReportControls();
   }

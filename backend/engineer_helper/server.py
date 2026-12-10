@@ -15,6 +15,7 @@ import requests
 from PIL import Image, ImageOps
 
 from .pipeline import analyze_image, configure_runtime
+from .plant_catalog import Catalog, operation_resources
 from .qwen import MODEL, validate
 from .rules import machine_hints, round_stock_check
 from .vision import TASK_SIZES
@@ -59,6 +60,7 @@ class AnalysisServer(ThreadingHTTPServer):
         super().__init__(address, DrawingHandler)
         self.settings = settings
         self.analysis_lock = Lock()
+        self.catalog = getattr(settings, "plant_catalog", Catalog())
 
     def configuration(self):
         weights = [self.settings.weights / f"{name}.pt" for name in TASK_SIZES]
@@ -133,16 +135,18 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.check_card()
         elif route == "/api/analyze":
             self.analyze_drawing()
+        elif route == "/api/operation-resources":
+            self.lookup_operation()
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
-    def check_card(self):
+    def read_card_payload(self):
         if self.headers.get_content_type() != "application/json":
             self.send_json(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
                 {"error": "Ожидается карточка в JSON."},
             )
-            return
+            return None
         length = self.headers.get("Content-Length", "")
         if (
             not length.isascii()
@@ -153,10 +157,48 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.send_json(
                 HTTPStatus.BAD_REQUEST, {"error": "Неверный размер карточки."}
             )
-            return
+            return None
         try:
             self.connection.settimeout(30)
             payload = json.loads(self.rfile.read(int(length)))
+        except (ValueError, RecursionError, TimeoutError):
+            self.send_json(
+                HTTPStatus.BAD_REQUEST, {"error": "Проверьте JSON."}
+            )
+            return None
+        if not isinstance(payload, dict):
+            self.send_json(
+                HTTPStatus.BAD_REQUEST, {"error": "Ожидается объект JSON."}
+            )
+            return None
+        return payload
+
+    def lookup_operation(self):
+        payload = self.read_card_payload()
+        if payload is None:
+            return
+        dimension = payload.get("dimension")
+        if not isinstance(dimension, dict) or not all(
+            isinstance(dimension.get(key), str) and len(dimension[key]) <= 500
+            for key in ("raw", "feature", "region")
+        ):
+            self.send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"error": "Проверьте подпись и её привязку."},
+            )
+            return
+        try:
+            result = operation_resources(dimension, self.server.catalog)
+        except ValueError as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        else:
+            self.send_json(HTTPStatus.OK, result)
+
+    def check_card(self):
+        payload = self.read_card_payload()
+        if payload is None:
+            return
+        try:
             regions = payload["regions"]
             if not isinstance(regions, dict) or not all(
                 isinstance(region, dict)
@@ -167,7 +209,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
             card = validate(payload["card"], regions, allow_unlinked=True)
             stock_check = round_stock_check(card)
             hints = machine_hints(card, stock_check, regions)
-        except (ValueError, KeyError, TypeError, RecursionError, TimeoutError):
+        except (ValueError, KeyError, TypeError):
             self.send_json(
                 HTTPStatus.BAD_REQUEST,
                 {
@@ -244,6 +286,8 @@ def main():
     parser.add_argument("--client-dir", type=Path, default=root / "client")
     parser.add_argument("--env-file", type=Path)
     parser.add_argument("--weights", type=Path, default=root / "weights")
+    parser.add_argument("--machine-catalog", type=Path)
+    parser.add_argument("--tool-inventory", type=Path)
     parser.add_argument("--scene-weights", type=Path)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--port", type=int, default=8765)
@@ -252,6 +296,12 @@ def main():
         parser.error(
             "Запустите из корня репозитория или укажите --client-dir."
         )
+    try:
+        settings.plant_catalog = Catalog.from_paths(
+            settings.machine_catalog, settings.tool_inventory
+        )
+    except (OSError, TypeError, ValueError) as error:
+        parser.error(str(error))
     configure_runtime(root, settings.env_file)
     with AnalysisServer(("127.0.0.1", settings.port), settings) as server:
         print(

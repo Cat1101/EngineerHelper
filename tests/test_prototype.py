@@ -62,6 +62,27 @@ class LocalApiTest(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.address = f"http://127.0.0.1:{self.server.server_port}"
 
+    def test_local_lookup_does_not_require_qwen(self):
+        request = Request(
+            f"{self.address}/api/operation-resources",
+            data=json.dumps(
+                {
+                    "dimension": {
+                        "raw": "M5-6H",
+                        "feature": "Thread",
+                        "region": "",
+                    },
+                }
+            ).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urlopen(request, timeout=5) as response:
+            result = json.load(response)
+        self.assertEqual(result["thread"]["diameter_mm"], 5)
+        self.assertEqual(
+            result["sources_loaded"], {"machines": False, "tools": False}
+        )
+
     def test_home_starts_with_an_empty_upload_screen(self):
         with urlopen(self.address, timeout=5) as response:
             home = response.read().decode("utf-8")

@@ -19,6 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 archived-scans = ["onnxruntime>=1.17,<2"]
+plant-catalog = ["openpyxl>=3.1,<4"]
 dev = ["ruff>=0.15,<1"]
 
 [project.scripts]
