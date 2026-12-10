@@ -3,18 +3,20 @@ import base64
 import json
 import logging
 import os
+import shutil
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import requests
 from PIL import Image, ImageOps
 
 from .operation_draft import create_draft
+from .pdf_input import PDF_TYPE, render_pdf
 from .pipeline import analyze_image, configure_runtime
 from .plant_catalog import Catalog, operation_resources
 from .qwen import MODEL, validate
@@ -57,6 +59,24 @@ def save_upload(data, content_type, path):
         ) from error
 
 
+def drawing_file(data, content_type, path, page):
+    if content_type == PDF_TYPE:
+        return render_pdf(data, path, page=page)
+    save_upload(data, content_type, path)
+    return None
+
+
+def preview_payload(path, source):
+    with Image.open(path) as image:
+        size = image.size
+    preview = base64.b64encode(path.read_bytes()).decode("ascii")
+    return {
+        "image": f"data:image/png;base64,{preview}",
+        "size": size,
+        **({"source": source} if source else {}),
+    }
+
+
 class AnalysisServer(ThreadingHTTPServer):
     def __init__(self, address, settings):
         super().__init__(address, DrawingHandler)
@@ -75,17 +95,18 @@ class AnalysisServer(ThreadingHTTPServer):
             "has_key": has_key,
             "missing_weights": missing,
             "model": os.getenv("QWEN_MODEL", MODEL),
+            "pdf_available": bool(shutil.which("pdftoppm")),
         }
 
-    def analyze(self, data, content_type):
+    def analyze(self, data, content_type, page=1):
         settings = self.settings
         with TemporaryDirectory(prefix="engineer-helper-") as temporary:
             path = Path(temporary) / "drawing.png"
-            save_upload(data, content_type, path)
+            source = drawing_file(data, content_type, path, page)
             _, result = analyze_image(
                 path, settings.weights, settings.device, settings.scene_weights
             )
-            preview = base64.b64encode(path.read_bytes()).decode("ascii")
+            preview = preview_payload(path, source)
         keys = (
             "card",
             "regions",
@@ -96,8 +117,16 @@ class AnalysisServer(ThreadingHTTPServer):
         )
         return {
             **{key: result[key] for key in keys},
-            "image": f"data:image/png;base64,{preview}",
+            **preview,
         }
+
+    def preview(self, data, content_type, page):
+        with TemporaryDirectory(
+            prefix="engineer-helper-preview-"
+        ) as directory:
+            path = Path(directory) / "drawing.png"
+            source = drawing_file(data, content_type, path, page)
+            return preview_payload(path, source)
 
 
 class DrawingHandler(BaseHTTPRequestHandler):
@@ -137,6 +166,8 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.check_card()
         elif route == "/api/analyze":
             self.analyze_drawing()
+        elif route == "/api/preview":
+            self.analyze_drawing(preview=True)
         elif route == "/api/operation-resources":
             self.lookup_operation()
         elif route == "/api/operation-draft":
@@ -231,13 +262,28 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 {"stock_check": stock_check, "machine_hints": hints},
             )
 
-    def analyze_drawing(self):
+    def upload_page(self, content_type):
+        if content_type != PDF_TYPE:
+            return 1
+        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        values = query.get("page", ["1"])
+        if (
+            len(values) != 1
+            or not values[0].isascii()
+            or not values[0].isdecimal()
+        ):
+            raise ValueError("Укажите положительный номер страницы PDF.")
+        if len(values[0]) > 4 or int(values[0]) < 1:
+            raise ValueError("Укажите номер страницы PDF от 1 до 9999.")
+        return int(values[0])
+
+    def analyze_drawing(self, *, preview=False):
         content_type = self.headers.get_content_type()
         length = self.headers.get("Content-Length", "")
-        if content_type not in IMAGE_TYPES:
+        if content_type not in IMAGE_TYPES and content_type != PDF_TYPE:
             self.send_json(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
-                {"error": "Загрузите PNG или JPEG."},
+                {"error": "Загрузите PDF, PNG или JPEG."},
             )
             return
         if len(length) > 10 or not length.isascii() or not length.isdecimal():
@@ -252,25 +298,33 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 {"error": "Размер файла должен быть от 1 байта до 16 МБ."},
             )
             return
-        if not self.server.configuration()["available"]:
+        if not preview and not self.server.configuration()["available"]:
             self.send_json(
                 HTTPStatus.SERVICE_UNAVAILABLE,
                 {"error": "Настройте ключ Qwen и веса YOLO на сервере."},
             )
             return
-        if not self.server.analysis_lock.acquire(blocking=False):
+        if not preview and not self.server.analysis_lock.acquire(
+            blocking=False
+        ):
             self.send_json(
                 HTTPStatus.CONFLICT,
                 {"error": "Сервер уже обрабатывает один лист."},
             )
             return
         try:
+            page = self.upload_page(content_type)
             self.connection.settimeout(30)
             data = self.rfile.read(length)
             if len(data) != length:
                 raise ValueError("Загрузка файла прервалась.")
             self.connection.settimeout(None)
-            result = self.server.analyze(data, content_type)
+            if preview:
+                result = self.server.preview(data, content_type, page)
+            elif content_type == PDF_TYPE:
+                result = self.server.analyze(data, content_type, page)
+            else:
+                result = self.server.analyze(data, content_type)
         except ValueError as error:
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
         except (OSError, RuntimeError, requests.RequestException) as error:
@@ -278,13 +332,16 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.send_json(
                 HTTPStatus.BAD_GATEWAY,
                 {
-                    "error": "Анализ завершился ошибкой. Проверьте устройство YOLO и подключение к API Qwen."
+                    "error": "Не удалось открыть лист на сервере."
+                    if preview
+                    else "Анализ завершился ошибкой. Проверьте устройство YOLO и подключение к API Qwen."
                 },
             )
         else:
             self.send_json(HTTPStatus.OK, result)
         finally:
-            self.server.analysis_lock.release()
+            if not preview:
+                self.server.analysis_lock.release()
 
 
 def main():

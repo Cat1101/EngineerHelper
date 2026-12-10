@@ -21,15 +21,20 @@
     <div class="heading">
       <div>
         <h1 id="drawing-name">Разбор чертежа</h1>
-        <p id="drawing-meta">Загрузите PNG или JPEG до 16 МБ.</p>
+        <p id="drawing-meta">Загрузите PDF, PNG или JPEG до 16 МБ.</p>
       </div>
       <div class="actions">
         <button id="resume" type="button" class="button" hidden>Открыть черновик</button>
         <button id="upload-button" type="button" class="button primary">Открыть чертёж</button>
-        <input id="upload" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
+        <input id="upload" type="file" accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg" hidden>
       </div>
     </div>
     <p id="notice" class="notice" role="status" hidden></p>
+    <form id="pdf-page-form" class="pdf-page-form" hidden>
+      <label for="pdf-page">Страница PDF</label>
+      <input id="pdf-page" type="number" min="1" max="9999" value="1" required>
+      <button class="button small" type="submit">Открыть страницу</button>
+    </form>
 
     <div class="workspace" id="workspace" hidden>
       <section class="panel drawing-panel" aria-labelledby="drawing-panel-title">

@@ -10,6 +10,8 @@ const ui = {
   connection: byId("connection"),
   upload: byId("upload"),
   uploadButton: byId("upload-button"),
+  pdfPageForm: byId("pdf-page-form"),
+  pdfPage: byId("pdf-page"),
   workspace: byId("workspace"),
   notice: byId("notice"),
   fileName: byId("file-name"),
@@ -50,6 +52,7 @@ let previewUrl = null;
 let previous = null;
 let edit = null;
 let savingEdit = false;
+let pdfFile = null;
 
 function node(tag, className = "", text = "") {
   const element = document.createElement(tag);
@@ -89,6 +92,7 @@ async function persistDraft() {
 function setBusy(value) {
   isBusy = value;
   ui.uploadButton.disabled = value;
+  for (const control of ui.pdfPageForm.elements) control.disabled = value;
   ui.uploadButton.textContent = value ? "Идёт анализ…" : "Открыть чертёж";
 }
 
@@ -111,9 +115,9 @@ function stockLabel(stock) {
   return `${form} ${stock.raw}`;
 }
 
-function showPreview(file) {
+function showPreview(file, isPdf) {
   if (previewUrl) URL.revokeObjectURL(previewUrl);
-  previewUrl = URL.createObjectURL(file);
+  previewUrl = isPdf ? null : URL.createObjectURL(file);
   current = null;
   previous = null;
   closeEditor(false);
@@ -121,7 +125,9 @@ function showPreview(file) {
   ui.resume.hidden = true;
   ui.printReport.hidden = true;
   selected = null;
-  ui.image.src = previewUrl;
+  ui.image.hidden = isPdf;
+  if (previewUrl) ui.image.src = previewUrl;
+  else ui.image.removeAttribute("src");
   ui.name.textContent = file.name;
   ui.meta.hidden = true;
   ui.fileName.textContent = file.name;
@@ -132,7 +138,8 @@ function showPreview(file) {
   ui.cardActions.hidden = true;
   ui.cardTabs.hidden = true;
   ui.details.hidden = true;
-  ui.cardStatus.textContent = "YOLO ищет области, Qwen читает подписи. Анализ может занять несколько минут.";
+  ui.cardStatus.textContent = isPdf ? "Открываю страницу PDF…"
+    : "YOLO ищет области, Qwen читает подписи. Анализ может занять несколько минут.";
   ui.cardStatus.dataset.error = "false";
   ui.cardStatus.hidden = false;
   ui.workspace.hidden = false;
@@ -146,6 +153,10 @@ function show(result, filename) {
   ui.workspace.hidden = false;
   ui.resume.hidden = true;
   ui.image.src = result.image;
+  ui.image.hidden = false;
+  if (result.source?.page) {
+    ui.fileName.textContent = `${filename} · стр. ${result.source.page}`;
+  }
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = null;
   ui.cardStatus.hidden = true;
@@ -628,23 +639,43 @@ function setZoom(value) {
   ui.zoomOut.disabled = ui.workspace.hidden || zoom === 100;
 }
 
-async function upload(file) {
+function uploadType(file) {
+  if (file.type) return file.type;
+  if (/\.pdf$/i.test(file.name)) return "application/pdf";
+  if (/\.png$/i.test(file.name)) return "image/png";
+  if (/\.jpe?g$/i.test(file.name)) return "image/jpeg";
+  return "";
+}
+
+async function upload(file, page = 1) {
   if (!file || isBusy || savingEdit) return;
-  if (!["image/png", "image/jpeg"].includes(file.type)) {
-    notice("Поддерживаются PNG и JPEG. PDF можно сначала экспортировать в изображение.", true);
+  const contentType = uploadType(file);
+  if (!["application/pdf", "image/png", "image/jpeg"].includes(contentType)) {
+    notice("Поддерживаются PDF, PNG и JPEG.", true);
     return;
   }
   if (file.size > 16 * 1024 * 1024) {
     notice("Размер файла превышает 16 МБ.", true);
     return;
   }
+  const isPdf = contentType === "application/pdf";
+  const suffix = isPdf ? `?page=${page}` : "";
+  const request = { method: "POST", headers: { "Content-Type": contentType }, body: file };
+  pdfFile = isPdf ? file : null;
+  ui.pdfPage.value = page;
+  ui.pdfPageForm.hidden = !isPdf;
   setBusy(true);
   notice();
-  showPreview(file);
+  showPreview(file, isPdf);
   try {
-    const result = await json("./api/analyze", {
-      method: "POST", headers: { "Content-Type": file.type }, body: file,
-    });
+    if (isPdf) {
+      const preview = await json(`./api/preview${suffix}`, request);
+      ui.image.src = preview.image;
+      ui.image.hidden = false;
+      ui.fileName.textContent = `${file.name} · стр. ${page}`;
+      ui.cardStatus.textContent = "YOLO ищет области, Qwen читает подписи.";
+    }
+    const result = await json(`./api/analyze${suffix}`, request);
     show(result, file.name);
     notice("Черновая карточка готова.");
     await persistDraft();
@@ -684,6 +715,10 @@ ui.upload.addEventListener("change", () => {
   const file = ui.upload.files[0];
   ui.upload.value = "";
   upload(file);
+});
+ui.pdfPageForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  upload(pdfFile, ui.pdfPage.valueAsNumber);
 });
 ui.zoomOut.addEventListener("click", () => setZoom(zoom - 25));
 ui.zoomIn.addEventListener("click", () => setZoom(zoom + 25));

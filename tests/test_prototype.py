@@ -1,4 +1,5 @@
 import json
+import shutil
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -205,6 +206,33 @@ class LocalApiTest(unittest.TestCase):
         with self.assertRaises(HTTPError) as error:
             urlopen(request, timeout=5)
         self.assertEqual(error.exception.code, 415)
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler is not installed")
+    def test_pdf_preview_opens_selected_page_without_model(self):
+        data = BytesIO()
+        images = [
+            Image.new("RGB", size, "white") for size in [(40, 30), (30, 60)]
+        ]
+        images[0].save(
+            data, format="PDF", save_all=True, append_images=images[1:]
+        )
+
+        def request(page):
+            return Request(
+                f"{self.address}/api/preview?page={page}",
+                data=data.getvalue(),
+                headers={"Content-Type": "application/pdf"},
+            )
+
+        with urlopen(request(2), timeout=12) as response:
+            result = json.load(response)
+        self.assertEqual(result["source"]["format"], "pdf")
+        self.assertEqual(result["source"]["page"], 2)
+        self.assertEqual(result["size"], [2400, 4800])
+        self.assertTrue(result["image"].startswith("data:image/png;base64,"))
+        with self.assertRaises(HTTPError) as error:
+            urlopen(request(3), timeout=12)
+        self.assertEqual(error.exception.code, 400)
 
     def test_checks_accept_dimensions_entered_without_a_yolo_region(self):
         card = {
