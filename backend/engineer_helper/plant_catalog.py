@@ -199,7 +199,13 @@ def inventory_tokens(text):
     text = re.sub(r"\bм(?=\d)", "m", text)
     text = re.sub(r"(?<=\d)[х×](?=\d)", "x", text)
     text = re.sub(r"(?<=\d),(?=\d)", ".", text)
-    return set(re.findall(r"[^\W_]+(?:[./-]\d+)*", text))
+    tokens = re.findall(r"[^\W_]+(?:[./-]\d+)*", text)
+    return {
+        token.rstrip("0").rstrip(".")
+        if re.fullmatch(r"\d+\.\d+", token)
+        else token
+        for token in tokens
+    }
 
 
 def inventory_rows(path):
@@ -231,6 +237,7 @@ def inventory_rows(path):
                 continue
             if isinstance(name, str) and name.startswith("Склад "):
                 warehouse = name.strip()
+                continue
             source = {
                 "document": path.name,
                 "sheet": sheet.title,

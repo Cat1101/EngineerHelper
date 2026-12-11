@@ -3,10 +3,36 @@ import unittest
 from unittest.mock import Mock
 
 from engineer_helper.plant_catalog import Catalog
-from engineer_helper.plant_resources import lookup_resources
+from engineer_helper.plant_resources import find_sources, lookup_resources
+from engineer_helper.thread_labels import thread_callout
 
 
 class PlantResourcesTest(unittest.TestCase):
+    def test_unknown_tolerance_is_flagged_and_unknown_pitch_stays_excluded(
+        self,
+    ):
+        catalog = Catalog(
+            inventory=(
+                {"name": "МЕТЧИК M8, шт", "quantity": 3, "source": {"row": 5}},
+                {
+                    "name": "МЕТЧИК M8 5Н, шт",
+                    "quantity": 8,
+                    "source": {"row": 6},
+                },
+            )
+        )
+        for raw, expected in (("M8-6Н", 1), ("M8×1,25-6Н", 0)):
+            with self.subTest(raw=raw):
+                result, _ = find_sources(
+                    None,
+                    catalog,
+                    [("search_warehouse", "метчик", thread_callout(raw))],
+                )
+                self.assertEqual(len(result), expected)
+                if result:
+                    self.assertEqual(result[0]["source"]["row"], 5)
+                    self.assertEqual(result[0]["match"], "nominal_only")
+
     def test_model_queries_both_sources_and_citations_must_exist(self):
         documents = Mock()
         documents.search.return_value = [

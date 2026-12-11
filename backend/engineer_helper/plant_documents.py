@@ -16,21 +16,25 @@ def clean(value):
 def table_passages(table):
     heading = ""
     designation = ""
+    has_model_column = False
     for raw_row in table.extract():
         row = [clean(cell) for cell in raw_row]
         cells = [cell for cell in row if cell]
         if not cells:
             continue
         if "Наименование" in cells and "Модель" in cells:
+            has_model_column = True
             designation = ""
             heading = ""
             continue
         if len(cells) == 1 and len(row) >= 4:
             designation = ""
             heading = cells[0]
+            if re.search(r"группа\s+станков", heading, re.IGNORECASE):
+                has_model_column = True
             yield heading
             continue
-        if len(row) == 4 and row[2] and row[3].isdigit():
+        if has_model_column and len(row) == 4 and row[2] and row[3].isdigit():
             if row[1]:
                 designation = row[1]
             elif row[0]:
@@ -151,7 +155,8 @@ class PlantDocuments:
         with closing(sqlite3.connect(self.database)) as db:
             rows = db.execute(
                 """SELECT text, source_id, document, page FROM plant_passages
-                WHERE plant_passages MATCH ? ORDER BY rank, rowid LIMIT ?""",
+                WHERE plant_passages MATCH ?
+                ORDER BY (instr(text, 'Модель: ') > 0) DESC, rank, rowid LIMIT ?""",
                 (expression, limit),
             ).fetchall()
         return [

@@ -66,6 +66,7 @@ class PlantDocumentsTest(unittest.TestCase):
         )
         catalog = Catalog(inventory=items)
         self.assertEqual(catalog.find_inventory("сверло 9.2"), [items[0]])
+        self.assertEqual(catalog.find_inventory("сверло 9.20"), [items[0]])
         self.assertEqual(catalog.find_inventory("сверло 9"), [items[2]])
         thread = thread_callout("М8×1,25-6Н")
         exact = catalog.find_inventory("метчик", thread=thread)

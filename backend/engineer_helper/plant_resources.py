@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -10,6 +11,7 @@ from .thread_labels import thread_callout
 
 TOOLS = {"search_equipment", "search_warehouse"}
 MODEL_ERRORS = (ValueError, RuntimeError, TypeError, requests.RequestException)
+LOGGER = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
@@ -35,7 +37,29 @@ def find_sources(documents, catalog, searches):
         else:
             hits = catalog.find_inventory(query, thread=thread, limit=4)
             records = [{"kind": "xlsx", **item} for item in hits]
-        queries.append({"tool": name, "query": query, "matches": len(records)})
+            if (
+                not hits
+                and thread
+                and thread["pitch_mm"] is None
+                and thread["tolerance"]
+            ):
+                nominal = {**thread, "tolerance": None}
+                candidates = catalog.find_inventory(
+                    query, thread=nominal, limit=12
+                )
+                records = [
+                    {"kind": "xlsx", "match": "nominal_only", **item}
+                    for item in candidates
+                    if item["thread"]["tolerance"] is None
+                ][:4]
+        queries.append(
+            {
+                "tool": name,
+                "query": query,
+                "matches": len(records),
+                **({"thread": thread} if thread else {}),
+            }
+        )
         for record in records:
             fingerprint = json.dumps(
                 record, sort_keys=True, ensure_ascii=False
@@ -110,7 +134,7 @@ def ask_json(client, task):
             {"role": "user", "content": json.dumps(task, ensure_ascii=False)},
         ],
         json_object=True,
-        max_tokens=2600,
+        max_tokens=4300 if task["stage"] == "answer" else 1600,
     )
     return parse_response(answer.get("content") or "")
 
@@ -140,7 +164,10 @@ def lookup_resources(
                 client.model = os.getenv("QWEN_PLANT_MODEL") or client.model
             result["model"] = client.model
             plan = lookup_plan(ask_json(client, {**task, "stage": "plan"}))
-        except MODEL_ERRORS:
+        except MODEL_ERRORS as error:
+            LOGGER.warning(
+                "Plant search plan unavailable: %s", type(error).__name__
+            )
             result["error"] = (
                 "Qwen не подготовила поиск. Показаны локальные совпадения."
             )
@@ -165,7 +192,10 @@ def lookup_resources(
                 result["error"] = (
                     "Qwen не привела подтверждённых рекомендаций."
                 )
-        except MODEL_ERRORS:
+        except MODEL_ERRORS as error:
+            LOGGER.warning(
+                "Plant advice unavailable: %s", type(error).__name__
+            )
             result["error"] = (
                 "Qwen не собрала рекомендации. Источники доступны."
             )
