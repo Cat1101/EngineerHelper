@@ -22,6 +22,7 @@ EngineerHelper помогает технологу сверить чертёж �
 | Привязки размера к элементу, таблиц венца, местных обозначений | [scan_card_skill.py](backend/engineer_helper/scan_card_skill.py), [machining_annotations.py](backend/engineer_helper/machining_annotations.py) |
 | Заготовок и подсказок по станкам | [rules.py](backend/engineer_helper/rules.py) |
 | Заводских источников и подбора с Qwen | [plant_documents.py](backend/engineer_helper/plant_documents.py), [plant_catalog.py](backend/engineer_helper/plant_catalog.py), [скилл подбора](backend/engineer_helper/skills/plant-resources/SKILL.md) |
+| Автоматического черновика техпроцесса | [process_draft.py](backend/engineer_helper/process_draft.py), [скилл маршрута](backend/engineer_helper/skills/process-draft/SKILL.md), [карточка](client/process-draft.js) |
 | Редактора, подсветки и черновика | [client/](client/), в том числе `card-editor.js` и `draft.js` |
 | Пакетного прогона и автономной HTML-карточки | [cli.py](backend/engineer_helper/cli.py), [report.py](backend/engineer_helper/report.py) |
 
@@ -242,3 +243,7 @@ PyTorch укажите `--device 0`. Для другого файла настр
    «Искать по словам». Затем попросите Qwen подобрать станок и инструмент
    по операции. Откройте ссылки на страницы PDF и сверьте номера строк
    ведомости. [Подбор по документации](docs/plant-catalog.md#локальный-поиск-по-документации).
+6. Откройте векторный чертёж и вкладку «Техпроцесс». Нажмите «Собрать по PDF».
+   Сверьте исполнение, порядок операций, технические требования, ссылки
+   на выноски и связанные ресурсы. Проверьте, что при ошибке API чертёж
+   и предыдущий черновик остаются доступны. [Черновик техпроцесса](docs/process-draft.md).

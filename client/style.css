@@ -186,6 +186,104 @@ button.record:hover { background: #f0f7f3; }
   overflow-wrap: anywhere;
 }
 
+.process-panel {
+  padding: 4px;
+  font-size: .86rem;
+}
+
+.process-header,
+.process-operation summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.process-header {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.process-header h3,
+.process-header p {
+  margin: 0;
+}
+
+.process-message,
+.process-sheet-checks {
+  padding: 7px 10px;
+  margin: 0 0 9px;
+  background: var(--pale);
+  border-radius: 6px;
+}
+
+.process-panel summary {
+  cursor: pointer;
+}
+
+.process-operations {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.process-operation {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.process-operation summary {
+  padding: 8px 10px;
+  justify-content: flex-start;
+}
+
+.process-operation > details[open] > summary {
+  background: var(--pale);
+}
+
+.process-number {
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+  font-weight: 720;
+}
+
+.process-operation-meta {
+  margin-left: auto;
+  text-align: right;
+  color: var(--muted);
+  font-size: .74rem;
+}
+
+.process-operation-body {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px 12px;
+}
+
+.process-operation-body :is(h4, p, ul) {
+  margin-block: 0;
+}
+
+.process-action,
+.process-operation-body li {
+  overflow-wrap: anywhere;
+}
+
+.process-panel ul {
+  padding-left: 20px;
+}
+
+.process-panel a {
+  color: var(--green);
+}
+
+.process-panel .resource-entry {
+  margin-block: 4px;
+}
+
 .operation-summary p,
 .operation-summary li,
 .operation-message {

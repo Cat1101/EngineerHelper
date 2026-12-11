@@ -1,0 +1,160 @@
+import json
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from engineer_helper.plant_catalog import Catalog
+from engineer_helper.process_draft import (
+    build_process_draft,
+    normalize_plan,
+    require_nitrided_layer_review,
+    source_selections,
+)
+
+
+class ProcessDraftTest(unittest.TestCase):
+    def setUp(self):
+        self.evidence = {
+            "pdf8": {"label": "M18×1,5-6Н", "status": "extracted"},
+            "pdf9": {"label": "M18×2-6Н", "status": "needs_review"},
+            "sheet1": {"label": "Верхняя часть", "status": "zone"},
+        }
+        self.plan = {
+            "operations": [
+                {
+                    "kind": "threading",
+                    "action": "Обработать внутреннюю резьбу.",
+                    "drawing_refs": ["pdf8", "unknown"],
+                    "searches": [
+                        {
+                            "tool": "search_warehouse",
+                            "query": "метчик",
+                            "thread_ref": "pdf8",
+                        },
+                        {
+                            "tool": "search_warehouse",
+                            "query": "метчик",
+                            "thread_ref": "pdf9",
+                        },
+                        {"tool": "open_file", "query": "ТЗ"},
+                    ],
+                },
+                {"kind": "inspection", "action": "Проконтролировать деталь."},
+            ]
+        }
+
+    def test_keeps_order_and_only_readable_thread_evidence(self):
+        operations, _ = normalize_plan(self.plan, self.evidence)
+        first, final = operations
+        self.assertEqual([first["number"], final["number"]], ["005", "010"])
+        self.assertEqual(first["drawing_refs"], ["pdf8"])
+        searches = [
+            query
+            for query in first["searches"]
+            if query[0] == "search_warehouse"
+        ]
+        self.assertEqual(len(searches), 1)
+        self.assertEqual(searches[0][2]["pitch_mm"], 1.5)
+        self.assertEqual(searches[0][2]["tolerance"], "6H")
+        self.assertTrue(final["checks"])
+
+    def test_adds_final_inspection_when_proposed_route_omits_it(self):
+        self.plan["operations"][-1]["kind"] = "turning"
+        operations, _ = normalize_plan(self.plan, self.evidence)
+        self.assertEqual(len(operations), 3)
+        self.assertEqual(operations[-1]["kind"], "inspection")
+        self.assertEqual(operations[-1]["number"], "015")
+
+    def test_derives_tap_search_even_when_model_omits_the_tool_call(self):
+        self.plan["operations"][0]["searches"] = []
+        self.plan["operations"][0]["drawing_refs"] = ["sheet1"]
+        self.plan["operations"][0]["action"] = "Обработать резьбу М18."
+        operations, _ = normalize_plan(self.plan, self.evidence)
+        [request] = [
+            query
+            for query in operations[0]["searches"]
+            if query[0] == "search_warehouse"
+        ]
+        self.assertEqual(request[2]["pitch_mm"], 1.5)
+        self.assertIn("pdf8", operations[0]["drawing_refs"])
+
+    def test_flags_cutting_after_nitriding_and_searches_for_its_equipment(
+        self,
+    ):
+        operations = [
+            {"kind": "grinding", "action": "Предварительно шлифовать."},
+            {
+                "kind": "heat_treatment",
+                "action": "Азотировать поверхность h≥0,35 мм; HV≥850.",
+                "searches": [],
+            },
+            {"kind": "fitting", "action": "Довести поверхность."},
+        ]
+        self.assertEqual(
+            require_nitrided_layer_review(
+                operations, "Азотировать h\uf03e0,35 мм; HV\uf03e850"
+            ),
+            [],
+        )
+        self.assertNotIn("hold", operations[0])
+        self.assertIn("остаточной глубины", operations[2]["hold"])
+        self.assertEqual(operations[1]["searches"][0][1], "ионн азотир")
+        self.assertIn("h>0,35 мм; HV>850", operations[1]["action"])
+
+    def test_rejects_source_from_a_different_operation_or_type(self):
+        operations = [
+            {
+                "number": "005",
+                "sources": [
+                    {"id": "005/S1", "kind": "pdf"},
+                    {"id": "005/S2", "kind": "xlsx"},
+                ],
+            }
+        ]
+        source_selections(
+            {
+                "selections": {
+                    "005": {
+                        "machines": ["010/S1", "005/S2", "005/S1"],
+                        "tools": ["005/S1", "005/S2"],
+                    }
+                }
+            },
+            operations,
+        )
+        self.assertEqual(operations[0]["machines"], ["005/S1"])
+        self.assertEqual(operations[0]["tools"], ["005/S2"])
+
+    def test_keeps_generated_operations_and_local_sources_if_selection_fails(
+        self,
+    ):
+        documents = Mock()
+        documents.search.return_value = [
+            {"text": "Сверлильный станок A8", "document": "a.pdf", "page": 3}
+        ]
+        client = Mock(model="qwen")
+        visual = {
+            "observations": [
+                {"text": "Внутренняя резьба", "drawing_refs": ["sheet1"]}
+            ]
+        }
+        client.complete.side_effect = [
+            {"content": json.dumps(visual)},
+            {"content": json.dumps(self.plan)},
+            RuntimeError("network"),
+        ]
+        with patch(
+            "engineer_helper.process_draft.sheet_inputs",
+            return_value=(
+                self.evidence,
+                {"stage": "plan", "sheet_text": ""},
+                [{"type": "image_url"}],
+            ),
+        ):
+            result = build_process_draft(
+                Path("drawing.png"), {}, 1, documents, Catalog(), client=client
+            )
+        self.assertEqual(result["status"], "draft")
+        self.assertTrue(result["warning"])
+        self.assertEqual(result["operations"][0]["sources"][0]["id"], "005/S1")
+        self.assertEqual(result["operations"][0]["machines"], [])

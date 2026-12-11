@@ -12,7 +12,7 @@ function submitButton(label, mode, primary = false) {
   return button;
 }
 
-function sourceEntry(item) {
+export function sourceEntry(item) {
   const entry = element("li", "", "resource-entry");
   entry.id = `plant-source-${item.id}`;
   entry.tabIndex = -1;
@@ -23,12 +23,20 @@ function sourceEntry(item) {
     link.rel = "noopener noreferrer";
     entry.append(element("strong", `${item.id} · `), link, element("p", item.text));
   } else {
-    const { document, sheet, row, date, warehouse } = item.source;
+    const { document, sheet, row, date, warehouse, file_id: fileId } = item.source;
     const amount = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 20 }).format(item.quantity);
+    const location = element("p", `${sheet}, строка ${row}`);
+    if (fileId) {
+      const link = element("a", document);
+      link.href = `./api/plant-inventory?id=${encodeURIComponent(fileId)}`;
+      location.prepend(link, " · ");
+    } else {
+      location.prepend(`${document} · `);
+    }
     entry.append(
       element("strong", `${item.id} · ${item.name}`),
       element("p", `Остаток ${amount} ${item.unit || ""} · ${warehouse} · ${date}`),
-      element("p", `${document} · ${sheet}, строка ${row}`),
+      location,
     );
     if (item.match === "unknown_tolerance") entry.append(element("p", "Допуск в строке не указан. Сверьте применимость."));
   }

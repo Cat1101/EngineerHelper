@@ -5,13 +5,14 @@ import logging
 import os
 import shutil
 import sqlite3
+from hashlib import sha256
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import requests
 from PIL import Image, ImageOps
@@ -25,6 +26,7 @@ from .pipeline import analyze_image, configure_runtime
 from .plant_catalog import Catalog, operation_resources
 from .plant_documents import PlantDocuments
 from .plant_resources import check_text, lookup_resources
+from .process_draft import ProcessUnavailable, build_process_draft
 from .qwen import MODEL, validate
 from .rules import machine_hints, round_stock_check
 from .vision import TASK_SIZES
@@ -42,6 +44,7 @@ STATIC_ASSETS = {
     "/draft.js": "draft.js",
     "/operation.js": "operation.js",
     "/plant-resources.js": "plant-resources.js",
+    "/process-draft.js": "process-draft.js",
     "/style.css": "style.css",
 }
 ASSET_TYPES = {
@@ -209,14 +212,41 @@ class AnalysisServer(ThreadingHTTPServer):
                 "source": source,
             }
 
+    def process_draft(self, data, page):
+        if not os.getenv("QWEN_API_KEY", "").strip():
+            raise AnalysisUnavailable(
+                "Настройте подключение к Qwen для техпроцесса."
+            )
+        with TemporaryDirectory(
+            prefix="engineer-helper-process-"
+        ) as directory:
+            path = Path(directory) / "drawing.png"
+            source = render_pdf(data, path, page=page)
+            with Image.open(path) as image:
+                size = image.size
+            native = build_pdf_card(path.with_suffix(".pdf"), page, size)
+            if not native:
+                raise ValueError(
+                    "Для маршрута нужен PDF с пригодным текстовым слоем."
+                )
+            result = build_process_draft(
+                path, native, page, self.plant_documents, self.catalog
+            )
+            return {**result, "source": source}
+
 
 class DrawingHandler(BaseHTTPRequestHandler):
-    def send_body(self, status, content_type, body):
+    def send_body(self, status, content_type, body, *, filename=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if filename:
+            self.send_header(
+                "Content-Disposition",
+                f"attachment; filename*=UTF-8''{quote(filename)}",
+            )
         self.end_headers()
         self.wfile.write(body)
 
@@ -232,6 +262,9 @@ class DrawingHandler(BaseHTTPRequestHandler):
             return
         if route == "/api/plant-document":
             self.open_plant_document(parse_qs(url.query))
+            return
+        if route == "/api/plant-inventory":
+            self.open_plant_inventory(parse_qs(url.query))
             return
         asset = STATIC_ASSETS.get(route)
         if asset is None:
@@ -261,6 +294,8 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.lookup_operation(save_draft=True)
         elif route == "/api/plant-resources":
             self.search_plant_resources()
+        elif route == "/api/process-draft":
+            self.analyze_drawing(process=True)
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -308,6 +343,32 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         self.send_body(HTTPStatus.OK, PDF_TYPE, body)
+
+    def open_plant_inventory(self, query):
+        identity = query.get("id", [""])[0]
+        path = getattr(self.server.settings, "tool_inventory", None)
+        catalog = self.server.catalog.inventory
+        if (
+            not path
+            or not catalog
+            or identity != catalog[0]["source"].get("file_id")
+        ):
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        try:
+            body = path.read_bytes()
+        except OSError:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        if sha256(body).hexdigest() != identity:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        self.send_body(
+            HTTPStatus.OK,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            body,
+            filename=path.name,
+        )
 
     def search_plant_resources(self):
         payload = self.read_card_payload()
@@ -423,7 +484,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
             raise ValueError("Укажите номер страницы PDF от 1 до 9999.")
         return int(values[0])
 
-    def analyze_drawing(self, *, preview=False, geometry=False):
+    def analyze_drawing(self, *, preview=False, geometry=False, process=False):
         content_type = self.headers.get_content_type()
         length = self.headers.get("Content-Length", "")
         if content_type not in IMAGE_TYPES and content_type != PDF_TYPE:
@@ -432,7 +493,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 {"error": "Загрузите PDF, PNG или JPEG."},
             )
             return
-        if geometry and content_type != PDF_TYPE:
+        if (geometry or process) and content_type != PDF_TYPE:
             self.send_json(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
                 {"error": "Выберите исходный PDF."},
@@ -495,6 +556,8 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 result = self.server.pdf_geometry(
                     data, page, list(dict.fromkeys(selected))
                 )
+            elif process:
+                result = self.server.process_draft(data, page)
             elif content_type == PDF_TYPE:
                 mode = parse_qs(urlsplit(self.path).query).get("mode", [])
                 if mode == ["vision"]:
@@ -510,6 +573,19 @@ class DrawingHandler(BaseHTTPRequestHandler):
         except AnalysisUnavailable as error:
             self.send_json(
                 HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(error)}
+            )
+        except ProcessUnavailable as error:
+            LOGGER.warning(
+                "Qwen process draft failed: %s", type(error.__cause__).__name__
+            )
+            self.send_json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
+        except sqlite3.Error:
+            LOGGER.error("Plant document index unavailable")
+            self.send_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {
+                    "error": "Локальный индекс недоступен. Перезапустите сервер."
+                },
             )
         except (OSError, RuntimeError, requests.RequestException) as error:
             LOGGER.error("Drawing analysis failed: %s", type(error).__name__)

@@ -2,6 +2,7 @@ import { applyEdit, dimensionDescription, editorFields, GEAR_FIELDS, RECORD_GROU
 import { readDraft, saveDraft } from "./draft.js";
 import { operationForm, operationSummary } from "./operation.js";
 import { plantLookup } from "./plant-resources.js";
+import { processPanel } from "./process-draft.js";
 
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -63,6 +64,8 @@ let pdfFile = null;
 let pdfReviewPending = false;
 let pendingSheet = null;
 const plantRequests = new WeakSet();
+const processRequests = new WeakSet();
+const processErrors = new WeakMap();
 
 function node(tag, className = "", text = "") {
   const element = document.createElement(tag);
@@ -476,6 +479,54 @@ async function findPlantResources(drawing, panel, question, useQwen) {
   }
 }
 
+async function buildProcess(drawing) {
+  if (!pdfFile || processRequests.has(drawing) || drawing !== current) return;
+  const { page, sha256 } = drawing.source;
+  processRequests.add(drawing);
+  processErrors.delete(drawing);
+  renderDetails();
+  try {
+    const query = new URLSearchParams({ page });
+    const result = await json(`./api/process-draft?${query}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/pdf" },
+      body: pdfFile,
+    });
+    if (drawing !== current) return;
+    if (result.source.sha256 !== sha256 || result.source.page !== page) {
+      throw new Error("Черновик относится к другому листу. Подключите исходный PDF.");
+    }
+    drawing.process_draft = result;
+    drawing.process_review = {};
+    drawing.process_stale = false;
+    await persistDraft();
+  } catch (error) {
+    processErrors.set(drawing, error.message);
+  } finally {
+    processRequests.delete(drawing);
+    if (drawing === current && activeTab === "process") renderDetails();
+  }
+}
+
+function renderProcess(drawing) {
+  const hasText = Boolean(drawing.pdf_text && drawing.source?.format === "pdf");
+  return processPanel(drawing.process_draft, drawing.process_review || {}, {
+    available: hasText && Boolean(pdfFile),
+    pending: processRequests.has(drawing),
+    error: processErrors.get(drawing),
+    stale: Boolean(drawing.process_stale),
+    unavailableMessage: hasText ? "Для пересборки подключите исходный PDF."
+      : "Для черновика откройте PDF чертежа с текстовым слоем.",
+    start: () => buildProcess(drawing),
+    openEvidence: selectRegion,
+    check: (number, checked) => {
+      if (current !== drawing || drawing.process_stale) return;
+      drawing.process_review = { ...drawing.process_review, [number]: checked };
+      persistDraft();
+    },
+  });
+}
+
 function renderDetails() {
   ui.details.replaceChildren();
   if (!current) return;
@@ -518,6 +569,8 @@ function renderDetails() {
         ui.details.append(container);
       }
     }
+  } else if (activeTab === "process") {
+    ui.details.append(renderProcess(current));
   } else {
     renderReportControls();
   }
@@ -664,6 +717,8 @@ async function saveEdit(remove = false) {
       ...current, ...checks, card, regions, original_card: current.original_card || oldCard,
       operation_stale: Boolean(current.operation),
       plant_lookup_stale: Boolean(current.plant_lookup),
+      process_stale: Boolean(current.process_draft),
+      process_review: {},
       review_state: { ...current.review_state, checked: false },
     };
     const oldFocus = edit.trigger;
@@ -692,6 +747,8 @@ async function undoEdit() {
   current = {
     ...current, ...previous, operation_stale: Boolean(current.operation),
     plant_lookup_stale: Boolean(current.plant_lookup),
+    process_stale: Boolean(current.process_draft),
+    process_review: {},
     review_state: { ...current.review_state, checked: false },
   };
   previous = null;
@@ -788,7 +845,8 @@ function selectRegion(region, scroll = true) {
   for (const entry of ui.details.querySelectorAll("[data-region]")) {
     entry.setAttribute("aria-pressed", String(entry.dataset.region === region));
   }
-  const selectedBox = current?.regions[region]?.box;
+  const processEvidence = current?.process_draft?.evidence[region];
+  const selectedBox = processEvidence?.box || current?.regions[region]?.box;
   if (!selectedBox) {
     ui.selection.hidden = true;
     ui.caption.textContent = "Выберите запись в карточке, чтобы увидеть её на листе.";
@@ -796,7 +854,8 @@ function selectRegion(region, scroll = true) {
   }
   paintSelection(selectedBox);
   const value = ui.details.querySelector('[aria-pressed="true"] .record-value');
-  ui.caption.textContent = value ? `Выделено на чертеже · ${value.textContent}` : "Выделена область на чертеже.";
+  const label = value?.textContent || processEvidence?.label;
+  ui.caption.textContent = label ? `Выделено на чертеже · ${label}` : "Выделена область на чертеже.";
   if (scroll) {
     const a = ui.viewport.getBoundingClientRect();
     const b = ui.selection.getBoundingClientRect();

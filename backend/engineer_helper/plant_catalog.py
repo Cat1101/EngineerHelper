@@ -5,6 +5,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
+from io import BytesIO
 
 from .thread_labels import THREAD, normalize_thread_text, thread_callout
 
@@ -215,7 +216,9 @@ def inventory_rows(path):
         raise ValueError(
             "Для XLSX установите engineer-helper[plant-catalog]."
         ) from error
-    workbook = load_workbook(path, read_only=True, data_only=True)
+    data = path.read_bytes()
+    file_id = sha256(data).hexdigest()
+    workbook = load_workbook(BytesIO(data), read_only=True, data_only=True)
     try:
         sheet = workbook.worksheets[0]
         rows = sheet.iter_rows(max_col=2, values_only=True)
@@ -240,6 +243,7 @@ def inventory_rows(path):
                 continue
             source = {
                 "document": path.name,
+                "file_id": file_id,
                 "sheet": sheet.title,
                 "row": row_number,
                 "date": date,
