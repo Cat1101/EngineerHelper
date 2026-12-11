@@ -7,6 +7,7 @@ from engineer_helper.plant_catalog import Catalog
 from engineer_helper.process_draft import (
     build_process_draft,
     normalize_plan,
+    require_nitrided_layer_review,
     source_selections,
 )
 
@@ -57,10 +58,44 @@ class ProcessDraftTest(unittest.TestCase):
         self.assertEqual(searches[0][2]["tolerance"], "6H")
         self.assertTrue(final["checks"])
 
-    def test_cannot_return_a_route_without_final_inspection(self):
+    def test_adds_final_inspection_when_proposed_route_omits_it(self):
         self.plan["operations"][-1]["kind"] = "turning"
-        with self.assertRaisesRegex(ValueError, "окончательный контроль"):
-            normalize_plan(self.plan, self.evidence)
+        operations, _ = normalize_plan(self.plan, self.evidence)
+        self.assertEqual(len(operations), 3)
+        self.assertEqual(operations[-1]["kind"], "inspection")
+        self.assertEqual(operations[-1]["number"], "015")
+
+    def test_derives_tap_search_even_when_model_omits_the_tool_call(self):
+        self.plan["operations"][0]["searches"] = []
+        self.plan["operations"][0]["drawing_refs"] = ["sheet1"]
+        self.plan["operations"][0]["action"] = "Обработать резьбу М18."
+        operations, _ = normalize_plan(self.plan, self.evidence)
+        [request] = [
+            query
+            for query in operations[0]["searches"]
+            if query[0] == "search_warehouse"
+        ]
+        self.assertEqual(request[2]["pitch_mm"], 1.5)
+        self.assertIn("pdf8", operations[0]["drawing_refs"])
+
+    def test_flags_cutting_after_nitriding_and_searches_for_its_equipment(
+        self,
+    ):
+        operations = [
+            {"kind": "grinding", "action": "Предварительно шлифовать."},
+            {
+                "kind": "heat_treatment",
+                "action": "Азотировать поверхность.",
+                "searches": [],
+            },
+            {"kind": "fitting", "action": "Довести поверхность."},
+        ]
+        self.assertEqual(
+            require_nitrided_layer_review(operations, "Азотировать h>0,35"), []
+        )
+        self.assertNotIn("hold", operations[0])
+        self.assertIn("остаточной глубины", operations[2]["hold"])
+        self.assertEqual(operations[1]["searches"][0][1], "ионн азотир")
 
     def test_rejects_source_from_a_different_operation_or_type(self):
         operations = [

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -8,10 +9,10 @@ from PIL import Image
 
 from .plant_resources import MODEL_ERRORS, check_text, find_sources
 from .qwen import QwenClient, parse_response
-from .thread_labels import thread_callout
+from .thread_labels import normalize_thread_text, thread_callout
 from .vision import encode_image
 
-MAX_OPERATIONS = 12
+MAX_OPERATIONS = 18
 KINDS = {
     "blank": ("Заготовительная", "ленточнопильн"),
     "turning": ("Токарная", "токарн винторезн"),
@@ -26,8 +27,18 @@ KINDS = {
     "deburring": ("Слесарная", ""),
     "marking": ("Маркировочная", "маркиров"),
     "inspection": ("Контрольная", "измерительн"),
+    "other": ("Уточнить тип операции", ""),
 }
 RESOURCE_TOOLS = {"search_equipment", "search_warehouse"}
+SURFACE_REMOVAL = {
+    "turning",
+    "milling",
+    "drilling",
+    "boring",
+    "splines",
+    "grinding",
+    "fitting",
+}
 
 
 class ProcessUnavailable(RuntimeError):
@@ -136,6 +147,25 @@ def known_ids(values, allowed, limit=6):
     )
 
 
+def thread_references(action, evidence):
+    nominal = set(
+        re.findall(r"\bm([1-9]\d{0,2})(?!\d)", normalize_thread_text(action))
+    )
+    verified = {}
+    for key, item in evidence.items():
+        if item["status"] != "extracted":
+            continue
+        thread = thread_callout(item["label"])
+        if thread and str(thread["diameter_mm"]) in nominal:
+            code = (
+                thread["diameter_mm"],
+                thread["pitch_mm"],
+                thread["tolerance"],
+            )
+            verified.setdefault(code, key)
+    return list(verified.values())
+
+
 def searches_for(operation, kind, evidence):
     searches = []
     entries = operation.get("searches")
@@ -177,12 +207,46 @@ def searches_for(operation, kind, evidence):
         request = (tool, query, thread)
         if request not in searches:
             searches.append(request)
-    default = KINDS[kind][1]
-    if default and not any(
-        tool == "search_equipment" for tool, _, _ in searches
-    ):
-        searches.insert(0, ("search_equipment", default, None))
+    default = ("search_equipment", KINDS[kind][1], None)
+    if default[1] and default not in searches:
+        searches.append(default)
+    if kind == "threading":
+        for key in known_ids(operation.get("drawing_refs"), evidence):
+            label = evidence[key]
+            if label["status"] != "extracted":
+                continue
+            thread = thread_callout(label["label"])
+            fallback = ("search_warehouse", "метчик", thread)
+            if thread and fallback not in searches:
+                searches.append(fallback)
     return searches
+
+
+def require_nitrided_layer_review(operations, sheet_text):
+    if "азотир" not in sheet_text.casefold():
+        return []
+    treated = False
+    found = False
+    for operation in operations:
+        if (
+            operation["kind"] == "heat_treatment"
+            and "азотир" in operation["action"].casefold()
+        ):
+            treated = True
+            found = True
+            search = ("search_equipment", "ионн азотир", None)
+            if search not in operation["searches"]:
+                operation["searches"].append(search)
+        elif treated and operation["kind"] in SURFACE_REMOVAL:
+            operation["hold"] = (
+                "До снятия материала согласовать поверхность, припуск и контроль "
+                "остаточной глубины азотированного слоя."
+            )
+    if not found:
+        return [
+            "Сверить требование об азотировании с маршрутом. Отдельный переход в черновике не найден."
+        ]
+    return []
 
 
 def normalize_plan(answer, evidence):
@@ -194,13 +258,14 @@ def normalize_plan(answer, evidence):
         if not isinstance(item, dict):
             raise TypeError("В черновике ожидалась запись операции.")
         kind = item.get("kind")
-        action = check_text(item.get("action"), 450)
-        if not isinstance(kind, str) or kind not in KINDS or not action:
-            raise ValueError(
-                "В черновике есть операция без типа или перехода."
-            )
+        action = check_text(item.get("action"), 800)
+        if not action:
+            raise ValueError("В черновике есть операция без перехода.")
         refs = known_ids(item.get("drawing_refs"), evidence)
         checks = text_list(item.get("checks"))
+        if not isinstance(kind, str) or kind not in KINDS:
+            kind = "other"
+            checks.insert(0, "Уточнить вид операции и требуемое оборудование.")
         if not refs:
             checks.insert(
                 0, "Подтвердить основание и место перехода по чертежу."
@@ -209,6 +274,9 @@ def normalize_plan(answer, evidence):
             checks.append(
                 "Сверить исполнение, шаг и допуск резьбы по КД и каталогу инструмента."
             )
+            refs = list(
+                dict.fromkeys([*thread_references(action, evidence), *refs])
+            )[:8]
         operations.append(
             {
                 "number": str(index * 5).zfill(3),
@@ -217,12 +285,24 @@ def normalize_plan(answer, evidence):
                 "action": action,
                 "drawing_refs": refs,
                 "checks": list(dict.fromkeys(checks)),
-                "searches": searches_for(item, kind, evidence),
+                "searches": searches_for(
+                    {**item, "drawing_refs": refs}, kind, evidence
+                ),
             }
         )
     if operations[-1]["kind"] != "inspection":
-        raise ValueError(
-            "В конце черновика отсутствует окончательный контроль."
+        operations.append(
+            {
+                "number": str((len(operations) + 1) * 5).zfill(3),
+                "kind": "inspection",
+                "title": KINDS["inspection"][0],
+                "action": "Провести окончательный контроль по подтверждённым требованиям чертежа.",
+                "drawing_refs": [],
+                "checks": [
+                    "Технологу задать программу и средства окончательного контроля."
+                ],
+                "searches": [],
+            }
         )
     return operations, text_list(answer.get("sheet_checks"), limit=7)
 
@@ -312,6 +392,10 @@ def build_process_draft(
         raise ProcessUnavailable(
             "Qwen не собрала маршрут. Повторите построение."
         ) from error
+
+    checks.extend(
+        require_nitrided_layer_review(operations, inputs["sheet_text"])
+    )
 
     for operation in operations:
         sources, queries = find_sources(

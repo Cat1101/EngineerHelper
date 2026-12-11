@@ -32,9 +32,10 @@ function operationEntry(operation, draft, review, controls) {
   summary.append(
     node("span", operation.number, "process-number"),
     node("strong", operation.title),
-    node("span", done ? "Сверено" : counts.join(" · ") || "На сверку", "process-operation-meta"),
+    node("span", done ? "Сверено" : operation.hold ? "Согласовать" : counts.join(" · ") || "На сверку", "process-operation-meta"),
   );
   const body = node("div", "", "process-operation-body");
+  if (operation.hold) body.append(node("p", operation.hold, "operation-message process-message"));
   body.append(node("p", operation.action, "process-action"));
 
   if (operation.drawing_refs.length) {
@@ -73,7 +74,8 @@ function operationEntry(operation, draft, review, controls) {
   checkbox.disabled = controls.stale;
   checkbox.addEventListener("change", () => {
     controls.check(operation.number, checkbox.checked);
-    summary.lastElementChild.textContent = checkbox.checked ? "Сверено" : counts.join(" · ") || "На сверку";
+    summary.lastElementChild.textContent = checkbox.checked ? "Сверено"
+      : operation.hold ? "Согласовать" : counts.join(" · ") || "На сверку";
   });
   label.prepend(checkbox);
   body.append(label);
