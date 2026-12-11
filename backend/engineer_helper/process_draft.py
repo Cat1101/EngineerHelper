@@ -233,7 +233,7 @@ def model_json(client, task, *, images=(), max_tokens):
         content = [{"type": "text", "text": content}, *images]
     effort = os.getenv("QWEN_PROCESS_REASONING_EFFORT")
     if effort is None and client.model == "qwen/qwen4-35b-a3b":
-        effort = "low"
+        effort = "none" if task.get("stage") == "observe" else "low"
     reply = client.complete(
         [
             {"role": "system", "content": process_skill()},
@@ -303,10 +303,10 @@ def build_process_draft(
             },
         }
         visual = model_json(
-            client, visual_input, images=images, max_tokens=6700
+            client, visual_input, images=images, max_tokens=11000
         )
         inputs["visual_observations"] = design_observations(visual, evidence)
-        plan = model_json(client, inputs, max_tokens=7200)
+        plan = model_json(client, inputs, max_tokens=10000)
         operations, checks = normalize_plan(plan, evidence)
     except MODEL_ERRORS as error:
         raise ProcessUnavailable(
