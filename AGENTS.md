@@ -21,6 +21,7 @@ EngineerHelper помогает технологу сверить чертёж �
 | Мелких подписей, запятых, двухстрочных отклонений | [qwen_scan_skill.py](backend/engineer_helper/qwen_scan_skill.py), [скилл чтения](backend/engineer_helper/skills/qwen-scan-dimensions/SKILL.md) |
 | Привязки размера к элементу, таблиц венца, местных обозначений | [scan_card_skill.py](backend/engineer_helper/scan_card_skill.py), [machining_annotations.py](backend/engineer_helper/machining_annotations.py) |
 | Заготовок и подсказок по станкам | [rules.py](backend/engineer_helper/rules.py) |
+| Заводских источников и подбора с Qwen | [plant_documents.py](backend/engineer_helper/plant_documents.py), [plant_catalog.py](backend/engineer_helper/plant_catalog.py), [скилл подбора](backend/engineer_helper/skills/plant-resources/SKILL.md) |
 | Редактора, подсветки и черновика | [client/](client/), в том числе `card-editor.js` и `draft.js` |
 | Пакетного прогона и автономной HTML-карточки | [cli.py](backend/engineer_helper/cli.py), [report.py](backend/engineer_helper/report.py) |
 
@@ -175,6 +176,7 @@ git diff --check
 | `weights/yolo26n-text.pt` | Дополнительный детектор мелкого текста. Подключите через `--scene-weights` на сервере или `--scan-text` в CLI. |
 | `.env` | Настройки доступного экземпляра Qwen. Создайте из `.env.example` и заполните `QWEN_API_KEY`, `QWEN_BASE_URL` и `QWEN_MODEL`. Для своего сервера укажите его OpenAI-совместимый базовый URL и ID мультимодальной модели. Параметры сверки PDF задаются отдельно через `QWEN_PDF_MODEL` и, при поддержке API, `QWEN_PDF_REASONING_EFFORT`. |
 | `.local/plant-case/source/` | Оригинальный перечень оборудования, сведения о возможностях участков, паспорта станков и документы с нормами. Используйте их для подготовки локальных каталогов и проверки страниц-источников. |
+| `.local/plant-case/source/equipment.pdf` | PDF оборудования с текстовым слоем. Передайте его через `--plant-pdf`. Сервер создаст SQLite FTS5 в `.local/plant-case/index.sqlite3`. Указывайте только нужные справочные PDF, без ТЗ и чертежей. |
 | `.local/plant-case/machines.json` | Каталог оборудования в UTF-8. Подготовьте из перечня оборудования и паспортов. Для каждой позиции нужны `model`, `shop`, `operations`, `document`, `page`, `evidence`. Для кандидатов на подготовку отверстий укажите `drilling`, если это подтверждает источник. Сервер читает этот JSON через `--machine-catalog`. |
 | `.local/plant-case/inventory.xlsx` | Оригинальная складская выгрузка инструмента в поддерживаемом формате. На первом листе нужны дата периода, строка склада, номенклатура с единицей и конечный остаток. Подключите через `--tool-inventory`. |
 | `.local/plant-case/foundry.json` | Подтверждённый диапазон массы отливок до обработки. Укажите `minimum_kg`, `maximum_kg`, `shop`, `document` и `page`. Подключите через `--foundry-capability`. |
@@ -214,6 +216,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m engineer_helper.server --port 8765 --device cpu `
   --weights weights `
   --scene-weights weights/yolo26n-text.pt `
+  --plant-pdf .local/plant-case/source/equipment.pdf `
   --machine-catalog .local/plant-case/machines.json `
   --tool-inventory .local/plant-case/inventory.xlsx `
   --foundry-capability .local/plant-case/foundry.json
@@ -235,3 +238,7 @@ PyTorch укажите `--device 0`. Для другого файла настр
    ведомости. Сохраните черновик операции и проверьте вопросы по Тшт и Тпз.
 4. В «Править штамп» выберите отливку и введите массу до обработки.
    Проверьте, что карточка показывает диапазон и страницу источника.
+5. Во вкладке «Станки» найдите модель по PDF и номенклатуру по Excel через
+   «Искать по словам». Затем попросите Qwen подобрать станок и инструмент
+   по операции. Откройте ссылки на страницы PDF и сверьте номера строк
+   ведомости. [Подбор по документации](docs/plant-catalog.md#локальный-поиск-по-документации).

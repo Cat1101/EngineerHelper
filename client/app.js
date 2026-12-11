@@ -1,6 +1,7 @@
 import { applyEdit, dimensionDescription, editorFields, GEAR_FIELDS, RECORD_GROUPS, TITLE_FIELDS } from "./card-editor.js";
 import { readDraft, saveDraft } from "./draft.js";
 import { operationForm, operationSummary } from "./operation.js";
+import { plantLookup } from "./plant-resources.js";
 
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -61,6 +62,7 @@ let savingEdit = false;
 let pdfFile = null;
 let pdfReviewPending = false;
 let pendingSheet = null;
+const plantRequests = new WeakSet();
 
 function node(tag, className = "", text = "") {
   const element = document.createElement(tag);
@@ -436,6 +438,44 @@ async function attachPdf(file) {
   }
 }
 
+function plantContext(drawing) {
+  const { card } = drawing;
+  const labels = card.dimensions.filter((item) => item.region === selected || item.source === "engineer"
+    || item.pdf_association?.status === "linked" || /[MМ]\d/.test(item.raw));
+  const dimensions = [...new Set(labels.map((item) => {
+    const feature = item.pdf_association?.feature || item.feature;
+    return [item.raw, feature, item.source === "engineer" ? "введено инженером" : "требует сверки"]
+      .filter(Boolean).join(" · ");
+  }))].slice(0, 14);
+  return [
+    [drawing.filename, `лист ${drawing.source?.page || 1}`, card.title.name?.raw].filter(Boolean).join(" · "),
+    card.title.material?.raw && `Материал ${card.title.material.raw}`,
+    card.stock?.raw && `Заготовка ${card.stock.raw}`,
+    ...dimensions,
+    ...card.operations.map((item) => item.reason).filter(Boolean).slice(0, 5),
+  ].filter(Boolean).join("\n").slice(0, 1200);
+}
+
+async function findPlantResources(drawing, panel, question, useQwen) {
+  if (plantRequests.has(drawing)) return null;
+  plantRequests.add(drawing);
+  try {
+    const result = await json("./api/plant-resources", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, context: useQwen ? plantContext(drawing) : "", use_qwen: useQwen }),
+    });
+    if (drawing !== current) return null;
+    drawing.plant_lookup = result;
+    drawing.plant_lookup_stale = false;
+    await persistDraft();
+    return result;
+  } finally {
+    plantRequests.delete(drawing);
+    if (drawing === current && activeTab === "equipment" && !panel.isConnected) renderDetails();
+  }
+}
+
 function renderDetails() {
   ui.details.replaceChildren();
   if (!current) return;
@@ -457,6 +497,10 @@ function renderDetails() {
     editableGroup("local_requirements");
     group("Сверить по листу", card.review?.map((text) => row(text, "", null, true)));
   } else if (activeTab === "equipment") {
+    const drawing = current;
+    const panel = plantLookup(drawing.plant_lookup, drawing.plant_lookup_stale, plantRequests.has(drawing),
+      (question, useQwen) => findPlantResources(drawing, panel, question, useQwen));
+    ui.details.append(panel);
     if (current.operation) {
       ui.details.append(operationSummary(current.operation, current.operation_stale, selectRegion));
     }
@@ -619,6 +663,7 @@ async function saveEdit(remove = false) {
     current = {
       ...current, ...checks, card, regions, original_card: current.original_card || oldCard,
       operation_stale: Boolean(current.operation),
+      plant_lookup_stale: Boolean(current.plant_lookup),
       review_state: { ...current.review_state, checked: false },
     };
     const oldFocus = edit.trigger;
@@ -646,6 +691,7 @@ async function undoEdit() {
   closeEditor(false);
   current = {
     ...current, ...previous, operation_stale: Boolean(current.operation),
+    plant_lookup_stale: Boolean(current.plant_lookup),
     review_state: { ...current.review_state, checked: false },
   };
   previous = null;

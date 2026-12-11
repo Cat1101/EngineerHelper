@@ -162,6 +162,30 @@ button.record:hover { background: #f0f7f3; }
   margin: 0 0 0.5rem;
 }
 
+.plant-lookup {
+  margin-bottom: 12px;
+}
+
+.plant-lookup .actions,
+.plant-results h4,
+.plant-results details {
+  margin-top: 8px;
+}
+
+.plant-results ul {
+  padding-left: 18px;
+}
+
+.plant-results summary {
+  cursor: pointer;
+  font-size: .85rem;
+}
+
+.plant-results a {
+  color: var(--green);
+  overflow-wrap: anywhere;
+}
+
 .operation-summary p,
 .operation-summary li,
 .operation-message {

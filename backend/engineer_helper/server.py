@@ -41,6 +41,7 @@ STATIC_ASSETS = {
     "/card-editor.js": "card-editor.js",
     "/draft.js": "draft.js",
     "/operation.js": "operation.js",
+    "/plant-resources.js": "plant-resources.js",
     "/style.css": "style.css",
 }
 ASSET_TYPES = {
