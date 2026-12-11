@@ -31,7 +31,7 @@ class PlantResourcesTest(unittest.TestCase):
                 self.assertEqual(len(result), expected)
                 if result:
                     self.assertEqual(result[0]["source"]["row"], 5)
-                    self.assertEqual(result[0]["match"], "nominal_only")
+                    self.assertEqual(result[0]["match"], "unknown_tolerance")
 
     def test_model_queries_both_sources_and_citations_must_exist(self):
         documents = Mock()
@@ -68,8 +68,10 @@ class PlantResourcesTest(unittest.TestCase):
             {
                 "items": [
                     {"text": "Кандидат A8", "sources": ["S1"]},
+                    {"text": "Ошибочно заявлено 999 шт.", "sources": ["S2"]},
                     {"text": "Неизвестный станок", "sources": ["S999"]},
                 ],
+                "stock_ids": ["S1", "S2", "S999"],
                 "checks": ["Уточнить оснастку"],
             },
         ]
@@ -89,6 +91,7 @@ class PlantResourcesTest(unittest.TestCase):
         self.assertEqual(result["sources"][1]["source"]["row"], 5)
         self.assertEqual(result["sources"][1]["quantity"], 0)
         self.assertEqual(result["advice"]["items"], answers[1]["items"][:1])
+        self.assertEqual(result["advice"]["stock_ids"], ["S2"])
 
     def test_local_search_remains_available_when_model_plan_fails(self):
         documents = Mock()

@@ -30,17 +30,19 @@ function sourceEntry(item) {
       element("p", `Остаток ${amount} ${item.unit || ""} · ${warehouse} · ${date}`),
       element("p", `${document} · ${sheet}, строка ${row}`),
     );
-    if (item.match === "nominal_only") entry.append(element("p", "Совпадает номинал. Допуск в строке не указан."));
+    if (item.match === "unknown_tolerance") entry.append(element("p", "Допуск в строке не указан. Сверьте применимость."));
   }
   return entry;
 }
 
 function renderResults(target, result, stale) {
   if (!result) return;
+  const selected = new Set(result.advice?.stock_ids || []);
+  const otherSources = result.sources.filter((item) => !selected.has(item.id));
   const sources = element("details");
   const sourceList = element("ul");
-  for (const item of result.sources) sourceList.append(sourceEntry(item));
-  sources.append(element("summary", `Источники поиска · ${result.sources.length}`), sourceList);
+  for (const item of otherSources) sourceList.append(sourceEntry(item));
+  sources.append(element("summary", `Источники поиска · ${otherSources.length}`), sourceList);
   sources.open = !result.advice?.items.length;
 
   if (stale) target.append(element("p", "Карточка изменилась. Повторите подбор по актуальным данным.", "operation-message"));
@@ -66,12 +68,19 @@ function renderResults(target, result, stale) {
     }
     target.append(element("h4", "Кандидаты по источникам"), list);
   }
+  if (selected.size) {
+    const list = element("ul");
+    for (const item of result.sources) {
+      if (selected.has(item.id)) list.append(sourceEntry(item));
+    }
+    target.append(element("h4", "Складские позиции, выбранные Qwen"), list);
+  }
   if (result.advice?.checks.length) {
     const list = element("ul");
     for (const check of result.advice.checks) list.append(element("li", check));
     target.append(element("h4", "Сверить технологу"), list);
   }
-  if (result.sources.length) target.append(sources);
+  if (otherSources.length) target.append(sources);
 
   const queries = element("details");
   const queriesList = element("ul");

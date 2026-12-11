@@ -37,18 +37,13 @@ def find_sources(documents, catalog, searches):
         else:
             hits = catalog.find_inventory(query, thread=thread, limit=4)
             records = [{"kind": "xlsx", **item} for item in hits]
-            if (
-                not hits
-                and thread
-                and thread["pitch_mm"] is None
-                and thread["tolerance"]
-            ):
-                nominal = {**thread, "tolerance": None}
+            if not hits and thread and thread["tolerance"]:
+                without_tolerance = {**thread, "tolerance": None}
                 candidates = catalog.find_inventory(
-                    query, thread=nominal, limit=12
+                    query, thread=without_tolerance, limit=12
                 )
                 records = [
-                    {"kind": "xlsx", "match": "nominal_only", **item}
+                    {"kind": "xlsx", "match": "unknown_tolerance", **item}
                     for item in candidates
                     if item["thread"]["tolerance"] is None
                 ][:4]
@@ -99,8 +94,19 @@ def cited_advice(answer, sources):
         answer.get("items"), list
     ):
         raise TypeError("Qwen не вернула рекомендации в ожидаемой форме.")
-    valid_ids = {source["id"] for source in sources}
+    source_kinds = {source["id"]: source["kind"] for source in sources}
     items = []
+    selected = answer.get("stock_ids")
+    stock_ids = (
+        [
+            identity
+            for identity in selected[:12]
+            if isinstance(identity, str)
+            and source_kinds.get(identity) == "xlsx"
+        ]
+        if isinstance(selected, list)
+        else []
+    )
     for item in answer["items"][:6]:
         if not isinstance(item, dict):
             continue
@@ -111,14 +117,25 @@ def cited_advice(answer, sources):
             and isinstance(ids, list)
             and 1 <= len(ids) <= 6
             and all(
-                isinstance(identity, str) and identity in valid_ids
+                isinstance(identity, str) and identity in source_kinds
                 for identity in ids
             )
         ):
-            items.append({"text": text, "sources": list(dict.fromkeys(ids))})
+            warehouse = [
+                identity
+                for identity in ids
+                if source_kinds[identity] == "xlsx"
+            ]
+            if warehouse:
+                stock_ids.extend(warehouse)
+            else:
+                items.append(
+                    {"text": text, "sources": list(dict.fromkeys(ids))}
+                )
     checks = answer.get("checks")
     return {
         "items": items,
+        "stock_ids": list(dict.fromkeys(stock_ids)),
         "checks": [
             text for item in checks[:6] if (text := check_text(item, 400))
         ]
@@ -185,10 +202,7 @@ def lookup_resources(
                 client, {**task, "stage": "answer", "sources": evidence}
             )
             result["advice"] = cited_advice(answer, sources)
-            if (
-                not result["advice"]["items"]
-                and not result["advice"]["checks"]
-            ):
+            if not any(result["advice"].values()):
                 result["error"] = (
                     "Qwen не привела подтверждённых рекомендаций."
                 )
