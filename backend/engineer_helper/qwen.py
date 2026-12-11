@@ -263,7 +263,15 @@ class QwenClient:
                 sleep(seconds)
 
     def complete(
-        self, messages, allow_tools=False, structured=False, max_tokens=6500
+        self,
+        messages,
+        allow_tools=False,
+        structured=False,
+        max_tokens=6500,
+        *,
+        tool_specs=None,
+        reasoning_effort=None,
+        json_object=False,
     ):
         payload = {
             "model": self.model,
@@ -272,9 +280,16 @@ class QwenClient:
             "max_tokens": max_tokens,
         }
         if allow_tools and self.native:
-            payload.update(tools=TOOLS, tool_choice="auto")
+            payload.update(
+                tools=TOOLS if tool_specs is None else tool_specs,
+                tool_choice="auto",
+            )
+        if reasoning_effort:
+            payload["reasoning"] = {"effort": reasoning_effort}
         if structured:
             payload["response_format"] = card_schema()
+        elif json_object:
+            payload["response_format"] = {"type": "json_object"}
         response = self.post(payload)
         if structured and response.status_code in (400, 422):
             payload["response_format"] = {"type": "json_object"}
@@ -297,7 +312,9 @@ class QwenClient:
         if not choices:
             raise RuntimeError("Qwen API вернул ответ без choices")
         choice = choices[0]
-        if choice.get("finish_reason") == "length" and structured:
+        if choice.get("finish_reason") == "length" and (
+            structured or json_object
+        ):
             raise RuntimeError("Ответ Qwen прерван по лимиту токенов")
         return choice["message"]
 

@@ -28,6 +28,8 @@ const ui = {
   manualCard: byId("manual-card"),
   cardTabs: byId("card-tabs"),
   cardActions: byId("card-actions"),
+  attachPdf: byId("attach-pdf"),
+  originalPdf: byId("original-pdf"),
   reviewNotice: byId("review-notice"),
   details: byId("details"),
   resume: byId("resume"),
@@ -57,6 +59,7 @@ let previous = null;
 let edit = null;
 let savingEdit = false;
 let pdfFile = null;
+let pdfReviewPending = false;
 let pendingSheet = null;
 
 function node(tag, className = "", text = "") {
@@ -190,6 +193,7 @@ function renderCardHeader() {
       : current.manual ? "Карточка заполнена вручную" : "")]
     .filter(Boolean).join(" · ");
   ui.meta.hidden = false;
+  ui.attachPdf.hidden = !current.pdf_text || Boolean(pdfFile);
   ui.undo.disabled = !previous;
   renderStamp();
   renderCheck();
@@ -347,15 +351,88 @@ function editableGroup(section) {
   ui.details.append(header);
   for (const [index, item] of (current.card[section] || []).entries()) {
     const wrapper = node("div", "editable-record");
-    const record = row(item.raw, dimensionDescription(item), item.region, !item.feature);
+    const association = item.pdf_association;
+    const proposal = association?.status === "linked"
+      ? ["Привязка Qwen", association.view, association.feature, association.evidence].filter(Boolean).join(" · ")
+      : association?.status === "excluded" ? "Qwen предлагает исключить запись после сверки."
+      : association ? "Qwen оставила привязку на сверку." : "";
+    const reading = association?.visual_reading ? `Чтение Qwen · ${association.visual_reading}` : "";
+    const detail = [dimensionDescription(item), proposal, reading, ...(association?.questions || [])]
+      .filter(Boolean).join("\n");
+    const record = row(item.raw, detail, item.region, !item.feature);
     if (item.source === "engineer") record.querySelector(".record-value").append(manualLabel());
     if (item.text_status === "needs_review") {
       record.querySelector(".record-value").append(node("span", "manual-label", "Сверить текст"));
     }
     const button = action("Править", (event) => openEditor(section, index, event.currentTarget), "record-edit");
     button.setAttribute("aria-label", `Править ${item.raw}`);
-    wrapper.append(record, button);
+    const buttons = node("div", "record-actions");
+    buttons.append(button);
+    if (item.source === "pdf_text" && current.pdf_text && pdfFile) {
+      const review = action("Сверить Qwen", () => verifyPdfDimensions([item.region]), "record-edit");
+      review.setAttribute("aria-label", `Сверить Qwen ${item.raw}`);
+      review.disabled = pdfReviewPending;
+      buttons.append(review);
+    }
+    wrapper.append(record, buttons);
     ui.details.append(wrapper);
+  }
+}
+
+async function verifyPdfDimensions(regions) {
+  if (!pdfFile || !current?.pdf_text || pdfReviewPending || savingEdit) return;
+  const drawing = current;
+  const query = new URLSearchParams({ page: drawing.source.page });
+  for (const region of regions) query.append("region", region);
+  if (regions.length === 1) selectRegion(regions[0]);
+  pdfReviewPending = true;
+  reviewNotice("Qwen проверяет привязку по выноскам…");
+  renderDetails();
+  try {
+    const response = await json(`./api/pdf-geometry?${query}`, {
+      method: "POST", headers: { "Content-Type": "application/pdf" }, body: pdfFile,
+    });
+    if (current !== drawing || response.source.sha256 !== drawing.source.sha256
+      || response.source.page !== drawing.source.page) return;
+    for (const item of drawing.card.dimensions) {
+      if (item.source === "pdf_text" && response.associations[item.region]) {
+        item.pdf_association = response.associations[item.region];
+      }
+    }
+    drawing.pdf_geometry_model = response.model;
+    reviewNotice(response.errors?.length
+      ? "Часть выносок осталась на сверке из-за ошибки Qwen. Исходный текст PDF сохранён."
+      : "Предложения Qwen добавлены. Исходный текст PDF сохранён.");
+    await persistDraft();
+  } catch (error) {
+    if (current === drawing) reviewNotice(error.message);
+  } finally {
+    pdfReviewPending = false;
+    renderDetails();
+    if (current === drawing && regions.length === 1) selectRegion(regions[0], false);
+  }
+}
+
+async function attachPdf(file) {
+  if (!file || !current?.pdf_text || file.size > 16 * 1024 * 1024) return;
+  const drawing = current;
+  try {
+    const bytes = await file.arrayBuffer();
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const hash = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    if (current !== drawing) return;
+    if (hash !== drawing.source.sha256) {
+      reviewNotice("Выбран другой PDF. Укажите исходный файл этой карточки.");
+      return;
+    }
+    pdfFile = file;
+    ui.pdfPage.value = drawing.source.page;
+    ui.pdfPageForm.hidden = false;
+    renderCardHeader();
+    renderDetails();
+    reviewNotice("Исходный PDF подключён. Можно сверять выноски.");
+  } catch {
+    if (current === drawing) reviewNotice("Не удалось прочитать исходный PDF.");
   }
 }
 
@@ -817,6 +894,12 @@ for (const [index, button] of tabs.entries()) {
   });
 }
 ui.uploadButton.addEventListener("click", () => ui.upload.click());
+ui.attachPdf.addEventListener("click", () => ui.originalPdf.click());
+ui.originalPdf.addEventListener("change", () => {
+  const file = ui.originalPdf.files[0];
+  ui.originalPdf.value = "";
+  attachPdf(file);
+});
 ui.upload.addEventListener("change", () => {
   const file = ui.upload.files[0];
   ui.upload.value = "";

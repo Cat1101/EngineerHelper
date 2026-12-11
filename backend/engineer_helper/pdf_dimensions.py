@@ -354,7 +354,12 @@ def extract_sheet(pdf_path, page_number, raster_size):
         if re.fullmatch(NUMBER, raw) and not has_dimension_line(label, lines):
             status = "needs_review"
         key = f"pdf{index}"
-        regions[key] = {"id": key, "class": "dimension", "box": box}
+        regions[key] = {
+            "id": key,
+            "class": "dimension",
+            "box": box,
+            "angle": label.glyphs[0].angle,
+        }
         entry = {
             "raw": raw,
             "pdf_raw": region.raw,

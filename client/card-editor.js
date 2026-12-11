@@ -103,6 +103,8 @@ export function applyEdit(card, { section, index }, values) {
   }
   const item = { ...items[index], raw: values.raw, region: items[index]?.region || "", source: "engineer" };
   if (values.region) item.region = values.region;
+  if (item.raw !== items[index]?.raw || values.region) delete item.pdf_association;
+  if (item.pdf_raw && item.raw !== items[index]?.raw) item.text_status = "engineer_reviewed";
   if (section === "dimensions" || section === "geometric_tolerances") item.feature = values.feature;
   if (section === "dimensions") {
     item.kind = values.kind;

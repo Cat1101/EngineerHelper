@@ -18,6 +18,7 @@ from PIL import Image, ImageOps
 from .casting import Foundry, casting_check
 from .operation_draft import create_draft
 from .pdf_card import build_pdf_card
+from .pdf_geometry import review_pdf_geometry
 from .pdf_input import PDF_TYPE, render_pdf
 from .pipeline import analyze_image, configure_runtime
 from .plant_catalog import Catalog, operation_resources
@@ -114,13 +115,13 @@ class AnalysisServer(ThreadingHTTPServer):
             "pdf_available": bool(shutil.which("pdftoppm")),
         }
 
-    def analyze(self, data, content_type, page=1):
+    def analyze(self, data, content_type, page=1, *, vision=False):
         settings = self.settings
         with TemporaryDirectory(prefix="engineer-helper-") as temporary:
             path = Path(temporary) / "drawing.png"
             source = drawing_file(data, content_type, path, page)
             preview = preview_payload(path, source)
-            native = self.pdf_card(path, source, preview)
+            native = None if vision else self.pdf_card(path, source, preview)
             if native:
                 return {**preview, **native}
             if (
@@ -175,6 +176,28 @@ class AnalysisServer(ThreadingHTTPServer):
             path.with_suffix(".pdf"), source["page"], preview["size"]
         )
 
+    def pdf_geometry(self, data, page, selected):
+        if not os.getenv("QWEN_API_KEY", "").strip():
+            raise AnalysisUnavailable(
+                "Настройте подключение к Qwen для проверки выносок."
+            )
+        with TemporaryDirectory(
+            prefix="engineer-helper-geometry-"
+        ) as directory:
+            path = Path(directory) / "drawing.png"
+            source = render_pdf(data, path, page=page)
+            with Image.open(path) as image:
+                size = image.size
+            native = build_pdf_card(path.with_suffix(".pdf"), page, size)
+            if not native:
+                raise ValueError(
+                    "На этой странице нет пригодного текстового слоя."
+                )
+            return {
+                **review_pdf_geometry(path, native, selected),
+                "source": source,
+            }
+
 
 class DrawingHandler(BaseHTTPRequestHandler):
     def send_body(self, status, content_type, body):
@@ -215,6 +238,8 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.analyze_drawing()
         elif route == "/api/preview":
             self.analyze_drawing(preview=True)
+        elif route == "/api/pdf-geometry":
+            self.analyze_drawing(geometry=True)
         elif route == "/api/operation-resources":
             self.lookup_operation()
         elif route == "/api/operation-draft":
@@ -324,13 +349,19 @@ class DrawingHandler(BaseHTTPRequestHandler):
             raise ValueError("Укажите номер страницы PDF от 1 до 9999.")
         return int(values[0])
 
-    def analyze_drawing(self, *, preview=False):
+    def analyze_drawing(self, *, preview=False, geometry=False):
         content_type = self.headers.get_content_type()
         length = self.headers.get("Content-Length", "")
         if content_type not in IMAGE_TYPES and content_type != PDF_TYPE:
             self.send_json(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
                 {"error": "Загрузите PDF, PNG или JPEG."},
+            )
+            return
+        if geometry and content_type != PDF_TYPE:
+            self.send_json(
+                HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                {"error": "Выберите исходный PDF."},
             )
             return
         if len(length) > 10 or not length.isascii() or not length.isdecimal():
@@ -365,6 +396,20 @@ class DrawingHandler(BaseHTTPRequestHandler):
             return
         try:
             page = self.upload_page(content_type)
+            if geometry:
+                selected = parse_qs(urlsplit(self.path).query).get(
+                    "region", []
+                )
+                if not 1 <= len(selected) <= 6 or not all(
+                    len(key) <= 16
+                    and key.startswith("pdf")
+                    and key[3:].isascii()
+                    and key[3:].isdecimal()
+                    for key in selected
+                ):
+                    raise ValueError(
+                        "Выберите от одной до шести областей PDF."
+                    )
             self.connection.settimeout(30)
             data = self.rfile.read(length)
             if len(data) != length:
@@ -372,8 +417,18 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.connection.settimeout(None)
             if preview:
                 result = self.server.preview(data, content_type, page)
+            elif geometry:
+                result = self.server.pdf_geometry(
+                    data, page, list(dict.fromkeys(selected))
+                )
             elif content_type == PDF_TYPE:
-                result = self.server.analyze(data, content_type, page)
+                mode = parse_qs(urlsplit(self.path).query).get("mode", [])
+                if mode == ["vision"]:
+                    result = self.server.analyze(
+                        data, content_type, page, vision=True
+                    )
+                else:
+                    result = self.server.analyze(data, content_type, page)
             else:
                 result = self.server.analyze(data, content_type)
         except ValueError as error:
