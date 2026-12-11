@@ -233,7 +233,7 @@ def model_json(client, task, *, images=(), max_tokens):
         content = [{"type": "text", "text": content}, *images]
     effort = os.getenv("QWEN_PROCESS_REASONING_EFFORT")
     if effort is None and client.model == "qwen/qwen4-35b-a3b":
-        effort = "none" if task.get("stage") == "observe" else "low"
+        effort = "none"
     reply = client.complete(
         [
             {"role": "system", "content": process_skill()},
