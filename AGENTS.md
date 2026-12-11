@@ -23,6 +23,7 @@ EngineerHelper помогает технологу сверить чертёж �
 | Заготовок и подсказок по станкам | [rules.py](backend/engineer_helper/rules.py) |
 | Заводских источников и подбора с Qwen | [plant_documents.py](backend/engineer_helper/plant_documents.py), [plant_catalog.py](backend/engineer_helper/plant_catalog.py), [скилл подбора](backend/engineer_helper/skills/plant-resources/SKILL.md) |
 | Автоматического черновика техпроцесса | [process_draft.py](backend/engineer_helper/process_draft.py), [скилл маршрута](backend/engineer_helper/skills/process-draft/SKILL.md), [карточка](client/process-draft.js) |
+| Выбора исполнения на одном листе | [drawing_variants.py](backend/engineer_helper/drawing_variants.py), [профиль и проверка видов](docs/process-draft.md#лист-с-несколькими-исполнениями) |
 | Редактора, подсветки и черновика | [client/](client/), в том числе `card-editor.js` и `draft.js` |
 | Пакетного прогона и автономной HTML-карточки | [cli.py](backend/engineer_helper/cli.py), [report.py](backend/engineer_helper/report.py) |
 

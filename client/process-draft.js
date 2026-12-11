@@ -97,6 +97,27 @@ export function processPanel(draft, review, controls) {
   header.append(intro, run);
   panel.append(header);
 
+  if (controls.variants.length) {
+    const field = node("label", "Исполнение", "editor-field process-variant-field");
+    field.htmlFor = "process-variant";
+    const select = node("select");
+    select.id = "process-variant";
+    const placeholder = node("option", "Выберите исполнение");
+    placeholder.value = "";
+    select.append(placeholder);
+    for (const item of controls.variants) {
+      const option = node("option", item.name);
+      option.value = item.id;
+      select.append(option);
+    }
+    select.value = controls.variant?.id || "";
+    select.disabled = controls.pending;
+    select.addEventListener("change", () => controls.choose(select.value));
+    field.append(select);
+    panel.append(field);
+    if (controls.variant) panel.append(node("p", controls.variant.description, "operation-message process-variant-description"));
+  }
+
   const messages = [
     controls.pending ? "Qwen читает лист, строит маршрут и ищет ресурсы…" : "",
     controls.error,
@@ -110,6 +131,14 @@ export function processPanel(draft, review, controls) {
     panel.append(status);
   }
   if (!draft) return panel;
+
+  if (draft.variant?.lengths.length) {
+    const dimensions = node("div", "", "actions process-variant-length");
+    for (const dimension of draft.variant.lengths) {
+      dimensions.append(button(`Номинальная длина · ${dimension.label} мм`, () => controls.openEvidence(dimension.id)));
+    }
+    panel.append(dimensions);
+  }
 
   const missing = [];
   if (!draft.sources_loaded.equipment) missing.push("PDF оборудования");

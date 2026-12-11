@@ -186,6 +186,7 @@ function show(result, filename) {
   renderCardHeader();
   setTab("dimensions");
   selectRegion(null, false);
+  if (current.pdf_text && !current.process_variants) loadProcessVariants(current);
 }
 
 function renderCardHeader() {
@@ -482,11 +483,14 @@ async function findPlantResources(drawing, panel, question, useQwen) {
 async function buildProcess(drawing) {
   if (!pdfFile || processRequests.has(drawing) || drawing !== current) return;
   const { page, sha256 } = drawing.source;
+  const variant = drawing.process_variant;
+  if (drawing.process_variants?.length && !variant) return;
   processRequests.add(drawing);
   processErrors.delete(drawing);
   renderDetails();
   try {
     const query = new URLSearchParams({ page });
+    if (variant) query.set("variant", variant);
     const result = await json(`./api/process-draft?${query}`, {
       method: "POST",
       headers: { "Content-Type": "application/pdf" },
@@ -496,9 +500,16 @@ async function buildProcess(drawing) {
     if (result.source.sha256 !== sha256 || result.source.page !== page) {
       throw new Error("Черновик относится к другому листу. Подключите исходный PDF.");
     }
-    drawing.process_draft = result;
-    drawing.process_review = {};
-    drawing.process_stale = false;
+    if ((result.variant?.id || "") !== (variant || "")) {
+      throw new Error("Ответ относится к другому исполнению. Повторите построение.");
+    }
+    if (variant) {
+      drawing.process_runs = { ...drawing.process_runs, [variant]: { draft: result, review: {}, stale: false } };
+    } else {
+      drawing.process_draft = result;
+      drawing.process_review = {};
+      drawing.process_stale = false;
+    }
     await persistDraft();
   } catch (error) {
     processErrors.set(drawing, error.message);
@@ -508,20 +519,66 @@ async function buildProcess(drawing) {
   }
 }
 
+async function loadProcessVariants(drawing) {
+  const { page, sha256 } = drawing.source;
+  try {
+    const query = new URLSearchParams({ page, sha256 });
+    const result = await json(`./api/process-variants?${query}`);
+    if (drawing !== current) return;
+    drawing.process_variants = result.variants;
+  } catch (error) {
+    processErrors.set(drawing, error.message);
+  } finally {
+    if (drawing === current && activeTab === "process") renderDetails();
+  }
+}
+
+function activeProcess(drawing) {
+  if (drawing.pdf_text && !drawing.process_variants) return {};
+  if (drawing.process_variants?.length) return drawing.process_runs?.[drawing.process_variant] || {};
+  return { draft: drawing.process_draft, review: drawing.process_review, stale: drawing.process_stale };
+}
+
+function staleProcessRuns(runs) {
+  if (!runs) return runs;
+  return Object.fromEntries(Object.entries(runs).map(([id, run]) => [id, { ...run, review: {}, stale: true }]));
+}
+
 function renderProcess(drawing) {
   const hasText = Boolean(drawing.pdf_text && drawing.source?.format === "pdf");
-  return processPanel(drawing.process_draft, drawing.process_review || {}, {
-    available: hasText && Boolean(pdfFile),
+  const variant = drawing.process_variants?.find((item) => item.id === drawing.process_variant);
+  const run = activeProcess(drawing);
+  const chooseVariant = Boolean(drawing.process_variants?.length && !variant);
+  return processPanel(run.draft, run.review || {}, {
+    available: hasText && Boolean(pdfFile) && Boolean(drawing.process_variants) && !chooseVariant,
     pending: processRequests.has(drawing),
     error: processErrors.get(drawing),
-    stale: Boolean(drawing.process_stale),
-    unavailableMessage: hasText ? "Для пересборки подключите исходный PDF."
+    stale: Boolean(run.stale),
+    unavailableMessage: chooseVariant ? "Выберите исполнение для построения маршрута."
+      : hasText && !drawing.process_variants ? "Проверяем исполнения листа."
+      : hasText ? "Для пересборки подключите исходный PDF."
       : "Для черновика откройте PDF чертежа с текстовым слоем.",
+    variants: drawing.process_variants || [],
+    variant,
+    choose: (identity) => {
+      drawing.process_variant = identity;
+      processErrors.delete(drawing);
+      renderDetails();
+      selectRegion(null, false);
+      ui.details.querySelector("#process-variant")?.focus();
+      persistDraft();
+    },
     start: () => buildProcess(drawing),
     openEvidence: selectRegion,
     check: (number, checked) => {
-      if (current !== drawing || drawing.process_stale) return;
-      drawing.process_review = { ...drawing.process_review, [number]: checked };
+      if (current !== drawing || run.stale) return;
+      const review = { ...run.review, [number]: checked };
+      if (variant) {
+        run.review = review;
+      } else {
+        drawing.process_review = review;
+        run.review = review;
+      }
       persistDraft();
     },
   });
@@ -719,6 +776,7 @@ async function saveEdit(remove = false) {
       plant_lookup_stale: Boolean(current.plant_lookup),
       process_stale: Boolean(current.process_draft),
       process_review: {},
+      process_runs: staleProcessRuns(current.process_runs),
       review_state: { ...current.review_state, checked: false },
     };
     const oldFocus = edit.trigger;
@@ -749,6 +807,7 @@ async function undoEdit() {
     plant_lookup_stale: Boolean(current.plant_lookup),
     process_stale: Boolean(current.process_draft),
     process_review: {},
+    process_runs: staleProcessRuns(current.process_runs),
     review_state: { ...current.review_state, checked: false },
   };
   previous = null;
@@ -845,7 +904,7 @@ function selectRegion(region, scroll = true) {
   for (const entry of ui.details.querySelectorAll("[data-region]")) {
     entry.setAttribute("aria-pressed", String(entry.dataset.region === region));
   }
-  const processEvidence = current?.process_draft?.evidence[region];
+  const processEvidence = current ? activeProcess(current).draft?.evidence[region] : undefined;
   const selectedBox = processEvidence?.box || current?.regions[region]?.box;
   if (!selectedBox) {
     ui.selection.hidden = true;

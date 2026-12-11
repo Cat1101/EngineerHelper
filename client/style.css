@@ -209,6 +209,12 @@ button.record:hover { background: #f0f7f3; }
   margin: 0;
 }
 
+.process-variant-field,
+.process-variant-description,
+.process-variant-length {
+  margin-bottom: 9px;
+}
+
 .process-message,
 .process-sheet-checks {
   padding: 7px 10px;
