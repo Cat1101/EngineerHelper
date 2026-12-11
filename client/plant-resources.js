@@ -38,35 +38,26 @@ function sourceEntry(item) {
 function renderResults(target, result, stale) {
   if (!result) return;
   const selected = new Set(result.advice?.stock_ids || []);
-  const otherSources = result.sources.filter((item) => !selected.has(item.id));
+  const machines = new Set(result.advice?.items.flatMap((item) => item.sources) || []);
+  const byId = new Map(result.sources.map((item) => [item.id, item]));
+  const otherSources = result.sources.filter((item) => !selected.has(item.id) && !machines.has(item.id));
   const sources = element("details");
   const sourceList = element("ul");
   for (const item of otherSources) sourceList.append(sourceEntry(item));
   sources.append(element("summary", `Источники поиска · ${otherSources.length}`), sourceList);
-  sources.open = !result.advice?.items.length;
+  sources.open = !machines.size && !selected.size;
 
   if (stale) target.append(element("p", "Карточка изменилась. Повторите подбор по актуальным данным.", "operation-message"));
   if (result.error) target.append(element("p", result.error, "operation-message"));
   if (!result.sources.length) target.append(element("p", "По выполненным запросам совпадений нет.", "operation-message"));
 
-  if (result.advice?.items.length) {
+  if (machines.size) {
     const list = element("ul");
-    for (const item of result.advice.items) {
-      const line = element("li", item.text);
-      for (const id of item.sources) {
-        const link = element("a", `[${id}]`, "plant-citation");
-        link.href = `#plant-source-${id}`;
-        link.addEventListener("click", (event) => {
-          event.preventDefault();
-          sources.open = true;
-          const entry = document.getElementById(`plant-source-${id}`);
-          entry?.focus();
-        });
-        line.append(" ", link);
-      }
-      list.append(line);
+    for (const id of machines) {
+      const source = byId.get(id);
+      if (source?.kind === "pdf") list.append(sourceEntry(source));
     }
-    target.append(element("h4", "Кандидаты по источникам"), list);
+    target.append(element("h4", "Кандидаты из PDF"), list);
   }
   if (selected.size) {
     const list = element("ul");

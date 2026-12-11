@@ -29,7 +29,7 @@ def check_text(value, limit):
 def find_sources(documents, catalog, searches):
     sources = []
     queries = []
-    seen = set()
+    seen = {}
     for name, query, thread in searches:
         if name == "search_equipment":
             hits = documents.search(query, limit=4) if documents else []
@@ -56,12 +56,32 @@ def find_sources(documents, catalog, searches):
             }
         )
         for record in records:
-            fingerprint = json.dumps(
-                record, sort_keys=True, ensure_ascii=False
-            )
-            if fingerprint not in seen:
-                seen.add(fingerprint)
-                sources.append({"id": f"S{len(sources) + 1}", **record})
+            if record["kind"] == "xlsx":
+                location = record["source"]
+                fingerprint = tuple(
+                    location.get(key)
+                    for key in (
+                        "document",
+                        "sheet",
+                        "row",
+                        "date",
+                    )
+                )
+            else:
+                fingerprint = (
+                    record.get("source_id"),
+                    record["page"],
+                    record["text"],
+                )
+            if fingerprint in seen:
+                existing = seen[fingerprint]
+                for field in ("thread", "match"):
+                    if field in record:
+                        existing.setdefault(field, record[field])
+                continue
+            source = {"id": f"S{len(sources) + 1}", **record}
+            seen[fingerprint] = source
+            sources.append(source)
     return sources, queries
 
 
@@ -110,11 +130,9 @@ def cited_advice(answer, sources):
     for item in answer["items"][:6]:
         if not isinstance(item, dict):
             continue
-        text = check_text(item.get("text"), 800)
         ids = item.get("sources")
         if (
-            text
-            and isinstance(ids, list)
+            isinstance(ids, list)
             and 1 <= len(ids) <= 6
             and all(
                 isinstance(identity, str) and identity in source_kinds
@@ -129,9 +147,7 @@ def cited_advice(answer, sources):
             if warehouse:
                 stock_ids.extend(warehouse)
             else:
-                items.append(
-                    {"text": text, "sources": list(dict.fromkeys(ids))}
-                )
+                items.append({"sources": list(dict.fromkeys(ids))})
     checks = answer.get("checks")
     return {
         "items": items,

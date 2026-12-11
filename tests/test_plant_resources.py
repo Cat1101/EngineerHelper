@@ -33,6 +33,17 @@ class PlantResourcesTest(unittest.TestCase):
                     self.assertEqual(result[0]["source"]["row"], 5)
                     self.assertEqual(result[0]["match"], "unknown_tolerance")
 
+        result, _ = find_sources(
+            None,
+            catalog,
+            [
+                ("search_warehouse", "метчик", thread_callout("M8")),
+                ("search_warehouse", "метчик", thread_callout("M8-6Н")),
+            ],
+        )
+        self.assertEqual([item["source"]["row"] for item in result], [5, 6])
+        self.assertEqual(result[0]["match"], "unknown_tolerance")
+
     def test_model_queries_both_sources_and_citations_must_exist(self):
         documents = Mock()
         documents.search.return_value = [
@@ -90,7 +101,7 @@ class PlantResourcesTest(unittest.TestCase):
         self.assertEqual(len(result["queries"]), 2)
         self.assertEqual(result["sources"][1]["source"]["row"], 5)
         self.assertEqual(result["sources"][1]["quantity"], 0)
-        self.assertEqual(result["advice"]["items"], answers[1]["items"][:1])
+        self.assertEqual(result["advice"]["items"], [{"sources": ["S1"]}])
         self.assertEqual(result["advice"]["stock_ids"], ["S2"])
 
     def test_local_search_remains_available_when_model_plan_fails(self):
