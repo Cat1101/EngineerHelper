@@ -30,6 +30,9 @@ KINDS = {
     "other": ("Уточнить тип операции", ""),
 }
 RESOURCE_TOOLS = {"search_equipment", "search_warehouse"}
+LAYER_LIMIT = re.compile(
+    r"\b(hv|h)\s*([<>≤≥=]=?)\s*(\d+(?:[,.]\d+)?)", re.IGNORECASE
+)
 SURFACE_REMOVAL = {
     "turning",
     "milling",
@@ -222,12 +225,42 @@ def searches_for(operation, kind, evidence):
     return searches
 
 
-def require_nitrided_layer_review(operations, sheet_text):
+def require_nitrided_layer_review(operations, sheet_text, sheet_checks=None):
     if "азотир" not in sheet_text.casefold():
         return []
+    readings = {}
+    for line in sheet_text.splitlines():
+        if "азотир" not in line.casefold():
+            continue
+        for match in LAYER_LIMIT.finditer(line.replace("\uf03e", ">")):
+            readings.setdefault(match[1].casefold(), set()).add(
+                match[2] + match[3]
+            )
+    limits = {
+        key: next(iter(values))
+        for key, values in readings.items()
+        if len(values) == 1
+    }
+
+    def restore_limits(text):
+        if "азотир" not in text.casefold():
+            return text
+        return LAYER_LIMIT.sub(
+            lambda match: (
+                match[1] + limits[match[1].casefold()]
+                if match[1].casefold() in limits
+                else match[0]
+            ),
+            text,
+        )
+
+    if sheet_checks is not None:
+        sheet_checks[:] = [restore_limits(text) for text in sheet_checks]
     treated = False
     found = False
     for operation in operations:
+        if operation["kind"] in {"heat_treatment", "inspection"}:
+            operation["action"] = restore_limits(operation["action"])
         if (
             operation["kind"] == "heat_treatment"
             and "азотир" in operation["action"].casefold()
@@ -394,7 +427,7 @@ def build_process_draft(
         ) from error
 
     checks.extend(
-        require_nitrided_layer_review(operations, inputs["sheet_text"])
+        require_nitrided_layer_review(operations, inputs["sheet_text"], checks)
     )
 
     for operation in operations:

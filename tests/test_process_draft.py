@@ -85,17 +85,21 @@ class ProcessDraftTest(unittest.TestCase):
             {"kind": "grinding", "action": "Предварительно шлифовать."},
             {
                 "kind": "heat_treatment",
-                "action": "Азотировать поверхность.",
+                "action": "Азотировать поверхность h≥0,35 мм; HV≥850.",
                 "searches": [],
             },
             {"kind": "fitting", "action": "Довести поверхность."},
         ]
         self.assertEqual(
-            require_nitrided_layer_review(operations, "Азотировать h>0,35"), []
+            require_nitrided_layer_review(
+                operations, "Азотировать h\uf03e0,35 мм; HV\uf03e850"
+            ),
+            [],
         )
         self.assertNotIn("hold", operations[0])
         self.assertIn("остаточной глубины", operations[2]["hold"])
         self.assertEqual(operations[1]["searches"][0][1], "ионн азотир")
+        self.assertIn("h>0,35 мм; HV>850", operations[1]["action"])
 
     def test_rejects_source_from_a_different_operation_or_type(self):
         operations = [
