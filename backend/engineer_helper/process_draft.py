@@ -7,6 +7,7 @@ from pathlib import Path
 import pdfplumber
 from PIL import Image
 
+from .drawing_variants import REFERENCE_SIZE, mask_image, overlaps, project_box
 from .plant_resources import MODEL_ERRORS, check_text, find_sources
 from .qwen import QwenClient, parse_response
 from .thread_labels import normalize_thread_text, thread_callout
@@ -33,6 +34,25 @@ RESOURCE_TOOLS = {"search_equipment", "search_warehouse"}
 LAYER_LIMIT = re.compile(
     r"\b(hv|h)\s*([<>≤≥=]=?)\s*(\d+(?:[,.]\d+)?)", re.IGNORECASE
 )
+DIAMETER_FIT = re.compile(
+    r"[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)\s*([A-Za-zА-Яа-я]{1,2})\s*(\d{1,2})(?!\d)",
+    re.IGNORECASE,
+)
+FIT_ALIASES = str.maketrans("НнКк", "HhKk")
+THREAD_TOTAL = re.compile(
+    r"\b(\d+)\s*(?:отверсти[йя]|отв\.?)\s+[MМ]\s*(\d+)\b", re.IGNORECASE
+)
+NITRIDING_STEP = re.compile(
+    r"(?:^|[:.!?;]\s*|\b(?:провести|выполнить|затем|далее)\s+)азотирование\b|\bазотировать\b",
+    re.IGNORECASE,
+)
+ACTION_SENTENCE_END = re.compile(
+    r"(?<!отв\.)(?<!п\.)(?<=[.!?])\s+(?=[А-ЯЁA-Z])"
+)
+UNSAFE_LAYER_REMOVAL = re.compile(
+    r"\b(?:снять|удалить)\s+(?:весь\s+)?(?:азотированный|упрочн[её]нный)\s+слой",
+    re.IGNORECASE,
+)
 SURFACE_REMOVAL = {
     "turning",
     "milling",
@@ -54,19 +74,49 @@ def process_skill():
     return path.read_text(encoding="utf-8")
 
 
-def sheet_text(path, page):
+def sheet_text(path, page, variant=None):
     with pdfplumber.open(path) as document:
-        text = document.pages[page - 1].extract_text() or ""
+        sheet = document.pages[page - 1]
+        if variant:
+            scale = (
+                sheet.width / REFERENCE_SIZE[0],
+                sheet.height / REFERENCE_SIZE[1],
+            )
+            masks = [
+                tuple(
+                    edge * scale[index % 2] for index, edge in enumerate(box)
+                )
+                for box in variant.masks
+            ]
+
+            def retained(item):
+                if item["object_type"] != "char":
+                    return True
+                box = (item["x0"], item["top"], item["x1"], item["bottom"])
+                return not any(overlaps(box, mask) for mask in masks)
+
+            sheet = sheet.filter(retained)
+        text = sheet.extract_text() or ""
     lines = dict.fromkeys(
         line.strip() for line in text.splitlines() if line.strip()
     )
     compact = "\n".join(lines).replace("\uf0c7", "⌀").replace("\uf0c6", "⌀")
-    if len(compact) <= 4600:
-        return compact
-    return compact[:1500] + "\n…\n" + compact[-3000:]
+    if len(compact) > 4600:
+        compact = compact[:1500] + "\n…\n" + compact[-3000:]
+    if variant and variant.extra_text:
+        compact += "\n" + variant.extra_text
+    return compact
 
 
-def sheet_inputs(raster, native, page):
+def sheet_inputs(raster, native, page, variant=None):
+    with Image.open(raster) as original:
+        size = original.size
+        masks = (
+            [project_box(box, size) for box in variant.masks]
+            if variant
+            else []
+        )
+        image = mask_image(original, masks) if variant else original.copy()
     evidence = {}
     candidates = native["card"]["dimensions"]
     ordered = sorted(
@@ -74,30 +124,47 @@ def sheet_inputs(raster, native, page):
     )
     for item in ordered[:180]:
         key = item["region"]
+        box = native["regions"][key]["box"]
+        if any(overlaps(box, mask) for mask in masks):
+            continue
         evidence[key] = {
             "label": item["raw"],
-            "box": native["regions"][key]["box"],
+            "box": box,
             "status": item["text_status"],
         }
 
-    with Image.open(raster) as image:
-        width, height = image.size
+    with image:
         visuals = [
-            {"type": "text", "text": "Общий вид листа"},
+            {
+                "type": "text",
+                "text": "Лист в пределах выбранного исполнения"
+                if variant
+                else "Общий вид листа",
+            },
             encode_image(image, max_side=3000, png=True),
         ]
-        zones = (
+        default_zones = (
             ("Верхняя левая часть", (0, 0, 0.60, 0.60)),
             ("Верхняя правая часть", (0.48, 0, 1, 0.60)),
             ("Нижняя левая часть", (0, 0.48, 0.60, 1)),
             ("Нижняя правая часть", (0.48, 0.48, 1, 1)),
         )
-        for index, (label, limits) in enumerate(zones, 1):
-            key = f"sheet{index}"
-            dimensions = (width, height, width, height)
-            box = [
-                round(edge * size) for edge, size in zip(limits, dimensions)
+        zones = (
+            [(label, project_box(box, size)) for label, box in variant.zones]
+            if variant
+            else [
+                (
+                    label,
+                    tuple(
+                        round(edge * size[index % 2])
+                        for index, edge in enumerate(limits)
+                    ),
+                )
+                for label, limits in default_zones
             ]
+        )
+        for index, (label, box) in enumerate(zones, 1):
+            key = f"sheet{index}"
             evidence[key] = {"label": label, "box": box, "status": "zone"}
             visuals.extend(
                 [
@@ -111,7 +178,9 @@ def sheet_inputs(raster, native, page):
         {
             "stage": "plan",
             "page": page,
-            "sheet_text": sheet_text(raster.with_suffix(".pdf"), page),
+            "sheet_text": sheet_text(
+                raster.with_suffix(".pdf"), page, variant
+            ),
             "drawing_evidence": {
                 key: {
                     "label": item["label"],
@@ -126,6 +195,114 @@ def sheet_inputs(raster, native, page):
         },
         visuals,
     )
+
+
+def variant_preview(variant, evidence, raster):
+    with Image.open(raster) as image:
+        length_box = project_box(variant.length_box, image.size)
+    lengths = [
+        {"id": key, "label": item["label"]}
+        for key, item in evidence.items()
+        if item["status"] != "zone" and overlaps(item["box"], length_box)
+    ]
+    return {**variant.public(), "lengths": lengths}
+
+
+def fit_signatures(text):
+    return {
+        (match[1].replace(",", "."), match[2].translate(FIT_ALIASES), match[3])
+        for match in DIAMETER_FIT.finditer(text)
+    }
+
+
+def validate_variant_plan(
+    operations, checks, variant, evidence=None, sheet_text=""
+):
+    fits = fit_signatures(sheet_text)
+    counts = {}
+    for spec in (evidence or {}).values():
+        fits.update(fit_signatures(spec["label"]))
+        thread = (
+            thread_callout(spec["label"])
+            if spec["status"] == "extracted"
+            else None
+        )
+        if thread and thread["count"]:
+            key = thread["diameter_mm"]
+            counts[key] = max(counts.get(key, 0), thread["count"])
+
+    def unverified(text):
+        if fit_signatures(text) - fits:
+            return True
+        proposed = {}
+        for match in THREAD_TOTAL.finditer(text):
+            diameter = int(match[2])
+            proposed[diameter] = proposed.get(diameter, 0) + int(match[1])
+        return any(
+            diameter in counts and count > counts[diameter]
+            for diameter, count in proposed.items()
+        )
+
+    findings = []
+    for operation in operations:
+        foreign = variant.conflicts(operation["action"])
+        if foreign or unverified(operation["action"]):
+            sentences = ACTION_SENTENCE_END.split(operation["action"])
+            retained = [
+                text
+                for text in sentences
+                if not variant.conflicts(text) and not unverified(text)
+            ]
+            if unverified(" ".join(retained)):
+                retained = [
+                    text for text in retained if not THREAD_TOTAL.search(text)
+                ]
+            if not retained and operation.get("kind") == "inspection":
+                retained = [
+                    "Провести окончательный контроль по подтверждённым требованиям выбранного исполнения."
+                ]
+            operation["action"] = (
+                " ".join(retained)
+                or "Переход требует сверки по выбранному исполнению."
+            )
+            operation["hold"] = (
+                "Qwen предложила обозначение соседнего исполнения. Сверить переход по выделенному виду."
+                if foreign
+                else "Проверить привязку посадки или суммарное количество отверстий по исходным выноскам."
+            )
+            operation["searches"] = [
+                search
+                for search in operation["searches"]
+                if not foreign
+                and (
+                    search[2] is not None
+                    or (
+                        search[0] == "search_equipment"
+                        and not re.search(r"\d", search[1])
+                    )
+                )
+            ]
+            findings.append(operation["number"])
+        else:
+            operation["searches"] = [
+                search
+                for search in operation["searches"]
+                if not variant.conflicts(search[1])
+            ]
+        operation["checks"] = [
+            text
+            for text in operation["checks"]
+            if not variant.conflicts(text) and not unverified(text)
+        ]
+    checks[:] = [
+        text
+        for text in checks
+        if not variant.conflicts(text) and not unverified(text)
+    ]
+    if findings:
+        checks.append(
+            f"В операциях {', '.join(findings)} требуется сверка переходов с видом выбранного исполнения."
+        )
 
 
 def text_list(value, limit=4):
@@ -261,9 +438,8 @@ def require_nitrided_layer_review(operations, sheet_text, sheet_checks=None):
     for operation in operations:
         if operation["kind"] in {"heat_treatment", "inspection"}:
             operation["action"] = restore_limits(operation["action"])
-        if (
-            operation["kind"] == "heat_treatment"
-            and "азотир" in operation["action"].casefold()
+        if operation["kind"] == "heat_treatment" and NITRIDING_STEP.search(
+            operation["action"]
         ):
             treated = True
             found = True
@@ -271,9 +447,22 @@ def require_nitrided_layer_review(operations, sheet_text, sheet_checks=None):
             if search not in operation["searches"]:
                 operation["searches"].append(search)
         elif treated and operation["kind"] in SURFACE_REMOVAL:
-            operation["hold"] = (
-                "До снятия материала согласовать поверхность, припуск и контроль "
-                "остаточной глубины азотированного слоя."
+            sentences = ACTION_SENTENCE_END.split(operation["action"])
+            retained = [
+                sentence
+                for sentence in sentences
+                if not UNSAFE_LAYER_REMOVAL.search(sentence)
+            ]
+            operation["action"] = (
+                " ".join(retained)
+                or "Согласовать допустимый переход по упрочнённой поверхности."
+            )
+            operation.setdefault(
+                "hold",
+                (
+                    "До снятия материала согласовать поверхность, припуск и контроль "
+                    "остаточной глубины азотированного слоя."
+                ),
             )
     if not found:
         return [
@@ -394,7 +583,7 @@ def source_selections(answer, operations):
 
 
 def build_process_draft(
-    raster, native, page, documents, catalog, *, client=None
+    raster, native, page, documents, catalog, *, client=None, variant=None
 ):
     if client is None:
         client = QwenClient()
@@ -403,7 +592,16 @@ def build_process_draft(
             or os.getenv("QWEN_PLANT_MODEL")
             or client.model
         )
-    evidence, inputs, images = sheet_inputs(raster, native, page)
+    evidence, inputs, images = sheet_inputs(raster, native, page, variant)
+    variant_info = (
+        variant_preview(variant, evidence, raster) if variant else None
+    )
+    if variant_info:
+        inputs["drawing_variant"] = variant_info
+    elif re.search(r"вал\s+1[-–‑]01", inputs["sheet_text"], re.IGNORECASE):
+        raise ValueError(
+            "Для этой редакции листа с исполнениями нужен проверенный профиль видов."
+        )
     try:
         visual_input = {
             "stage": "observe",
@@ -415,10 +613,17 @@ def build_process_draft(
                 if item["status"] == "zone"
             },
         }
+        if variant_info:
+            visual_input["drawing_variant"] = variant_info
         visual = model_json(
             client, visual_input, images=images, max_tokens=11000
         )
-        inputs["visual_observations"] = design_observations(visual, evidence)
+        observations = design_observations(visual, evidence)
+        inputs["visual_observations"] = [
+            item
+            for item in observations
+            if not variant or not variant.conflicts(item["text"])
+        ]
         plan = model_json(client, inputs, max_tokens=10000)
         operations, checks = normalize_plan(plan, evidence)
     except MODEL_ERRORS as error:
@@ -426,6 +631,10 @@ def build_process_draft(
             "Qwen не собрала маршрут. Повторите построение."
         ) from error
 
+    if variant:
+        validate_variant_plan(
+            operations, checks, variant, evidence, inputs["sheet_text"]
+        )
     checks.extend(
         require_nitrided_layer_review(operations, inputs["sheet_text"], checks)
     )
@@ -470,9 +679,12 @@ def build_process_draft(
     refs = {
         key for operation in operations for key in operation["drawing_refs"]
     }
+    if variant_info:
+        refs.update(item["id"] for item in variant_info["lengths"])
     return {
         "status": "draft",
         "model": client.model,
+        "variant": variant_info,
         "operations": operations,
         "evidence": {
             key: item for key, item in evidence.items() if key in refs
