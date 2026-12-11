@@ -1,6 +1,7 @@
 import json
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -26,13 +27,40 @@ def resource_id(kind, *evidence):
 class Catalog:
     machines: tuple | None = None
     tools: tuple | None = None
+    inventory: tuple | None = None
 
     @classmethod
     def from_paths(cls, machine_path, inventory_path):
-        return cls(
-            read_machines(machine_path) if machine_path else None,
-            read_inventory(inventory_path) if inventory_path else None,
+        machines = read_machines(machine_path) if machine_path else None
+        if inventory_path is None:
+            return cls(machines)
+        inventory = inventory_rows(inventory_path)
+        return cls(machines, inventory_taps(inventory), inventory)
+
+    def find_inventory(self, query, *, thread=None, limit=6):
+        tokens = inventory_tokens(query)
+        if not tokens and thread is None:
+            return []
+        matches = []
+        for item in self.inventory or ():
+            if not tokens.issubset(inventory_tokens(item["name"])):
+                continue
+            if thread is not None:
+                tap = tap_record(
+                    item["name"], item["quantity"], item["source"]
+                )
+                if tap is None or any(
+                    thread[key] is not None
+                    and tap["thread"][key] != thread[key]
+                    for key in tap["thread"]
+                ):
+                    continue
+                item = {**item, "thread": tap["thread"]}
+            matches.append(item)
+        matches.sort(
+            key=lambda item: (item["quantity"] <= 0, item["source"]["row"])
         )
+        return matches[:limit]
 
     def find_machines(self, operation):
         return [
@@ -141,12 +169,11 @@ def tap_record(name, quantity, source):
     if len(threads) != 1:
         return None
     match = threads[0]
-    unit = re.search(r",\s*([а-яёa-z.]+)\s*$", name, re.IGNORECASE)
     return {
         "id": resource_id("tap", name, quantity, source),
         "name": name,
         "quantity": quantity,
-        "unit": unit[1] if unit else "",
+        "unit": inventory_unit(name),
         "thread": {
             "diameter_mm": int(match["diameter"]),
             "pitch_mm": float(match["pitch"]) if match["pitch"] else None,
@@ -162,7 +189,20 @@ def tap_record(name, quantity, source):
     }
 
 
-def read_inventory(path):
+def inventory_unit(name):
+    unit = re.search(r",\s*([а-яёa-z.]+)\s*$", name, re.IGNORECASE)
+    return unit[1] if unit else ""
+
+
+def inventory_tokens(text):
+    text = unicodedata.normalize("NFKC", text).casefold().replace("ё", "е")
+    text = re.sub(r"\bм(?=\d)", "m", text)
+    text = re.sub(r"(?<=\d)[х×](?=\d)", "x", text)
+    text = re.sub(r"(?<=\d),(?=\d)", ".", text)
+    return set(re.findall(r"[^\W_]+(?:[./-]\d+)*", text))
+
+
+def inventory_rows(path):
     try:
         from openpyxl import load_workbook
     except ImportError as error:
@@ -176,7 +216,7 @@ def read_inventory(path):
         date = None
         warehouse = None
         header_seen = False
-        tools = []
+        items = []
         for row_number, (name, quantity) in enumerate(rows, 1):
             if not header_seen:
                 if isinstance(name, str) and name.startswith("Период:"):
@@ -198,15 +238,41 @@ def read_inventory(path):
                 "date": date,
                 "warehouse": warehouse,
             }
-            if item := tap_record(name, quantity, source):
-                tools.append(item)
+            if (
+                warehouse
+                and isinstance(name, str)
+                and name.strip()
+                and type(quantity) in (int, float)
+                and math.isfinite(quantity)
+                and not name.strip().casefold().startswith("итого")
+            ):
+                items.append(
+                    {
+                        "name": name,
+                        "quantity": quantity,
+                        "unit": inventory_unit(name),
+                        "source": source,
+                    }
+                )
         if not header_seen or not date or not warehouse:
             raise ValueError(
                 "В ведомости нужны заголовки остатков, дата и склад."
             )
-        return tuple(tools)
+        return tuple(items)
     finally:
         workbook.close()
+
+
+def inventory_taps(items):
+    return tuple(
+        tap
+        for item in items
+        if (tap := tap_record(item["name"], item["quantity"], item["source"]))
+    )
+
+
+def read_inventory(path):
+    return inventory_taps(inventory_rows(path))
 
 
 def operation_resources(dimension, catalog):
