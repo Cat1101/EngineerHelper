@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import shutil
+import sqlite3
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -22,11 +23,13 @@ from .pdf_geometry import review_pdf_geometry
 from .pdf_input import PDF_TYPE, render_pdf
 from .pipeline import analyze_image, configure_runtime
 from .plant_catalog import Catalog, operation_resources
+from .plant_documents import PlantDocuments
+from .plant_resources import check_text, lookup_resources
 from .qwen import MODEL, validate
 from .rules import machine_hints, round_stock_check
 from .vision import TASK_SIZES
 
-
+LOGGER = logging.getLogger(__name__)
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024
 MAX_CARD_BYTES = 2 * 1024 * 1024
 MAX_IMAGE_PIXELS = 60_000_000
@@ -90,6 +93,7 @@ class AnalysisServer(ThreadingHTTPServer):
         self.settings = settings
         self.analysis_lock = Lock()
         self.catalog = getattr(settings, "plant_catalog", Catalog())
+        self.plant_documents = getattr(settings, "plant_documents", None)
         self.foundry = getattr(settings, "foundry", None)
 
     def check_stock(self, card):
@@ -113,6 +117,12 @@ class AnalysisServer(ThreadingHTTPServer):
             "missing_weights": missing,
             "model": os.getenv("QWEN_MODEL", MODEL),
             "pdf_available": bool(shutil.which("pdftoppm")),
+            "plant_sources": {
+                "pdf_pages": self.plant_documents.page_count
+                if self.plant_documents
+                else 0,
+                "inventory": self.catalog.inventory is not None,
+            },
         }
 
     def analyze(self, data, content_type, page=1, *, vision=False):
@@ -214,9 +224,13 @@ class DrawingHandler(BaseHTTPRequestHandler):
         self.send_body(status, "application/json; charset=utf-8", body)
 
     def do_GET(self):
-        route = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        route = url.path
         if route == "/api/status":
             self.send_json(HTTPStatus.OK, self.server.configuration())
+            return
+        if route == "/api/plant-document":
+            self.open_plant_document(parse_qs(url.query))
             return
         asset = STATIC_ASSETS.get(route)
         if asset is None:
@@ -244,6 +258,8 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.lookup_operation()
         elif route == "/api/operation-draft":
             self.lookup_operation(save_draft=True)
+        elif route == "/api/plant-resources":
+            self.search_plant_resources()
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -279,6 +295,63 @@ class DrawingHandler(BaseHTTPRequestHandler):
             )
             return None
         return payload
+
+    def open_plant_document(self, query):
+        identity = query.get("id", [""])[0]
+        index = self.server.plant_documents
+        try:
+            body = index.document(identity) if index else None
+        except OSError:
+            body = None
+        if body is None:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        self.send_body(HTTPStatus.OK, PDF_TYPE, body)
+
+    def search_plant_resources(self):
+        payload = self.read_card_payload()
+        if payload is None:
+            return
+        question = check_text(payload.get("question"), 500)
+        context = payload.get("context", "")
+        use_qwen = payload.get("use_qwen", False)
+        if (
+            not question
+            or not isinstance(context, str)
+            or len(context) > 2500
+            or not isinstance(use_qwen, bool)
+        ):
+            self.send_json(
+                HTTPStatus.BAD_REQUEST,
+                {
+                    "error": "Введите запрос до 500 знаков и контекст до 2500 знаков."
+                },
+            )
+            return
+        documents, catalog = self.server.plant_documents, self.server.catalog
+        if documents is None and catalog.inventory is None:
+            self.send_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {
+                    "error": "Подключите PDF оборудования или складской Excel на сервере."
+                },
+            )
+            return
+        self.connection.settimeout(None)
+        try:
+            result = lookup_resources(
+                documents, catalog, question, context, use_qwen
+            )
+        except sqlite3.Error:
+            LOGGER.error("Plant document index unavailable")
+            self.send_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {
+                    "error": "Локальный индекс недоступен. Перезапустите сервер."
+                },
+            )
+        else:
+            self.send_json(HTTPStatus.OK, result)
 
     def lookup_operation(self, *, save_draft=False):
         payload = self.read_card_payload()
@@ -438,7 +511,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(error)}
             )
         except (OSError, RuntimeError, requests.RequestException) as error:
-            logging.error("Drawing analysis failed: %s", type(error).__name__)
+            LOGGER.error("Drawing analysis failed: %s", type(error).__name__)
             self.send_json(
                 HTTPStatus.BAD_GATEWAY,
                 {
@@ -464,6 +537,12 @@ def main():
     parser.add_argument("--weights", type=Path, default=root / "weights")
     parser.add_argument("--machine-catalog", type=Path)
     parser.add_argument("--tool-inventory", type=Path)
+    parser.add_argument("--plant-pdf", type=Path, action="append", default=[])
+    parser.add_argument(
+        "--plant-index",
+        type=Path,
+        default=root / ".local/plant-case/index.sqlite3",
+    )
     parser.add_argument("--foundry-capability", type=Path)
     parser.add_argument("--scene-weights", type=Path)
     parser.add_argument("--device", default="cpu")
@@ -477,9 +556,13 @@ def main():
         settings.plant_catalog = Catalog.from_paths(
             settings.machine_catalog, settings.tool_inventory
         )
+        if settings.plant_pdf:
+            settings.plant_documents = PlantDocuments(
+                settings.plant_index, settings.plant_pdf
+            )
         if settings.foundry_capability:
             settings.foundry = Foundry.load(settings.foundry_capability)
-    except (OSError, TypeError, ValueError) as error:
+    except (OSError, TypeError, ValueError, sqlite3.Error) as error:
         parser.error(str(error))
     configure_runtime(root, settings.env_file)
     with AnalysisServer(("127.0.0.1", settings.port), settings) as server:
