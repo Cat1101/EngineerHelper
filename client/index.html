@@ -21,15 +21,20 @@
     <div class="heading">
       <div>
         <h1 id="drawing-name">Разбор чертежа</h1>
-        <p id="drawing-meta">Загрузите PNG или JPEG до 16 МБ.</p>
+        <p id="drawing-meta">Загрузите PDF, PNG или JPEG до 16 МБ.</p>
       </div>
       <div class="actions">
         <button id="resume" type="button" class="button" hidden>Открыть черновик</button>
         <button id="upload-button" type="button" class="button primary">Открыть чертёж</button>
-        <input id="upload" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
+        <input id="upload" type="file" accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg" hidden>
       </div>
     </div>
     <p id="notice" class="notice" role="status" hidden></p>
+    <form id="pdf-page-form" class="pdf-page-form" hidden>
+      <label for="pdf-page">Страница PDF</label>
+      <input id="pdf-page" type="number" min="1" max="9999" value="1" required>
+      <button class="button small" type="submit">Открыть страницу</button>
+    </form>
 
     <div class="workspace" id="workspace" hidden>
       <section class="panel drawing-panel" aria-labelledby="drawing-panel-title">
@@ -57,11 +62,17 @@
         <div class="panel-header">
           <h2 id="card-panel-title">Карточка технолога</h2>
           <div class="actions" id="card-actions" hidden>
+            <button type="button" class="button small" id="attach-pdf" hidden>Подключить исходный PDF</button>
+            <input id="original-pdf" type="file" accept="application/pdf,.pdf" hidden>
             <button type="button" class="button small" id="undo" disabled>Отменить правку</button>
             <button type="button" class="button small" id="edit-stamp">Править штамп</button>
           </div>
         </div>
         <p class="card-status" id="card-status" role="status" hidden></p>
+        <div class="actions fallback-actions" id="fallback-actions" hidden>
+          <button type="button" class="button small" id="retry-analysis">Повторить анализ</button>
+          <button type="button" class="button primary small" id="manual-card">Заполнить вручную</button>
+        </div>
         <dl id="stamp" class="stamp" hidden></dl>
         <div id="stock-check" class="check" hidden></div>
         <div class="tabs" id="card-tabs" role="tablist" aria-label="Разделы карточки" hidden>
@@ -77,6 +88,7 @@
           <div id="editor-fields" class="editor-fields"></div>
           <p id="editor-error" class="editor-error" role="alert" hidden></p>
           <div class="actions editor-actions">
+            <button type="button" class="button small" id="editor-location" hidden>Привязать к листу</button>
             <button type="submit" class="button primary small" id="editor-save">Сохранить</button>
             <button type="button" class="button small" id="editor-cancel">Отмена</button>
             <button type="button" class="button small danger" id="editor-delete" hidden>Убрать запись</button>

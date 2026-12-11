@@ -12,7 +12,7 @@ from .vision import encode_image, is_vertical, view_position
 
 
 MODEL = "qwen/qwen3-vl-8b-instruct"
-SCAN_DIMENSION_SKILL_VERSION = 6
+SCAN_DIMENSION_SKILL_VERSION = 8
 BASE_URL = "https://polza.ai/api/v1"
 API_LOCK = Lock()
 TITLE_FIELDS = (
@@ -63,7 +63,16 @@ def card_schema():
     stock = object_schema(
         {
             **field,
-            "form": {"enum": ["round", "sheet", "strip", "other", "unknown"]},
+            "form": {
+                "enum": [
+                    "round",
+                    "sheet",
+                    "strip",
+                    "casting",
+                    "other",
+                    "unknown",
+                ]
+            },
         }
     ) | {"type": nullable}
     dimensions = object_schema(
@@ -161,6 +170,7 @@ def validate(card, regions, *, allow_unlinked=False):
             "round",
             "sheet",
             "strip",
+            "casting",
             "other",
             "unknown",
         ):
@@ -253,7 +263,15 @@ class QwenClient:
                 sleep(seconds)
 
     def complete(
-        self, messages, allow_tools=False, structured=False, max_tokens=6500
+        self,
+        messages,
+        allow_tools=False,
+        structured=False,
+        max_tokens=6500,
+        *,
+        tool_specs=None,
+        reasoning_effort=None,
+        json_object=False,
     ):
         payload = {
             "model": self.model,
@@ -262,9 +280,16 @@ class QwenClient:
             "max_tokens": max_tokens,
         }
         if allow_tools and self.native:
-            payload.update(tools=TOOLS, tool_choice="auto")
+            payload.update(
+                tools=TOOLS if tool_specs is None else tool_specs,
+                tool_choice="auto",
+            )
+        if reasoning_effort:
+            payload["reasoning"] = {"effort": reasoning_effort}
         if structured:
             payload["response_format"] = card_schema()
+        elif json_object:
+            payload["response_format"] = {"type": "json_object"}
         response = self.post(payload)
         if structured and response.status_code in (400, 422):
             payload["response_format"] = {"type": "json_object"}
@@ -287,7 +312,9 @@ class QwenClient:
         if not choices:
             raise RuntimeError("Qwen API вернул ответ без choices")
         choice = choices[0]
-        if choice.get("finish_reason") == "length" and structured:
+        if choice.get("finish_reason") == "length" and (
+            structured or json_object
+        ):
             raise RuntimeError("Ответ Qwen прерван по лимиту токенов")
         return choice["message"]
 
@@ -316,7 +343,7 @@ class QwenClient:
         question = (
             "Дословно скопируй из штампа поля. Ответ строками: Название=..., "
             "Обозначение=..., Заготовка=..., Материал=..., Масса=..., Масштаб=... . "
-            "В заготовке сохрани слова Круг, Лист или Полоса и ГОСТ. "
+            "В заготовке сохрани слова Круг, Лист, Полоса или Отливка и ГОСТ. "
             "В материале сохрани марку и ГОСТ. Пустое поле оставь пустым."
         )
         raw = self.read_image(
@@ -343,9 +370,14 @@ class QwenClient:
         if material:
             title["material_grade"] = {"raw": material[1], "region": region}
             title["material_standard"] = {"raw": material[2], "region": region}
-        stock = re.fullmatch(
-            r"(Круг|Лист|Полоса)\s+(.+)", lines.get("заготовка", ""), re.I
-        )
+        stock_text = lines.get("заготовка", "")
+        if re.fullmatch(r"Отливка\b.*", stock_text, re.IGNORECASE):
+            return title, {
+                "raw": stock_text,
+                "region": region,
+                "form": "casting",
+            }
+        stock = re.fullmatch(r"(Круг|Лист|Полоса)\s+(.+)", stock_text, re.I)
         if stock:
             forms = {"круг": "round", "лист": "sheet", "полоса": "strip"}
             return title, {

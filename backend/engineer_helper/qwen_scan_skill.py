@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
+from .grouped_callouts import GROUPED_CALLOUT, covered, resolved_callout
 from .line_ocr import crop_line
 from .qwen import parse_response
 from .scan_ocr import (
@@ -16,6 +17,7 @@ from .scan_ocr import (
     normalize_scan_diameter,
     parallel_line_rotation,
 )
+from .thread_labels import thread_callout
 from .vision import encode_image, is_vertical
 
 
@@ -32,7 +34,9 @@ STACKED_TEXT = re.compile(r"[+−-]\d+(?:[.,]\d+)?\s*/\s*[+−-]\d")
 @lru_cache(maxsize=1)
 def skill_instructions():
     _, _, body = SKILL_FILE.read_text(encoding="utf-8").split("---", 2)
-    return body.partition("## Повторное чтение")[0].strip()
+    main = body.partition("## Повторное чтение")[0].strip()
+    thread_notes = SKILL_FILE.with_name("references") / "threaded-holes.md"
+    return f"{main}\n\n{thread_notes.read_text(encoding='utf-8').strip()}"
 
 
 @lru_cache(maxsize=1)
@@ -70,6 +74,7 @@ def ask(client, parts, max_tokens, *, instructions=None):
 
 def read_batch(client, overview, gray, regions, rotations):
     ids = []
+    types = {region["id"]: region["class"] for region in regions}
     parts = [
         {"type": "text", "text": "Перепиши размерные подписи по ID вырезок."},
         *overview,
@@ -100,8 +105,11 @@ def read_batch(client, overview, gray, regions, rotations):
         raw = values.get(key)
         if isinstance(raw, str):
             raw = normalize_scan_diameter(raw.strip())
+            if types[key] == GROUPED_CALLOUT and not resolved_callout(raw):
+                continue
             if is_view_scale(raw) or (
-                SCAN_NUMBER.fullmatch(raw) and raw.count("(") == raw.count(")")
+                (SCAN_NUMBER.fullmatch(raw) or thread_callout(raw))
+                and raw.count("(") == raw.count(")")
             ):
                 readings[key] = raw
     return readings
@@ -280,7 +288,11 @@ def read_scan_dimensions(client, drawing, ids):
         key: {"rotation": rotation, "raw": readings.get(key, "")}
         for key, rotation in rotations.items()
     }
-    candidates = extract_stacks(gray, regions, lines)
+    candidates = extract_stacks(
+        gray,
+        [region for region in regions if region["class"] != GROUPED_CALLOUT],
+        lines,
+    )
     stack_ids = {candidate[0] for candidate in candidates}
     readings = {
         key: raw
@@ -319,4 +331,16 @@ def read_scan_dimensions(client, drawing, ids):
                 ):
                     readings.pop(other_id)
     review_punctuation(client, gray, regions, rotations, readings)
+    grouped = [
+        region
+        for region in regions
+        if region["class"] == GROUPED_CALLOUT
+        and resolved_callout(readings.get(region["id"], ""))
+    ]
+    for region in grouped:
+        for fragment in regions:
+            if fragment["class"] == "scan_text" and covered(
+                fragment["box"], region["box"], 0.85
+            ):
+                readings.pop(fragment["id"], None)
     return readings

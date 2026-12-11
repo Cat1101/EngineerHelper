@@ -60,6 +60,7 @@ h2 { font-size: 1rem; line-height: 1.25; }
 .viewport { max-height: 72vh; overflow: auto; min-height: 190px; padding: clamp(9px, 2.3vw, 24px); background: #e0e9e4; }
 .sheet { position: relative; margin: auto; width: 100%; }
 .sheet img { display: block; width: 100%; height: auto; background: white; box-shadow: 0 2px 6px #17372b26; }
+.sheet img[data-marking] { cursor: crosshair; }
 .selection { position: absolute; outline: 2px solid #07826a; background: #12a68d30; pointer-events: none; }
 .sheet-caption { padding: 11px 18px; border-top: 1px solid var(--border); }
 
@@ -86,7 +87,7 @@ button.record-edit:hover { background: var(--pale); border-radius: 6px; }
 button.record:hover { background: #f0f7f3; }
 .record[aria-pressed="true"] { border-color: #c4dece; border-radius: 7px; background: var(--pale); }
 .record-value { font-weight: 680; overflow-wrap: anywhere; }
-.record-extra { display: block; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.record-extra { display: block; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; white-space: pre-line; }
 .record.single .record-extra { margin-top: 3px; }
 .manual-label { display: inline-block; margin-inline-start: 5px; color: var(--muted); font-size: .68rem; font-weight: 500; }
 .empty { padding: 12px 8px; color: var(--muted); font-size: .82rem; }
@@ -132,4 +133,107 @@ button.record:hover { background: #f0f7f3; }
   .panel-header { padding-inline: 12px; }
   .button { padding-inline: 9px; }
   .connection { font-size: .7rem; }
+}
+.resource-lookup {
+  padding-block: 0.6rem;
+  border-bottom: 1px solid currentColor;
+}
+
+.resource-results h4 {
+  margin-bottom: 0.4rem;
+}
+
+.resource-entry {
+  margin-block: 0.7rem;
+}
+
+.resource-entry p {
+  margin: 0.25rem 0;
+}
+
+.operation-summary {
+  padding: 0.65rem 0.8rem;
+  background: var(--pale);
+  border-radius: 8px;
+}
+
+.operation-summary h3,
+.operation-form h4 {
+  margin: 0 0 0.5rem;
+}
+
+.plant-lookup {
+  margin-bottom: 12px;
+}
+
+.plant-lookup .actions,
+.plant-results h4,
+.plant-results details {
+  margin-top: 8px;
+}
+
+.plant-results ul {
+  padding-left: 18px;
+}
+
+.plant-results summary {
+  cursor: pointer;
+  font-size: .85rem;
+}
+
+.plant-results a {
+  color: var(--green);
+  overflow-wrap: anywhere;
+}
+
+.operation-summary p,
+.operation-summary li,
+.operation-message {
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.operation-form {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.8rem 0;
+  border-top: 1px solid #b7ccc2;
+}
+
+.fallback-actions {
+  padding: 0 0.8rem 0.7rem;
+}
+
+.operation-time {
+  min-width: 0;
+  padding: 0.6rem;
+  border: 1px solid #b7ccc2;
+  border-radius: 6px;
+}
+
+.pdf-page-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+  font-size: 0.85rem;
+}
+
+.pdf-page-form input {
+  width: 5rem;
+  padding: 0.35rem;
+  border: 1px solid #b7ccc2;
+  border-radius: 6px;
+}
+
+fieldset.operation-time {
+  display: grid;
+  gap: 0.45rem;
+}
+.record-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
 }

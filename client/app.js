@@ -1,5 +1,7 @@
 import { applyEdit, dimensionDescription, editorFields, GEAR_FIELDS, RECORD_GROUPS, TITLE_FIELDS } from "./card-editor.js";
 import { readDraft, saveDraft } from "./draft.js";
+import { operationForm, operationSummary } from "./operation.js";
+import { plantLookup } from "./plant-resources.js";
 
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -9,6 +11,8 @@ const ui = {
   connection: byId("connection"),
   upload: byId("upload"),
   uploadButton: byId("upload-button"),
+  pdfPageForm: byId("pdf-page-form"),
+  pdfPage: byId("pdf-page"),
   workspace: byId("workspace"),
   notice: byId("notice"),
   fileName: byId("file-name"),
@@ -20,8 +24,13 @@ const ui = {
   stamp: byId("stamp"),
   check: byId("stock-check"),
   cardStatus: byId("card-status"),
+  fallbackActions: byId("fallback-actions"),
+  retryAnalysis: byId("retry-analysis"),
+  manualCard: byId("manual-card"),
   cardTabs: byId("card-tabs"),
   cardActions: byId("card-actions"),
+  attachPdf: byId("attach-pdf"),
+  originalPdf: byId("original-pdf"),
   reviewNotice: byId("review-notice"),
   details: byId("details"),
   resume: byId("resume"),
@@ -33,6 +42,7 @@ const ui = {
   editorError: byId("editor-error"),
   editorSave: byId("editor-save"),
   editorCancel: byId("editor-cancel"),
+  editorLocation: byId("editor-location"),
   editorDelete: byId("editor-delete"),
   printReport: byId("print-report"),
   zoomIn: byId("zoom-in"),
@@ -49,6 +59,10 @@ let previewUrl = null;
 let previous = null;
 let edit = null;
 let savingEdit = false;
+let pdfFile = null;
+let pdfReviewPending = false;
+let pendingSheet = null;
+const plantRequests = new WeakSet();
 
 function node(tag, className = "", text = "") {
   const element = document.createElement(tag);
@@ -88,6 +102,9 @@ async function persistDraft() {
 function setBusy(value) {
   isBusy = value;
   ui.uploadButton.disabled = value;
+  for (const control of ui.pdfPageForm.elements) control.disabled = value;
+  ui.retryAnalysis.disabled = value;
+  ui.manualCard.disabled = value;
   ui.uploadButton.textContent = value ? "Идёт анализ…" : "Открыть чертёж";
 }
 
@@ -104,15 +121,16 @@ async function json(url, options) {
 
 function stockLabel(stock) {
   if (!stock?.raw) return "";
-  const forms = { round: "Круг", sheet: "Лист", strip: "Полоса" };
+  const forms = { round: "Круг", sheet: "Лист", strip: "Полоса", casting: "Отливка" };
   const form = forms[stock.form];
-  if (!form || stock.raw.toLowerCase().startsWith(form.toLowerCase())) return stock.raw;
-  return `${form} ${stock.raw}`;
+  const label = !form || stock.raw.toLowerCase().startsWith(form.toLowerCase())
+    ? stock.raw : `${form} ${stock.raw}`;
+  return stock.cast_mass_kg ? `${label} · ${stock.cast_mass_kg} кг` : label;
 }
 
-function showPreview(file) {
+function showPreview(file, isPdf) {
   if (previewUrl) URL.revokeObjectURL(previewUrl);
-  previewUrl = URL.createObjectURL(file);
+  previewUrl = isPdf ? null : URL.createObjectURL(file);
   current = null;
   previous = null;
   closeEditor(false);
@@ -120,7 +138,9 @@ function showPreview(file) {
   ui.resume.hidden = true;
   ui.printReport.hidden = true;
   selected = null;
-  ui.image.src = previewUrl;
+  ui.image.hidden = isPdf;
+  if (previewUrl) ui.image.src = previewUrl;
+  else ui.image.removeAttribute("src");
   ui.name.textContent = file.name;
   ui.meta.hidden = true;
   ui.fileName.textContent = file.name;
@@ -129,9 +149,11 @@ function showPreview(file) {
   ui.stamp.hidden = true;
   ui.check.hidden = true;
   ui.cardActions.hidden = true;
+  ui.fallbackActions.hidden = true;
   ui.cardTabs.hidden = true;
   ui.details.hidden = true;
-  ui.cardStatus.textContent = "YOLO ищет области, Qwen читает подписи. Анализ может занять несколько минут.";
+  ui.cardStatus.textContent = isPdf ? "Открываю страницу PDF…"
+    : "YOLO ищет области, Qwen читает подписи. Анализ может занять несколько минут.";
   ui.cardStatus.dataset.error = "false";
   ui.cardStatus.hidden = false;
   ui.workspace.hidden = false;
@@ -145,9 +167,14 @@ function show(result, filename) {
   ui.workspace.hidden = false;
   ui.resume.hidden = true;
   ui.image.src = result.image;
+  ui.image.hidden = false;
+  if (result.source?.page) {
+    ui.fileName.textContent = `${filename} · стр. ${result.source.page}`;
+  }
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = null;
   ui.cardStatus.hidden = true;
+  ui.fallbackActions.hidden = true;
   ui.cardActions.hidden = false;
   ui.caption.hidden = false;
   ui.cardTabs.hidden = false;
@@ -163,9 +190,12 @@ function renderCardHeader() {
   const { title } = card;
   const type = { part_drawing: "Чертёж детали", assembly_drawing: "Сборочный чертёж" };
   ui.name.textContent = title.name?.raw || filename;
-  ui.meta.textContent = [type[card.document_type] || "Чертёж", title.designation?.raw, model]
+  ui.meta.textContent = [type[card.document_type] || "Чертёж", title.designation?.raw,
+    model || (current.pdf_text ? "Текстовый слой PDF"
+      : current.manual ? "Карточка заполнена вручную" : "")]
     .filter(Boolean).join(" · ");
   ui.meta.hidden = false;
+  ui.attachPdf.hidden = !current.pdf_text || Boolean(pdfFile);
   ui.undo.disabled = !previous;
   renderStamp();
   renderCheck();
@@ -204,6 +234,11 @@ function renderCheck() {
   ui.check.hidden = !check?.message || check.status === "not_applicable";
   ui.check.dataset.status = check?.status || "";
   ui.check.textContent = check?.message || "";
+  if (check?.source) {
+    const { source, minimum_kg: minimum, maximum_kg: maximum } = check;
+    ui.check.append(node("span", "record-extra",
+      `${source.shop} · ${minimum}–${maximum} кг · ${source.document}, стр. ${source.page}`));
+  }
 }
 
 function row(value, detail, region, wide = false) {
@@ -230,6 +265,87 @@ function manualLabel() {
   return node("span", "manual-label", "Вручную");
 }
 
+function resourceLine(parent, heading, detail) {
+  const entry = node("div", "resource-entry");
+  entry.append(node("strong", "", heading), node("p", "record-extra", detail));
+  parent.append(entry);
+}
+
+function showResources(panel, result) {
+  panel.replaceChildren(node("h4", "", "Кандидаты из каталогов"));
+  const { thread, machines, tools, sources_loaded: sources, checks } = result;
+  const count = thread.count ? `Повторов по подписи — ${thread.count}.` : "Уточните количество отверстий.";
+  panel.append(node("p", "", `${count} Сверьте исполнение и выноску на листе.`));
+  if (!sources.machines) {
+    panel.append(node("p", "", "Каталог оборудования не подключён."));
+  } else if (!machines.length) {
+    panel.append(node("p", "", "В каталоге нет кандидатов для сверления."));
+  }
+  for (const machine of machines) {
+    resourceLine(panel, `${machine.model} · ${machine.shop}`,
+      `${machine.source.document}, стр. ${machine.source.page}. ${machine.evidence} Проверьте установ и возможности модели.`);
+  }
+  if (!sources.tools) {
+    panel.append(node("p", "", "Складская ведомость не подключена."));
+  } else if (!tools.length) {
+    panel.append(node("p", "", "Метчики с такими параметрами в ведомости не найдены."));
+  }
+  for (const tool of tools) {
+    const source = tool.source;
+    const type = tool.forming ? "Бесстружечное исполнение. " : "";
+    resourceLine(panel, tool.name,
+      `${type}Остаток на ${source.date} — ${tool.quantity} ${tool.unit}. ` +
+      `${source.document}, лист «${source.sheet}», строка ${source.row}. Проверьте ${tool.checks.join(", ").toLowerCase()}.`);
+  }
+  const list = node("ul");
+  list.append(...checks.map((check) => node("li", "", check)));
+  panel.append(node("h4", "", "Вопросы к операции"), list);
+}
+
+function resourceLookup(container, item, index) {
+  const panel = node("div", "resource-results");
+  panel.setAttribute("aria-live", "polite");
+  const button = action("Подобрать ресурсы", async () => {
+    const drawing = current;
+    const dimension = { raw: item.raw, feature: item.feature, region: item.region };
+    if (item.region) selectRegion(item.region);
+    button.disabled = true;
+    panel.replaceChildren(node("p", "", "Идёт поиск в каталогах…"));
+    try {
+      const result = await json("./api/operation-resources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dimension }),
+      });
+      if (current !== drawing || !panel.isConnected) return;
+      showResources(panel, result);
+      const saved = drawing.operation;
+      const sameSignature = saved?.index === index && saved.dimension.raw === dimension.raw
+        && saved.dimension.region === dimension.region;
+      panel.append(operationForm(result, sameSignature ? saved : null, async (fields) => {
+        const operation = await json("./api/operation-draft", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dimension, fields }),
+        });
+        if (current !== drawing || !panel.isConnected) return;
+        const history = drawing.operation_history || [];
+        drawing.operation_history = saved ? [...history, saved] : history;
+        drawing.operation = { ...operation, index, saved_at: new Date().toISOString() };
+        drawing.operation_stale = false;
+        renderDetails();
+        ui.details.querySelector(".operation-summary button")?.focus();
+        await persistDraft();
+      }));
+    } catch (error) {
+      panel.replaceChildren(node("p", "", error.message));
+    } finally {
+      button.disabled = false;
+    }
+  });
+  container.append(button, panel);
+}
+
 function editableGroup(section) {
   const [title, , addLabel] = RECORD_GROUPS[section];
   const header = node("div", "group-header");
@@ -237,12 +353,126 @@ function editableGroup(section) {
   ui.details.append(header);
   for (const [index, item] of (current.card[section] || []).entries()) {
     const wrapper = node("div", "editable-record");
-    const record = row(item.raw, dimensionDescription(item), item.region, !item.feature);
+    const association = item.pdf_association;
+    const proposal = association?.status === "linked"
+      ? ["Привязка Qwen", association.view, association.feature, association.evidence].filter(Boolean).join(" · ")
+      : association?.status === "excluded" ? "Qwen предлагает исключить запись после сверки."
+      : association ? "Qwen оставила привязку на сверку." : "";
+    const reading = association?.visual_reading ? `Чтение Qwen · ${association.visual_reading}` : "";
+    const detail = [dimensionDescription(item), proposal, reading, ...(association?.questions || [])]
+      .filter(Boolean).join("\n");
+    const record = row(item.raw, detail, item.region, !item.feature);
     if (item.source === "engineer") record.querySelector(".record-value").append(manualLabel());
+    if (item.text_status === "needs_review") {
+      record.querySelector(".record-value").append(node("span", "manual-label", "Сверить текст"));
+    }
     const button = action("Править", (event) => openEditor(section, index, event.currentTarget), "record-edit");
     button.setAttribute("aria-label", `Править ${item.raw}`);
-    wrapper.append(record, button);
+    const buttons = node("div", "record-actions");
+    buttons.append(button);
+    if (item.source === "pdf_text" && current.pdf_text && pdfFile) {
+      const review = action("Сверить Qwen", () => verifyPdfDimensions([item.region]), "record-edit");
+      review.setAttribute("aria-label", `Сверить Qwen ${item.raw}`);
+      review.disabled = pdfReviewPending;
+      buttons.append(review);
+    }
+    wrapper.append(record, buttons);
     ui.details.append(wrapper);
+  }
+}
+
+async function verifyPdfDimensions(regions) {
+  if (!pdfFile || !current?.pdf_text || pdfReviewPending || savingEdit) return;
+  const drawing = current;
+  const query = new URLSearchParams({ page: drawing.source.page });
+  for (const region of regions) query.append("region", region);
+  if (regions.length === 1) selectRegion(regions[0]);
+  pdfReviewPending = true;
+  reviewNotice("Qwen проверяет привязку по выноскам…");
+  renderDetails();
+  try {
+    const response = await json(`./api/pdf-geometry?${query}`, {
+      method: "POST", headers: { "Content-Type": "application/pdf" }, body: pdfFile,
+    });
+    if (current !== drawing || response.source.sha256 !== drawing.source.sha256
+      || response.source.page !== drawing.source.page) return;
+    for (const item of drawing.card.dimensions) {
+      if (item.source === "pdf_text" && response.associations[item.region]) {
+        item.pdf_association = response.associations[item.region];
+      }
+    }
+    drawing.pdf_geometry_model = response.model;
+    reviewNotice(response.errors?.length
+      ? "Часть выносок осталась на сверке из-за ошибки Qwen. Исходный текст PDF сохранён."
+      : "Предложения Qwen добавлены. Исходный текст PDF сохранён.");
+    await persistDraft();
+  } catch (error) {
+    if (current === drawing) reviewNotice(error.message);
+  } finally {
+    pdfReviewPending = false;
+    renderDetails();
+    if (current === drawing && regions.length === 1) selectRegion(regions[0], false);
+  }
+}
+
+async function attachPdf(file) {
+  if (!file || !current?.pdf_text || file.size > 16 * 1024 * 1024) return;
+  const drawing = current;
+  try {
+    const bytes = await file.arrayBuffer();
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const hash = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    if (current !== drawing) return;
+    if (hash !== drawing.source.sha256) {
+      reviewNotice("Выбран другой PDF. Укажите исходный файл этой карточки.");
+      return;
+    }
+    pdfFile = file;
+    ui.pdfPage.value = drawing.source.page;
+    ui.pdfPageForm.hidden = false;
+    renderCardHeader();
+    renderDetails();
+    reviewNotice("Исходный PDF подключён. Можно сверять выноски.");
+  } catch {
+    if (current === drawing) reviewNotice("Не удалось прочитать исходный PDF.");
+  }
+}
+
+function plantContext(drawing) {
+  const { card } = drawing;
+  const labels = card.dimensions.filter((item) => item.region === selected || item.source === "engineer"
+    || item.pdf_association?.status === "linked" || /[MМ]\d/.test(item.raw));
+  const dimensions = [...new Set(labels.map((item) => {
+    const feature = item.pdf_association?.feature || item.feature;
+    return [item.raw, feature, item.source === "engineer" ? "введено инженером" : "требует сверки"]
+      .filter(Boolean).join(" · ");
+  }))].slice(0, 14);
+  return [
+    [drawing.filename, `лист ${drawing.source?.page || 1}`, card.title.name?.raw].filter(Boolean).join(" · "),
+    card.title.material?.raw && `Материал ${card.title.material.raw}`,
+    card.stock?.raw && `Заготовка ${card.stock.raw}`,
+    ...dimensions,
+    ...card.operations.map((item) => item.reason).filter(Boolean).slice(0, 5),
+  ].filter(Boolean).join("\n").slice(0, 1200);
+}
+
+async function findPlantResources(drawing, panel, question, useQwen) {
+  if (plantRequests.has(drawing)) return null;
+  plantRequests.add(drawing);
+  try {
+    const result = await json("./api/plant-resources", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, context: useQwen ? plantContext(drawing) : "", use_qwen: useQwen }),
+    });
+    if (drawing !== current) return null;
+    drawing.plant_lookup = result;
+    drawing.plant_lookup_stale = false;
+    await persistDraft();
+    return result;
+  } finally {
+    plantRequests.delete(drawing);
+    if (drawing === current && activeTab === "equipment" && !panel.isConnected) renderDetails();
   }
 }
 
@@ -267,9 +497,27 @@ function renderDetails() {
     editableGroup("local_requirements");
     group("Сверить по листу", card.review?.map((text) => row(text, "", null, true)));
   } else if (activeTab === "equipment") {
+    const drawing = current;
+    const panel = plantLookup(drawing.plant_lookup, drawing.plant_lookup_stale, plantRequests.has(drawing),
+      (question, useQwen) => findPlantResources(drawing, panel, question, useQwen));
+    ui.details.append(panel);
+    if (current.operation) {
+      ui.details.append(operationSummary(current.operation, current.operation_stale, selectRegion));
+    }
     group("Предварительный подбор", machines?.map((item) => row(
       item.operation, [item.candidate, item.reason, item.checks].filter(Boolean).join(" · "), item.region, true,
     )));
+    const threaded = card.document_type === "part_drawing"
+      ? [...card.dimensions.entries()].filter(([, item]) => /[MМ]\d{1,3}/.test(item.raw)) : [];
+    if (threaded.length) {
+      ui.details.append(node("h3", "group-title", "Поиск по резьбовой подписи"));
+      for (const [index, item] of threaded) {
+        const container = node("section", "resource-lookup");
+        container.append(row(item.raw, item.feature, item.region));
+        resourceLookup(container, item, index);
+        ui.details.append(container);
+      }
+    }
   } else {
     renderReportControls();
   }
@@ -326,6 +574,7 @@ function openEditor(section, index, trigger) {
   ui.editorOriginal.textContent = item?.raw ? `Текущая запись · ${item.raw}` : "";
   ui.editorOriginal.hidden = !item?.raw;
   ui.editorDelete.hidden = !item;
+  ui.editorLocation.hidden = !RECORD_GROUPS[section];
   ui.editorError.hidden = true;
   ui.editor.hidden = false;
   if (item?.region) selectRegion(item.region);
@@ -335,11 +584,46 @@ function openEditor(section, index, trigger) {
 
 function closeEditor(restoreFocus = true) {
   ui.editor.hidden = true;
+  delete ui.image.dataset.marking;
+  if (edit?.marking || edit?.box) selectRegion(selected, false);
   if (restoreFocus && edit) {
     const fallback = tabs.find((button) => button.dataset.tab === activeTab);
     (edit.trigger?.isConnected ? edit.trigger : fallback).focus();
   }
   edit = null;
+}
+
+function startMarking() {
+  if (!edit || savingEdit) return;
+  edit.marking = true;
+  edit.corner = null;
+  edit.box = null;
+  ui.image.dataset.marking = "true";
+  ui.selection.hidden = true;
+  ui.caption.textContent = "Нажмите на первый угол области с подписью.";
+}
+
+function markLocation(event) {
+  if (!edit?.marking || savingEdit) return;
+  const bounds = ui.image.getBoundingClientRect();
+  const [width, height] = current.size;
+  const x = Math.round((event.clientX - bounds.left) / bounds.width * width);
+  const y = Math.round((event.clientY - bounds.top) / bounds.height * height);
+  if (!edit.corner) {
+    edit.corner = [x, y];
+    ui.caption.textContent = "Нажмите на противоположный угол.";
+    return;
+  }
+  const [firstX, firstY] = edit.corner;
+  if (Math.abs(firstX - x) < 2 || Math.abs(firstY - y) < 2) {
+    ui.caption.textContent = "Выберите угол дальше от первой точки.";
+    return;
+  }
+  edit.box = [Math.min(firstX, x), Math.min(firstY, y), Math.max(firstX, x), Math.max(firstY, y)];
+  edit.marking = false;
+  delete ui.image.dataset.marking;
+  paintSelection(edit.box);
+  ui.caption.textContent = "Область выбрана. Сохраните запись для привязки.";
 }
 
 async function saveEdit(remove = false) {
@@ -351,7 +635,13 @@ async function saveEdit(remove = false) {
     ui.editorError.hidden = false;
     return;
   }
-  const { card: oldCard, stock_check, machine_hints } = current;
+  const { card: oldCard, regions: oldRegions, stock_check, machine_hints } = current;
+  let regions = oldRegions;
+  if (edit.box && values) {
+    values.region = `manual-${crypto.randomUUID()}`;
+    const regionClass = edit.section === "dimensions" ? "dimension" : edit.section;
+    regions = { ...oldRegions, [values.region]: { box: edit.box, class: regionClass } };
+  }
   const card = applyEdit(oldCard, edit, values);
   if (JSON.stringify(card) === JSON.stringify(oldCard)) {
     closeEditor();
@@ -367,15 +657,20 @@ async function saveEdit(remove = false) {
     const checks = needsChecks ? await json("./api/checks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ card, regions: current.regions }),
+      body: JSON.stringify({ card, regions }),
     }) : {};
-    previous = { card: oldCard, stock_check, machine_hints };
-    current = { ...current, ...checks, card, review_state: { ...current.review_state, checked: false } };
+    previous = { card: oldCard, regions: oldRegions, stock_check, machine_hints };
+    current = {
+      ...current, ...checks, card, regions, original_card: current.original_card || oldCard,
+      operation_stale: Boolean(current.operation),
+      plant_lookup_stale: Boolean(current.plant_lookup),
+      review_state: { ...current.review_state, checked: false },
+    };
     const oldFocus = edit.trigger;
     closeEditor(false);
     renderCardHeader();
     renderDetails();
-    selectRegion(remove ? null : selected, false);
+    selectRegion(remove ? null : (values.region || selected), false);
     const fallback = tabs.find((button) => button.dataset.tab === activeTab);
     (oldFocus?.isConnected ? oldFocus : fallback).focus({ preventScroll: true });
     reviewNotice(remove ? "Запись убрана из карточки." : "Правка внесена в карточку.");
@@ -394,7 +689,11 @@ async function saveEdit(remove = false) {
 async function undoEdit() {
   if (!previous || savingEdit) return;
   closeEditor(false);
-  current = { ...current, ...previous, review_state: { ...current.review_state, checked: false } };
+  current = {
+    ...current, ...previous, operation_stale: Boolean(current.operation),
+    plant_lookup_stale: Boolean(current.plant_lookup),
+    review_state: { ...current.review_state, checked: false },
+  };
   previous = null;
   renderCardHeader();
   renderDetails();
@@ -495,14 +794,7 @@ function selectRegion(region, scroll = true) {
     ui.caption.textContent = "Выберите запись в карточке, чтобы увидеть её на листе.";
     return;
   }
-  const [width, height] = current.size;
-  const [left, top, right, bottom] = selectedBox;
-  const percent = (value, total) => `${100 * value / total}%`;
-  Object.assign(ui.selection.style, {
-    left: percent(left, width), top: percent(top, height),
-    width: percent(right - left, width), height: percent(bottom - top, height),
-  });
-  ui.selection.hidden = false;
+  paintSelection(selectedBox);
   const value = ui.details.querySelector('[aria-pressed="true"] .record-value');
   ui.caption.textContent = value ? `Выделено на чертеже · ${value.textContent}` : "Выделена область на чертеже.";
   if (scroll) {
@@ -517,6 +809,17 @@ function selectRegion(region, scroll = true) {
   }
 }
 
+function paintSelection(box) {
+  const [width, height] = current.size;
+  const [left, top, right, bottom] = box;
+  const percent = (value, total) => `${100 * value / total}%`;
+  Object.assign(ui.selection.style, {
+    left: percent(left, width), top: percent(top, height),
+    width: percent(right - left, width), height: percent(bottom - top, height),
+  });
+  ui.selection.hidden = false;
+}
+
 function setZoom(value) {
   zoom = Math.max(100, Math.min(300, value));
   ui.sheet.style.width = `${zoom}%`;
@@ -525,29 +828,89 @@ function setZoom(value) {
   ui.zoomOut.disabled = ui.workspace.hidden || zoom === 100;
 }
 
-async function upload(file) {
+function uploadType(file) {
+  if (file.type) return file.type;
+  if (/\.pdf$/i.test(file.name)) return "application/pdf";
+  if (/\.png$/i.test(file.name)) return "image/png";
+  if (/\.jpe?g$/i.test(file.name)) return "image/jpeg";
+  return "";
+}
+
+async function upload(file, page = 1) {
   if (!file || isBusy || savingEdit) return;
-  if (!["image/png", "image/jpeg"].includes(file.type)) {
-    notice("Поддерживаются PNG и JPEG. PDF можно сначала экспортировать в изображение.", true);
+  const contentType = uploadType(file);
+  if (!["application/pdf", "image/png", "image/jpeg"].includes(contentType)) {
+    notice("Поддерживаются PDF, PNG и JPEG.", true);
     return;
   }
   if (file.size > 16 * 1024 * 1024) {
     notice("Размер файла превышает 16 МБ.", true);
     return;
   }
+  const isPdf = contentType === "application/pdf";
+  const suffix = isPdf ? `?page=${page}` : "";
+  const request = { method: "POST", headers: { "Content-Type": contentType }, body: file };
+  pendingSheet = { file, page, suffix, request, preview: null };
+  pdfFile = isPdf ? file : null;
+  ui.pdfPage.value = page;
+  ui.pdfPageForm.hidden = !isPdf;
   setBusy(true);
   notice();
-  showPreview(file);
+  showPreview(file, isPdf);
   try {
-    const result = await json("./api/analyze", {
-      method: "POST", headers: { "Content-Type": file.type }, body: file,
-    });
+    if (isPdf) {
+      const preview = await json(`./api/preview${suffix}`, request);
+      pendingSheet.preview = preview;
+      if (preview.pdf_text) {
+        show(preview, file.name);
+        pendingSheet = null;
+        notice("Подписи извлечены из текстового слоя PDF.");
+        await persistDraft();
+        return;
+      }
+      ui.image.src = preview.image;
+      ui.image.hidden = false;
+      ui.fileName.textContent = `${file.name} · стр. ${page}`;
+      ui.cardStatus.textContent = "YOLO ищет области, Qwen читает подписи.";
+    }
+    const result = await json(`./api/analyze${suffix}`, request);
     show(result, file.name);
+    pendingSheet = null;
     notice("Черновая карточка готова.");
     await persistDraft();
   } catch (error) {
     ui.cardStatus.textContent = error.message;
     ui.cardStatus.dataset.error = "true";
+    ui.fallbackActions.hidden = false;
+    ui.manualCard.hidden = isPdf && !pendingSheet.preview;
+    readDraft().then((draft) => {
+      if (draft && !current && !isBusy) ui.resume.hidden = false;
+    }).catch(() => {});
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function openManualCard() {
+  if (!pendingSheet || isBusy) return;
+  const { file, suffix, request, preview } = pendingSheet;
+  setBusy(true);
+  try {
+    const sheet = preview || await json(`./api/preview${suffix}`, request);
+    const title = Object.fromEntries(Object.keys(TITLE_FIELDS).map((field) => [field, null]));
+    const card = {
+      document_type: "part_drawing", title, stock: null,
+      dimensions: [], requirements: [], operations: [], review: [],
+    };
+    show({
+      ...sheet, card, manual: true, regions: {}, machine_hints: [],
+      stock_check: { status: "not_applicable" },
+    }, file.name);
+    pendingSheet = null;
+    notice("Добавьте подписи и требования по листу.");
+    await persistDraft();
+  } catch (error) {
+    ui.cardStatus.textContent = error.message;
   } finally {
     setBusy(false);
   }
@@ -577,11 +940,25 @@ for (const [index, button] of tabs.entries()) {
   });
 }
 ui.uploadButton.addEventListener("click", () => ui.upload.click());
+ui.attachPdf.addEventListener("click", () => ui.originalPdf.click());
+ui.originalPdf.addEventListener("change", () => {
+  const file = ui.originalPdf.files[0];
+  ui.originalPdf.value = "";
+  attachPdf(file);
+});
 ui.upload.addEventListener("change", () => {
   const file = ui.upload.files[0];
   ui.upload.value = "";
   upload(file);
 });
+ui.pdfPageForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  upload(pdfFile, ui.pdfPage.valueAsNumber);
+});
+ui.retryAnalysis.addEventListener("click", () => {
+  if (pendingSheet) upload(pendingSheet.file, pendingSheet.page);
+});
+ui.manualCard.addEventListener("click", openManualCard);
 ui.zoomOut.addEventListener("click", () => setZoom(zoom - 25));
 ui.zoomIn.addEventListener("click", () => setZoom(zoom + 25));
 ui.zoomReset.addEventListener("click", () => setZoom(100));
@@ -592,11 +969,18 @@ ui.editor.addEventListener("submit", (event) => {
   saveEdit();
 });
 ui.editorCancel.addEventListener("click", () => closeEditor());
+ui.editorLocation.addEventListener("click", startMarking);
+ui.image.addEventListener("click", markLocation);
 ui.editorDelete.addEventListener("click", () => saveEdit(true));
 ui.resume.addEventListener("click", async () => {
   try {
     const draft = await readDraft();
-    if (draft && !isBusy && !current) show(draft, draft.filename);
+    if (draft && !isBusy && !current) {
+      pendingSheet = null;
+      pdfFile = null;
+      ui.pdfPageForm.hidden = true;
+      show(draft, draft.filename);
+    }
   } catch {
     notice("Браузер не открыл сохранённый черновик.", true);
   }

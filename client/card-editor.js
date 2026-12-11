@@ -26,7 +26,7 @@ export const RECORD_GROUPS = {
 };
 
 const STOCK_FORMS = {
-  unknown: "Не указана", round: "Круг", sheet: "Лист", strip: "Полоса", other: "Другая",
+  unknown: "Не указана", round: "Круг", sheet: "Лист", strip: "Полоса", casting: "Отливка", other: "Другая",
 };
 
 const DIMENSION_KINDS = {
@@ -40,6 +40,7 @@ export function editorFields(card, { section, index }) {
       ...Object.entries(TITLE_FIELDS).map(([key, label]) => [key, label, card.title[key]?.raw]),
       ["stock_raw", "Заготовка по чертежу", card.stock?.raw],
       ["stock_form", "Форма заготовки", card.stock?.form || "unknown", { options: STOCK_FORMS }],
+      ["cast_mass_kg", "Масса отливки до обработки, кг", card.stock?.cast_mass_kg],
     ];
   }
   if (section === "gear_table") {
@@ -71,9 +72,17 @@ export function applyEdit(card, { section, index }, values) {
     for (const key of Object.keys(TITLE_FIELDS)) {
       edited.title[key] = correctedField(card.title[key], values[key]);
     }
-    const stock = correctedField(card.stock, values.stock_raw);
+    const raw = values.stock_raw || (values.stock_form === "casting" ? "Отливка" : "");
+    const stock = correctedField(card.stock, raw);
     edited.stock = stock ? { ...stock, form: values.stock_form } : null;
     if (edited.stock && values.stock_form !== card.stock?.form) edited.stock.source = "engineer";
+    if (edited.stock) {
+      delete edited.stock.cast_mass_kg;
+      if (values.stock_form === "casting" && values.cast_mass_kg) {
+        edited.stock.cast_mass_kg = values.cast_mass_kg;
+        if (values.cast_mass_kg !== card.stock?.cast_mass_kg) edited.stock.source = "engineer";
+      }
+    }
     return edited;
   }
   if (section === "gear_table") {
@@ -93,6 +102,9 @@ export function applyEdit(card, { section, index }, values) {
     return edited;
   }
   const item = { ...items[index], raw: values.raw, region: items[index]?.region || "", source: "engineer" };
+  if (values.region) item.region = values.region;
+  if (item.raw !== items[index]?.raw || values.region) delete item.pdf_association;
+  if (item.pdf_raw && item.raw !== items[index]?.raw) item.text_status = "engineer_reviewed";
   if (section === "dimensions" || section === "geometric_tolerances") item.feature = values.feature;
   if (section === "dimensions") {
     item.kind = values.kind;

@@ -3,23 +3,33 @@ import base64
 import json
 import logging
 import os
+import shutil
+import sqlite3
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import requests
 from PIL import Image, ImageOps
 
+from .casting import Foundry, casting_check
+from .operation_draft import create_draft
+from .pdf_card import build_pdf_card
+from .pdf_geometry import review_pdf_geometry
+from .pdf_input import PDF_TYPE, render_pdf
 from .pipeline import analyze_image, configure_runtime
+from .plant_catalog import Catalog, operation_resources
+from .plant_documents import PlantDocuments
+from .plant_resources import check_text, lookup_resources
 from .qwen import MODEL, validate
 from .rules import machine_hints, round_stock_check
 from .vision import TASK_SIZES
 
-
+LOGGER = logging.getLogger(__name__)
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024
 MAX_CARD_BYTES = 2 * 1024 * 1024
 MAX_IMAGE_PIXELS = 60_000_000
@@ -30,6 +40,8 @@ STATIC_ASSETS = {
     "/app.js": "app.js",
     "/card-editor.js": "card-editor.js",
     "/draft.js": "draft.js",
+    "/operation.js": "operation.js",
+    "/plant-resources.js": "plant-resources.js",
     "/style.css": "style.css",
 }
 ASSET_TYPES = {
@@ -37,6 +49,10 @@ ASSET_TYPES = {
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
 }
+
+
+class AnalysisUnavailable(RuntimeError):
+    pass
 
 
 def save_upload(data, content_type, path):
@@ -54,11 +70,41 @@ def save_upload(data, content_type, path):
         ) from error
 
 
+def drawing_file(data, content_type, path, page):
+    if content_type == PDF_TYPE:
+        return render_pdf(data, path, page=page)
+    save_upload(data, content_type, path)
+    return None
+
+
+def preview_payload(path, source):
+    with Image.open(path) as image:
+        size = image.size
+    preview = base64.b64encode(path.read_bytes()).decode("ascii")
+    return {
+        "image": f"data:image/png;base64,{preview}",
+        "size": size,
+        **({"source": source} if source else {}),
+    }
+
+
 class AnalysisServer(ThreadingHTTPServer):
     def __init__(self, address, settings):
         super().__init__(address, DrawingHandler)
         self.settings = settings
         self.analysis_lock = Lock()
+        self.catalog = getattr(settings, "plant_catalog", Catalog())
+        self.plant_documents = getattr(settings, "plant_documents", None)
+        self.foundry = getattr(settings, "foundry", None)
+
+    def check_stock(self, card):
+        stock = card.get("stock") or {}
+        if (
+            card["document_type"] == "part_drawing"
+            and stock.get("form") == "casting"
+        ):
+            return casting_check(stock, self.foundry)
+        return round_stock_check(card)
 
     def configuration(self):
         weights = [self.settings.weights / f"{name}.pt" for name in TASK_SIZES]
@@ -71,17 +117,39 @@ class AnalysisServer(ThreadingHTTPServer):
             "has_key": has_key,
             "missing_weights": missing,
             "model": os.getenv("QWEN_MODEL", MODEL),
+            "pdf_available": bool(shutil.which("pdftoppm")),
+            "plant_sources": {
+                "pdf_pages": self.plant_documents.page_count
+                if self.plant_documents
+                else 0,
+                "inventory": self.catalog.inventory is not None,
+            },
         }
 
-    def analyze(self, data, content_type):
+    def analyze(self, data, content_type, page=1, *, vision=False):
         settings = self.settings
         with TemporaryDirectory(prefix="engineer-helper-") as temporary:
             path = Path(temporary) / "drawing.png"
-            save_upload(data, content_type, path)
+            source = drawing_file(data, content_type, path, page)
+            preview = preview_payload(path, source)
+            native = None if vision else self.pdf_card(path, source, preview)
+            if native:
+                return {**preview, **native}
+            if (
+                content_type == PDF_TYPE
+                and not self.configuration()["available"]
+            ):
+                raise AnalysisUnavailable(
+                    "Для листа без пригодного текстового слоя настройте Qwen и веса YOLO."
+                )
             _, result = analyze_image(
-                path, settings.weights, settings.device, settings.scene_weights
+                path,
+                settings.weights,
+                settings.device,
+                settings.scene_weights,
+                grouped_callouts=content_type == PDF_TYPE,
             )
-            preview = base64.b64encode(path.read_bytes()).decode("ascii")
+            result["stock_check"] = self.check_stock(result["card"])
         keys = (
             "card",
             "regions",
@@ -92,8 +160,54 @@ class AnalysisServer(ThreadingHTTPServer):
         )
         return {
             **{key: result[key] for key in keys},
-            "image": f"data:image/png;base64,{preview}",
+            **{
+                key: result[key]
+                for key in (
+                    "scan_dimension_skill",
+                    "scan_dimension_skill_version",
+                )
+                if key in result
+            },
+            **preview,
         }
+
+    def preview(self, data, content_type, page):
+        with TemporaryDirectory(
+            prefix="engineer-helper-preview-"
+        ) as directory:
+            path = Path(directory) / "drawing.png"
+            source = drawing_file(data, content_type, path, page)
+            preview = preview_payload(path, source)
+            return {**preview, **(self.pdf_card(path, source, preview) or {})}
+
+    def pdf_card(self, path, source, preview):
+        if source is None:
+            return None
+        return build_pdf_card(
+            path.with_suffix(".pdf"), source["page"], preview["size"]
+        )
+
+    def pdf_geometry(self, data, page, selected):
+        if not os.getenv("QWEN_API_KEY", "").strip():
+            raise AnalysisUnavailable(
+                "Настройте подключение к Qwen для проверки выносок."
+            )
+        with TemporaryDirectory(
+            prefix="engineer-helper-geometry-"
+        ) as directory:
+            path = Path(directory) / "drawing.png"
+            source = render_pdf(data, path, page=page)
+            with Image.open(path) as image:
+                size = image.size
+            native = build_pdf_card(path.with_suffix(".pdf"), page, size)
+            if not native:
+                raise ValueError(
+                    "На этой странице нет пригодного текстового слоя."
+                )
+            return {
+                **review_pdf_geometry(path, native, selected),
+                "source": source,
+            }
 
 
 class DrawingHandler(BaseHTTPRequestHandler):
@@ -111,9 +225,13 @@ class DrawingHandler(BaseHTTPRequestHandler):
         self.send_body(status, "application/json; charset=utf-8", body)
 
     def do_GET(self):
-        route = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        route = url.path
         if route == "/api/status":
             self.send_json(HTTPStatus.OK, self.server.configuration())
+            return
+        if route == "/api/plant-document":
+            self.open_plant_document(parse_qs(url.query))
             return
         asset = STATIC_ASSETS.get(route)
         if asset is None:
@@ -133,16 +251,26 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.check_card()
         elif route == "/api/analyze":
             self.analyze_drawing()
+        elif route == "/api/preview":
+            self.analyze_drawing(preview=True)
+        elif route == "/api/pdf-geometry":
+            self.analyze_drawing(geometry=True)
+        elif route == "/api/operation-resources":
+            self.lookup_operation()
+        elif route == "/api/operation-draft":
+            self.lookup_operation(save_draft=True)
+        elif route == "/api/plant-resources":
+            self.search_plant_resources()
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
-    def check_card(self):
+    def read_card_payload(self):
         if self.headers.get_content_type() != "application/json":
             self.send_json(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
                 {"error": "Ожидается карточка в JSON."},
             )
-            return
+            return None
         length = self.headers.get("Content-Length", "")
         if (
             not length.isascii()
@@ -153,10 +281,110 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.send_json(
                 HTTPStatus.BAD_REQUEST, {"error": "Неверный размер карточки."}
             )
-            return
+            return None
         try:
             self.connection.settimeout(30)
             payload = json.loads(self.rfile.read(int(length)))
+        except (ValueError, RecursionError, TimeoutError):
+            self.send_json(
+                HTTPStatus.BAD_REQUEST, {"error": "Проверьте JSON."}
+            )
+            return None
+        if not isinstance(payload, dict):
+            self.send_json(
+                HTTPStatus.BAD_REQUEST, {"error": "Ожидается объект JSON."}
+            )
+            return None
+        return payload
+
+    def open_plant_document(self, query):
+        identity = query.get("id", [""])[0]
+        index = self.server.plant_documents
+        try:
+            body = index.document(identity) if index else None
+        except OSError:
+            body = None
+        if body is None:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        self.send_body(HTTPStatus.OK, PDF_TYPE, body)
+
+    def search_plant_resources(self):
+        payload = self.read_card_payload()
+        if payload is None:
+            return
+        question = check_text(payload.get("question"), 500)
+        context = payload.get("context", "")
+        use_qwen = payload.get("use_qwen", False)
+        if (
+            not question
+            or not isinstance(context, str)
+            or len(context) > 2500
+            or not isinstance(use_qwen, bool)
+        ):
+            self.send_json(
+                HTTPStatus.BAD_REQUEST,
+                {
+                    "error": "Введите запрос до 500 знаков и контекст до 2500 знаков."
+                },
+            )
+            return
+        documents, catalog = self.server.plant_documents, self.server.catalog
+        if documents is None and catalog.inventory is None:
+            self.send_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {
+                    "error": "Подключите PDF оборудования или складской Excel на сервере."
+                },
+            )
+            return
+        self.connection.settimeout(None)
+        try:
+            result = lookup_resources(
+                documents, catalog, question, context, use_qwen
+            )
+        except sqlite3.Error:
+            LOGGER.error("Plant document index unavailable")
+            self.send_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {
+                    "error": "Локальный индекс недоступен. Перезапустите сервер."
+                },
+            )
+        else:
+            self.send_json(HTTPStatus.OK, result)
+
+    def lookup_operation(self, *, save_draft=False):
+        payload = self.read_card_payload()
+        if payload is None:
+            return
+        dimension = payload.get("dimension")
+        if not isinstance(dimension, dict) or not all(
+            isinstance(dimension.get(key), str) and len(dimension[key]) <= 500
+            for key in ("raw", "feature", "region")
+        ):
+            self.send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"error": "Проверьте подпись и её привязку."},
+            )
+            return
+        try:
+            if save_draft:
+                result = create_draft(
+                    dimension, self.server.catalog, payload.get("fields")
+                )
+            else:
+                result = operation_resources(dimension, self.server.catalog)
+        except ValueError as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        else:
+            self.send_json(HTTPStatus.OK, result)
+
+    def check_card(self):
+        payload = self.read_card_payload()
+        if payload is None:
+            return
+        try:
             regions = payload["regions"]
             if not isinstance(regions, dict) or not all(
                 isinstance(region, dict)
@@ -165,9 +393,9 @@ class DrawingHandler(BaseHTTPRequestHandler):
             ):
                 raise ValueError("Неверные области карточки.")
             card = validate(payload["card"], regions, allow_unlinked=True)
-            stock_check = round_stock_check(card)
+            stock_check = self.server.check_stock(card)
             hints = machine_hints(card, stock_check, regions)
-        except (ValueError, KeyError, TypeError, RecursionError, TimeoutError):
+        except (ValueError, KeyError, TypeError):
             self.send_json(
                 HTTPStatus.BAD_REQUEST,
                 {
@@ -180,13 +408,34 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 {"stock_check": stock_check, "machine_hints": hints},
             )
 
-    def analyze_drawing(self):
+    def upload_page(self, content_type):
+        if content_type != PDF_TYPE:
+            return 1
+        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        values = query.get("page", ["1"])
+        if (
+            len(values) != 1
+            or not values[0].isascii()
+            or not values[0].isdecimal()
+        ):
+            raise ValueError("Укажите положительный номер страницы PDF.")
+        if len(values[0]) > 4 or int(values[0]) < 1:
+            raise ValueError("Укажите номер страницы PDF от 1 до 9999.")
+        return int(values[0])
+
+    def analyze_drawing(self, *, preview=False, geometry=False):
         content_type = self.headers.get_content_type()
         length = self.headers.get("Content-Length", "")
-        if content_type not in IMAGE_TYPES:
+        if content_type not in IMAGE_TYPES and content_type != PDF_TYPE:
             self.send_json(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
-                {"error": "Загрузите PNG или JPEG."},
+                {"error": "Загрузите PDF, PNG или JPEG."},
+            )
+            return
+        if geometry and content_type != PDF_TYPE:
+            self.send_json(
+                HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                {"error": "Выберите исходный PDF."},
             )
             return
         if len(length) > 10 or not length.isascii() or not length.isdecimal():
@@ -201,39 +450,82 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 {"error": "Размер файла должен быть от 1 байта до 16 МБ."},
             )
             return
-        if not self.server.configuration()["available"]:
+        if (
+            not preview
+            and content_type != PDF_TYPE
+            and not self.server.configuration()["available"]
+        ):
             self.send_json(
                 HTTPStatus.SERVICE_UNAVAILABLE,
                 {"error": "Настройте ключ Qwen и веса YOLO на сервере."},
             )
             return
-        if not self.server.analysis_lock.acquire(blocking=False):
+        if not preview and not self.server.analysis_lock.acquire(
+            blocking=False
+        ):
             self.send_json(
                 HTTPStatus.CONFLICT,
                 {"error": "Сервер уже обрабатывает один лист."},
             )
             return
         try:
+            page = self.upload_page(content_type)
+            if geometry:
+                selected = parse_qs(urlsplit(self.path).query).get(
+                    "region", []
+                )
+                if not 1 <= len(selected) <= 6 or not all(
+                    len(key) <= 16
+                    and key.startswith("pdf")
+                    and key[3:].isascii()
+                    and key[3:].isdecimal()
+                    for key in selected
+                ):
+                    raise ValueError(
+                        "Выберите от одной до шести областей PDF."
+                    )
             self.connection.settimeout(30)
             data = self.rfile.read(length)
             if len(data) != length:
                 raise ValueError("Загрузка файла прервалась.")
             self.connection.settimeout(None)
-            result = self.server.analyze(data, content_type)
+            if preview:
+                result = self.server.preview(data, content_type, page)
+            elif geometry:
+                result = self.server.pdf_geometry(
+                    data, page, list(dict.fromkeys(selected))
+                )
+            elif content_type == PDF_TYPE:
+                mode = parse_qs(urlsplit(self.path).query).get("mode", [])
+                if mode == ["vision"]:
+                    result = self.server.analyze(
+                        data, content_type, page, vision=True
+                    )
+                else:
+                    result = self.server.analyze(data, content_type, page)
+            else:
+                result = self.server.analyze(data, content_type)
         except ValueError as error:
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except AnalysisUnavailable as error:
+            self.send_json(
+                HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(error)}
+            )
         except (OSError, RuntimeError, requests.RequestException) as error:
-            logging.error("Drawing analysis failed: %s", type(error).__name__)
+            LOGGER.error("Drawing analysis failed: %s", type(error).__name__)
             self.send_json(
                 HTTPStatus.BAD_GATEWAY,
                 {
-                    "error": "Анализ завершился ошибкой. Проверьте устройство YOLO и подключение к API Qwen."
+                    "error": "Не удалось открыть лист на сервере."
+                    if preview
+                    else "Анализ завершился ошибкой. Проверьте устройство YOLO и подключение к API Qwen."
                 },
             )
         else:
             self.send_json(HTTPStatus.OK, result)
         finally:
-            self.server.analysis_lock.release()
+            if not preview:
+                self.server.analysis_lock.release()
 
 
 def main():
@@ -244,6 +536,15 @@ def main():
     parser.add_argument("--client-dir", type=Path, default=root / "client")
     parser.add_argument("--env-file", type=Path)
     parser.add_argument("--weights", type=Path, default=root / "weights")
+    parser.add_argument("--machine-catalog", type=Path)
+    parser.add_argument("--tool-inventory", type=Path)
+    parser.add_argument("--plant-pdf", type=Path, action="append", default=[])
+    parser.add_argument(
+        "--plant-index",
+        type=Path,
+        default=root / ".local/plant-case/index.sqlite3",
+    )
+    parser.add_argument("--foundry-capability", type=Path)
     parser.add_argument("--scene-weights", type=Path)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--port", type=int, default=8765)
@@ -252,6 +553,18 @@ def main():
         parser.error(
             "Запустите из корня репозитория или укажите --client-dir."
         )
+    try:
+        settings.plant_catalog = Catalog.from_paths(
+            settings.machine_catalog, settings.tool_inventory
+        )
+        if settings.plant_pdf:
+            settings.plant_documents = PlantDocuments(
+                settings.plant_index, settings.plant_pdf
+            )
+        if settings.foundry_capability:
+            settings.foundry = Foundry.load(settings.foundry_capability)
+    except (OSError, TypeError, ValueError, sqlite3.Error) as error:
+        parser.error(str(error))
     configure_runtime(root, settings.env_file)
     with AnalysisServer(("127.0.0.1", settings.port), settings) as server:
         print(

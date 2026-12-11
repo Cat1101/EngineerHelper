@@ -1,4 +1,5 @@
 import json
+import shutil
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -11,6 +12,8 @@ from urllib.request import Request, urlopen
 
 from PIL import Image
 
+from engineer_helper.casting import Foundry
+from engineer_helper.plant_catalog import Catalog, tap_record
 from engineer_helper.rules import round_stock_check
 from engineer_helper.server import AnalysisServer, save_upload
 
@@ -62,6 +65,108 @@ class LocalApiTest(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.address = f"http://127.0.0.1:{self.server.server_port}"
 
+    def test_local_lookup_does_not_require_qwen(self):
+        request = Request(
+            f"{self.address}/api/operation-resources",
+            data=json.dumps(
+                {
+                    "dimension": {
+                        "raw": "M5-6H",
+                        "feature": "Thread",
+                        "region": "",
+                    },
+                }
+            ).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urlopen(request, timeout=5) as response:
+            result = json.load(response)
+        self.assertEqual(result["thread"]["diameter_mm"], 5)
+        self.assertEqual(
+            result["sources_loaded"], {"machines": False, "tools": False}
+        )
+
+    def test_confirmed_operation_requires_evidence_and_resolves_catalog_ids(
+        self,
+    ):
+        machine = {
+            "id": "test-machine",
+            "model": "Training 01",
+            "shop": "Shop A",
+            "operations": ["drilling"],
+            "source": {"document": "equipment.pdf", "page": 3},
+        }
+        source = {"document": "stock.xlsx", "row": 10, "date": "2026-01-01"}
+        tool = tap_record("Метчик M6-6H, шт", 4, source)
+        self.server.catalog = Catalog((machine,), (tool,))
+        dimension = {
+            "raw": "3 отв. M6-6H",
+            "feature": "Thread",
+            "region": "d17",
+        }
+        fields = {
+            "scope": "00 / view A",
+            "hole": "From view A",
+            "setup": "From setup sheet",
+            "resource_evidence": "Passport and approved setup",
+            "preparation": "drill",
+            "threading": "cut",
+            "count": "3",
+            "author": "Technologist",
+            "machine": machine["id"],
+            "tool": tool["id"],
+            "confirm": True,
+        }
+
+        def request(values):
+            return Request(
+                f"{self.address}/api/operation-draft",
+                data=json.dumps(
+                    {"dimension": dimension, "fields": values}
+                ).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+
+        with urlopen(request(fields), timeout=5) as response:
+            result = json.load(response)
+        self.assertEqual(result["status"], "confirmed")
+        self.assertEqual(result["machine"]["source"]["page"], 3)
+        self.assertEqual(result["tool"]["source"]["row"], 10)
+        self.assertEqual(
+            [step["count"] for step in result["transitions"]], [3] * 3
+        )
+        self.assertEqual(len(result["time_readiness"]["piece"]["missing"]), 2)
+        self.assertEqual(len(result["time_readiness"]["setup"]["missing"]), 1)
+        with urlopen(
+            request(
+                {
+                    **fields,
+                    "setup_reference": "Setup worksheet row 2",
+                    "batch_size": "20",
+                }
+            ),
+            timeout=5,
+        ) as response:
+            timing = json.load(response)["time_readiness"]
+        self.assertEqual(
+            timing["setup"], {"missing": [], "unit": "мин/партию"}
+        )
+        self.assertEqual(timing["batch_size"], 20)
+        for change in (
+            {"count": "4"},
+            {"machine": "unknown"},
+            {"resource_evidence": ""},
+            {"batch_size": "1.5"},
+        ):
+            with self.subTest(change=change):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(request({**fields, **change}), timeout=5)
+                self.assertEqual(error.exception.code, 400)
+        with urlopen(request({}), timeout=5) as response:
+            draft = json.load(response)
+        self.assertEqual(draft["status"], "draft")
+        self.assertTrue(draft["missing"])
+
     def test_home_starts_with_an_empty_upload_screen(self):
         with urlopen(self.address, timeout=5) as response:
             home = response.read().decode("utf-8")
@@ -103,6 +208,33 @@ class LocalApiTest(unittest.TestCase):
             urlopen(request, timeout=5)
         self.assertEqual(error.exception.code, 415)
 
+    @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler is not installed")
+    def test_pdf_preview_opens_selected_page_without_model(self):
+        data = BytesIO()
+        images = [
+            Image.new("RGB", size, "white") for size in [(40, 30), (30, 60)]
+        ]
+        images[0].save(
+            data, format="PDF", save_all=True, append_images=images[1:]
+        )
+
+        def request(page):
+            return Request(
+                f"{self.address}/api/preview?page={page}",
+                data=data.getvalue(),
+                headers={"Content-Type": "application/pdf"},
+            )
+
+        with urlopen(request(2), timeout=12) as response:
+            result = json.load(response)
+        self.assertEqual(result["source"]["format"], "pdf")
+        self.assertEqual(result["source"]["page"], 2)
+        self.assertEqual(result["size"], [2400, 4800])
+        self.assertTrue(result["image"].startswith("data:image/png;base64,"))
+        with self.assertRaises(HTTPError) as error:
+            urlopen(request(3), timeout=12)
+        self.assertEqual(error.exception.code, 400)
+
     def test_checks_accept_dimensions_entered_without_a_yolo_region(self):
         card = {
             "document_type": "part_drawing",
@@ -140,6 +272,45 @@ class LocalApiTest(unittest.TestCase):
         self.assertEqual(result["stock_check"]["status"], "nominal_conflict")
         self.assertEqual(result["stock_check"]["finished_mm"], 16.2)
         self.assertIn("⌀16,2", result["stock_check"]["message"])
+
+    def test_foundry_uses_casting_mass_instead_of_stamp_mass(self):
+        self.server.foundry = Foundry(7, 120, "Shop F", "limits.pdf", 4)
+        card = {
+            "document_type": "part_drawing",
+            "title": dict.fromkeys(
+                (
+                    "name",
+                    "designation",
+                    "material_grade",
+                    "material_standard",
+                    "scale",
+                    "mass",
+                )
+            ),
+            "stock": {"raw": "Отливка", "form": "casting", "region": ""},
+            "dimensions": [],
+            "requirements": [],
+            "operations": [],
+            "review": [],
+        }
+        card["title"]["mass"] = {"raw": "6,4", "region": ""}
+
+        def check():
+            request = Request(
+                f"{self.address}/api/checks",
+                data=json.dumps({"card": card, "regions": {}}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)["stock_check"]
+
+        self.assertEqual(check()["status"], "needs_input")
+        card["stock"]["cast_mass_kg"] = "7,0"
+        result = check()
+        self.assertEqual(result["status"], "check_allowance")
+        self.assertEqual(result["source"]["page"], 4)
+        card["stock"]["cast_mass_kg"] = "6,9"
+        self.assertEqual(check()["status"], "nominal_conflict")
 
     def test_checks_reject_malformed_card(self):
         request = Request(
