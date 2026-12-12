@@ -14,8 +14,8 @@ from engineer_helper.server import AnalysisServer
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def example_pdf():
-    stream = (
+def example_pdf(stream=None):
+    stream = stream or (
         b"BT /F1 9 Tf 1 0 0 1 25 142 Tm (R12) Tj "
         b"1 0 0 1 25 142 Tm (R12) Tj "
         b"1 0 0 1 70 142 Tm (R12) Tj "
@@ -47,6 +47,25 @@ def example_pdf():
 
 
 class PdfTextTest(unittest.TestCase):
+    def test_binds_axial_dimension_on_a_new_unprofiled_pdf(self):
+        stream = (
+            b"BT /F1 9 Tf 1 0 0 1 145 130 Tm (56) Tj ET "
+            b"0.48 w 100 125 m 200 125 l S "
+            b"100 125 m 104 125.6 l 104 124.4 m 100 125 l S "
+            b"200 125 m 196 125.6 l 196 124.4 m 200 125 l S "
+            b"100 112 m 200 112 l S"
+        )
+        with TemporaryDirectory() as work:
+            path = Path(work) / "unprofiled.pdf"
+            path.write_bytes(example_pdf(stream))
+            regions, sizes = extract_sheet(path, 1, (3000, 1800))
+        [reading] = sizes
+        self.assertEqual(reading["raw"], "56")
+        binding = regions[reading["region"]]["binding"]
+        self.assertEqual(binding["kind"], "linear")
+        self.assertEqual(binding["direction"], "horizontal")
+        self.assertEqual(binding["path"], [[1000, 550], [2000, 550]])
+
     def test_keeps_two_positions_and_reads_vertical_label_in_visual_order(
         self,
     ):

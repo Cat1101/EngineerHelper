@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from math import atan2, cos, degrees, radians, sin
 from statistics import median
 
+from .pdf_line_binding import VectorLines, bind_region
 from .thread_labels import thread_callout
-
 
 NUMBER = r"\d+(?:[,.]\d+)?"
 FIT = r"(?:[A-Za-zА-Яа-я]{1,2}\d{1,2})?"
@@ -331,6 +331,7 @@ def extract_sheet(pdf_path, page_number, raster_size):
                 label for label in labels if not on_title_block(label, page)
             ]
         lines = project_lines(page)
+        vectors = VectorLines.from_page(page, raster_size)
         width, height = raster_size
         factor_x, factor_y = width / page.width, height / page.height
     regions = {}
@@ -360,6 +361,8 @@ def extract_sheet(pdf_path, page_number, raster_size):
             "box": box,
             "angle": label.glyphs[0].angle,
         }
+        if binding := bind_region(vectors, raw, kind, status, regions[key]):
+            regions[key]["binding"] = binding
         entry = {
             "raw": raw,
             "pdf_raw": region.raw,

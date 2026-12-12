@@ -38,9 +38,12 @@ DIAMETER_FIT = re.compile(
     r"[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)\s*([A-Za-zА-Яа-я]{1,2})\s*(\d{1,2})(?!\d)",
     re.IGNORECASE,
 )
+DIAMETER_LABEL = re.compile(r"[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)", re.IGNORECASE)
+SCALAR_LABEL = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*$")
 FIT_ALIASES = str.maketrans("НнКк", "HhKk")
 THREAD_TOTAL = re.compile(
-    r"\b(\d+)\s*(?:отверсти[йя]|отв\.?)\s+[MМ]\s*(\d+)\b", re.IGNORECASE
+    r"\b(\d+)\s*(?:резьбов\w*\s+)?(?:отверсти[йя]|отв\.?)\s+[MМ]\s*(\d+)\b",
+    re.IGNORECASE,
 )
 NITRIDING_STEP = re.compile(
     r"(?:^|[:.!?;]\s*|\b(?:провести|выполнить|затем|далее)\s+)азотирование\b|\bазотировать\b",
@@ -132,6 +135,11 @@ def sheet_inputs(raster, native, page, variant=None):
             "box": box,
             "status": item["text_status"],
         }
+        binding = native["regions"][key].get("binding")
+        if binding and not any(
+            overlaps(binding["box"], mask) for mask in masks
+        ):
+            evidence[key]["binding"] = binding
 
     with image:
         visuals = [
@@ -181,14 +189,7 @@ def sheet_inputs(raster, native, page, variant=None):
             "sheet_text": sheet_text(
                 raster.with_suffix(".pdf"), page, variant
             ),
-            "drawing_evidence": {
-                key: {
-                    "label": item["label"],
-                    "status": item["status"],
-                    "box": item["box"],
-                }
-                for key, item in evidence.items()
-            },
+            "drawing_evidence": evidence,
             "allowed_operations": {
                 key: title for key, (title, _) in KINDS.items()
             },
@@ -219,9 +220,21 @@ def validate_variant_plan(
     operations, checks, variant, evidence=None, sheet_text=""
 ):
     fits = fit_signatures(sheet_text)
+    diameters = {
+        value.replace(",", ".") for value in DIAMETER_LABEL.findall(sheet_text)
+    }
+    linear_values = set()
     counts = {}
     for spec in (evidence or {}).values():
-        fits.update(fit_signatures(spec["label"]))
+        label = spec["label"]
+        fits.update(fit_signatures(label))
+        diameters.update(
+            value.replace(",", ".") for value in DIAMETER_LABEL.findall(label)
+        )
+        if spec.get("binding", {}).get("kind") == "linear" and (
+            scalar := SCALAR_LABEL.fullmatch(label)
+        ):
+            linear_values.add(scalar[1].replace(",", "."))
         thread = (
             thread_callout(spec["label"])
             if spec["status"] == "extracted"
@@ -234,6 +247,11 @@ def validate_variant_plan(
     def unverified(text):
         if fit_signatures(text) - fits:
             return True
+        claimed = {
+            value.replace(",", ".") for value in DIAMETER_LABEL.findall(text)
+        }
+        if claimed & (linear_values - diameters):
+            return True
         proposed = {}
         for match in THREAD_TOTAL.finditer(text):
             diameter = int(match[2])
@@ -243,15 +261,18 @@ def validate_variant_plan(
             for diameter, count in proposed.items()
         )
 
+    def foreign_variant(text):
+        return bool(variant and variant.conflicts(text))
+
     findings = []
     for operation in operations:
-        foreign = variant.conflicts(operation["action"])
+        foreign = foreign_variant(operation["action"])
         if foreign or unverified(operation["action"]):
             sentences = ACTION_SENTENCE_END.split(operation["action"])
             retained = [
                 text
                 for text in sentences
-                if not variant.conflicts(text) and not unverified(text)
+                if not foreign_variant(text) and not unverified(text)
             ]
             if unverified(" ".join(retained)):
                 retained = [
@@ -268,7 +289,7 @@ def validate_variant_plan(
             operation["hold"] = (
                 "Qwen предложила обозначение соседнего исполнения. Сверить переход по выделенному виду."
                 if foreign
-                else "Проверить привязку посадки или суммарное количество отверстий по исходным выноскам."
+                else "Сверить числовой параметр с размерной линией или отдельной выноской."
             )
             operation["searches"] = [
                 search
@@ -287,17 +308,17 @@ def validate_variant_plan(
             operation["searches"] = [
                 search
                 for search in operation["searches"]
-                if not variant.conflicts(search[1])
+                if not foreign_variant(search[1])
             ]
         operation["checks"] = [
             text
             for text in operation["checks"]
-            if not variant.conflicts(text) and not unverified(text)
+            if not foreign_variant(text) and not unverified(text)
         ]
     checks[:] = [
         text
         for text in checks
-        if not variant.conflicts(text) and not unverified(text)
+        if not foreign_variant(text) and not unverified(text)
     ]
     if findings:
         checks.append(
@@ -342,7 +363,13 @@ def thread_references(action, evidence):
                 thread["pitch_mm"],
                 thread["tolerance"],
             )
-            verified.setdefault(code, key)
+            binding = item.get("binding") or {}
+            target = (
+                tuple(binding["path"][-1])
+                if binding.get("kind") == "thread_leader"
+                else None
+            )
+            verified.setdefault((*code, target), key)
     return list(verified.values())
 
 
@@ -593,6 +620,7 @@ def build_process_draft(
             or client.model
         )
     evidence, inputs, images = sheet_inputs(raster, native, page, variant)
+    bound_refs = [key for key, item in evidence.items() if item.get("binding")]
     variant_info = (
         variant_preview(variant, evidence, raster) if variant else None
     )
@@ -612,6 +640,7 @@ def build_process_draft(
                 for key, item in evidence.items()
                 if item["status"] == "zone"
             },
+            "bound_annotations": {key: evidence[key] for key in bound_refs},
         }
         if variant_info:
             visual_input["drawing_variant"] = variant_info
@@ -631,7 +660,7 @@ def build_process_draft(
             "Qwen не собрала маршрут. Повторите построение."
         ) from error
 
-    if variant:
+    if variant or bound_refs:
         validate_variant_plan(
             operations, checks, variant, evidence, inputs["sheet_text"]
         )
@@ -681,11 +710,13 @@ def build_process_draft(
     }
     if variant_info:
         refs.update(item["id"] for item in variant_info["lengths"])
+    refs.update(bound_refs)
     return {
         "status": "draft",
         "model": client.model,
         "variant": variant_info,
         "operations": operations,
+        "bound_refs": bound_refs,
         "evidence": {
             key: item for key, item in evidence.items() if key in refs
         },
