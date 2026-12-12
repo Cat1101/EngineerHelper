@@ -27,6 +27,11 @@ export function evidenceLines(op) {
   const sources = op.sources.filter(item => op.machines.includes(item.id) || toolIds.has(item.id));
   const result = sources.map(item => [item.id, item.name || item.text, location(item.source || item)].join(" · "));
   const fields = op.calculation?.fields;
+  for (const action of fields?.actions || []) {
+    result.push(["Оценка", action.name, number(action.seconds) + " с × " + action.count +
+      " = " + number(action.minutes) + (action.scope === "batch" ? " мин/партию" : " мин/шт."),
+      action.reason, action.verify, action.alternative].join(" · "));
+  }
   if (op.explanation) result.push("Комментарий Qwen · " + op.explanation);
   const profile = fields?.machine_table;
   if (profile) result.push(profile.model + " · " + location(profile) + " · " + profile.limits.rpm_min +

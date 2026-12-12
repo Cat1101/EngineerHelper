@@ -194,6 +194,53 @@ def setup_graph(graph, fields):
     return keys
 
 
+def action_graph(graph, fields):
+    dependencies = {}
+    for action in fields.get("actions", []):
+        name = action["action"]
+        key = "action." + name
+        seconds = key + ".seconds"
+        count = key + ".count"
+        for field, identifier, unit in (
+            ("seconds", seconds, "с"),
+            ("count", count, "шт."),
+        ):
+            graph[identifier] = parameter(
+                field,
+                key,
+                action[field],
+                unit,
+                "model",
+                action["reason"],
+                verify=action["verify"],
+                proposal=action[field],
+            )
+            graph[identifier]["alternative"] = action["alternative"]
+        derive(
+            graph,
+            key,
+            action["minutes"],
+            "мин",
+            "t × k / 60",
+            [seconds, count],
+        )
+        target = "operation.auxiliary"
+        if action["scope"] == "batch":
+            target = (
+                "setup.1.finish" if name == "finish" else "setup.1.prepare"
+            )
+        dependencies.setdefault(target, []).append(key)
+    for target, keys in dependencies.items():
+        if target not in graph:
+            continue
+        item = graph[target]
+        item["depends"] = keys
+        item["origin"] = "derived"
+        item["status"] = status_of([item, *(graph[key] for key in keys)])
+        for key in keys:
+            graph[key]["affects"].append(target)
+
+
 def trace_operation(operation, evidence, gaps):
     calculation = operation["calculation"]
     fields = calculation["fields"]
@@ -226,6 +273,7 @@ def trace_operation(operation, evidence, gaps):
         operation.get("proposal", {}),
         evidence,
     )
+    action_graph(graph, fields)
     summary = {item["name"]: item for item in calculation["summary"]}
     dependencies = {
         "main": steps,

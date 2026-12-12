@@ -235,13 +235,15 @@ def check_table_edits(previous, fields):
         "и укажите собственные данные с основанием."
     )
     if previous.get("time_basis") or previous.get("norms"):
+        if previous.get("actions") != fields.get("actions"):
+            raise ValueError(message)
         for key in ("service_rest_percent", "auxiliary"):
             if previous.get(key) is not None and previous[key] != fields.get(
                 key
             ):
                 raise ValueError(message)
     for old, new in zip(previous.get("setups", []), fields["setups"]):
-        for key in ("setup_total", "prepare"):
+        for key in ("setup_total", "prepare", "finish"):
             if old.get(key) is not None and old[key] != new.get(key):
                 raise ValueError(message)
         for original, revised in zip(old["transitions"], new["transitions"]):

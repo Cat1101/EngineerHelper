@@ -223,6 +223,32 @@ def operation_details(op, row):
     calc = op.get("calculation")
     if calc:
         data = calc["fields"]
+        if data.get("actions"):
+            body += table(
+                [
+                    "Оценка приёма",
+                    "Секунды",
+                    "Повторы",
+                    "Минуты",
+                    "На что",
+                    "Основание",
+                    "Проверка",
+                    "Альтернатива",
+                ],
+                (
+                    [
+                        action["name"],
+                        action["seconds"],
+                        action["count"],
+                        action["minutes"],
+                        "Партию" if action["scope"] == "batch" else "Деталь",
+                        action["reason"],
+                        action["verify"],
+                        action["alternative"],
+                    ]
+                    for action in data["actions"]
+                ),
+            )
         if data.get("norms"):
             body += table(
                 [

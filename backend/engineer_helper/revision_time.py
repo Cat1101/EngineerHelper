@@ -36,6 +36,7 @@ def reset_resource_inputs(fields):
         fields,
         (
             "auxiliary",
+            "actions",
             "service",
             "rest",
             "service_rest_percent",

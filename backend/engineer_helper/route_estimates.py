@@ -7,6 +7,7 @@ from .machining_time import METHODS, calculate_operation, transition
 from .plant_resources import MODEL_ERRORS, check_text
 from .route_plan import positive
 from .thread_labels import normalize_thread_text, thread_callout
+from .time_actions import action_request, actions_for
 from .time_coverage import CUTTING
 from .time_supplements import chain_inputs
 from .transition_resources import apply_machine, tool_review
@@ -355,3 +356,37 @@ def estimate_route(
         ]
     chain_inputs(operations, stock or {})
     apply_catalog_modes(operations, stock or {})
+    request_actions(ask, operations, stock or {})
+
+
+def request_actions(ask, operations, stock):
+    requests = {}
+    for operation in operations:
+        fields = operation.get("calculation", {}).get("fields", {})
+        required = action_request(fields)
+        if required:
+            requests[operation["number"]] = {
+                "actions": required,
+                "conditions": fields["conditions"],
+                "covered": fields["time_basis"]["references"],
+                "operation": operation.get("action"),
+            }
+    if not requests:
+        return
+    try:
+        reply = ask(
+            {"stage": "actions", "operations": requests, "stock": stock}
+        )
+    except MODEL_ERRORS:
+        return
+    if not isinstance(reply, dict):
+        return
+    for operation in operations:
+        number = operation["number"]
+        if number not in requests:
+            continue
+        fields = operation["calculation"]["fields"]
+        raw = reply.get(number)
+        operation["action_proposal"] = raw
+        actions_for(fields, raw)
+        operation["calculation"] = calculate_operation(fields)

@@ -1,0 +1,136 @@
+"""Account for non-overlapping manual actions when a checked table is partial."""
+
+from math import fsum
+
+from .plant_resources import check_text
+from .route_plan import positive
+from .turning_norms import transition_minutes
+
+LABELS = {
+    "mount": "Установить и закрепить",
+    "remove": "Открепить и снять",
+    "change": "Сменить инструмент",
+    "measure": "Измерить ступень",
+    "position": "Подвести и отвести инструмент вне рабочего хода",
+    "prepare": "Получить и проверить оснастку",
+    "adjust": "Наладить станок",
+    "finish": "Завершить наладку и сдать оснастку",
+}
+
+
+def action_request(fields):
+    basis = fields.get("time_basis")
+    if not basis or len(fields["setups"]) != 1:
+        return {}
+    setup = fields["setups"][0]
+    steps = setup["transitions"]
+    if not all(step.get("cut") and not step.get("parallel") for step in steps):
+        return {}
+    actions = {}
+    if fields.get("auxiliary") is None:
+        if not basis.get("handling"):
+            actions.update(mount=1, remove=1)
+        unknown = [step for step in steps if not transition_minutes(step)]
+        if unknown:
+            tools = positive(basis["conditions"].get("tool_count"))
+            if not tools or not tools.is_integer():
+                return {}
+            if tools > 1 and len(unknown) == len(steps):
+                actions["change"] = int(tools) - 1
+            if tools > 1 and len(unknown) != len(steps):
+                return {}
+            actions["measure"] = len(unknown)
+            actions["position"] = sum(
+                int(positive(step.get("passes")) or 0)
+                * int(positive(step.get("count")) or 0)
+                for step in unknown
+            )
+            if not actions["position"] or any(
+                not positive(step.get("passes")) for step in steps
+            ):
+                return {}
+    if all(
+        setup.get(key) is None for key in ("setup_total", "prepare", "finish")
+    ):
+        actions.update(prepare=1, adjust=1, finish=1)
+    return {
+        key: {
+            "name": LABELS[key],
+            "count": count,
+            "scope": "batch"
+            if key in {"prepare", "adjust", "finish"}
+            else "piece",
+        }
+        for key, count in actions.items()
+    }
+
+
+def read_action(key, expected, raw):
+    if not isinstance(raw, dict):
+        return None
+    seconds = positive(raw.get("seconds"))
+    reason = check_text(raw.get("reason"), 350)
+    verify = check_text(raw.get("verify"), 250)
+    alternative = check_text(raw.get("alternative"), 250)
+    if not seconds or not reason or not verify or not alternative:
+        return None
+    if (
+        raw.get("scope") != expected["scope"]
+        or raw.get("count") != expected["count"]
+    ):
+        return None
+    return {
+        **expected,
+        "action": key,
+        "seconds": seconds,
+        "minutes": seconds * expected["count"] / 60,
+        "reason": reason,
+        "verify": verify,
+        "alternative": alternative,
+        "status": "estimate",
+        "origin": "model",
+    }
+
+
+def actions_for(fields, proposal):
+    if not isinstance(proposal, dict):
+        return
+    required = action_request(fields)
+    if not required or not set(proposal).issubset(required):
+        return
+    records = []
+    for key, spec in required.items():
+        item = read_action(key, spec, proposal.get(key))
+        if item:
+            records.append(item)
+    if not records:
+        return
+    fields["actions"] = records
+    for scope in ("piece", "batch"):
+        needed = {
+            key for key, spec in required.items() if spec["scope"] == scope
+        }
+        selected = {
+            row["action"]: row["minutes"]
+            for row in records
+            if row["scope"] == scope
+        }
+        if not needed or set(selected) != needed:
+            continue
+        if scope == "batch":
+            setup = fields["setups"][0]
+            setup["prepare"] = selected["prepare"] + selected["adjust"]
+            setup["finish"] = selected["finish"]
+            setup["setup_reference"] = (
+                "Оценка действий на одну наладку партии, проверить хронометражем"
+            )
+        else:
+            basis = fields["time_basis"]
+            base = [basis["handling"]["net"]] if basis.get("handling") else []
+            for step in fields["setups"][0]["transitions"]:
+                if transition := transition_minutes(step):
+                    base.append(transition[0])
+            fields["auxiliary"] = fsum([*base, *selected.values()])
+            fields["piece_reference"] += (
+                " · Оценка недостающих действий, проверить хронометражем"
+            )

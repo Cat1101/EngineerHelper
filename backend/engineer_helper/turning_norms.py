@@ -234,6 +234,11 @@ def apply_turning_tables(fields, conditions, stock):
     if not handling:
         return
     gross, basis = handling
+    fields["time_basis"]["handling"] = {
+        "gross": gross,
+        "net": gross / 1.08,
+        "reference": basis,
+    }
     refs.append(f"{basis} · {gross:g} мин с добавками, делим на 1,08 один раз")
     times = [gross / 1.08]
     complete = True
