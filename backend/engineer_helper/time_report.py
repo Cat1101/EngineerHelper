@@ -231,7 +231,9 @@ def operation_details(op, row):
                     )
                 ]
             )
-        body += metrics(calc["summary"]) + listing(
+        if row["status"] != "incomplete":
+            body += metrics(calc["summary"])
+        body += listing(
             [calc["method"], data["batch_reference"], data["piece_reference"]]
         )
         if extra := data.get("supplement"):

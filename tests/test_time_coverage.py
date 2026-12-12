@@ -55,6 +55,23 @@ def sample_route():
 
 
 class CoverageTests(unittest.TestCase):
+    def test_unexplained_stock_loss_cannot_be_a_piece_time(self):
+        draft = sample_route()
+        draft["stock"] = {"form": "round", "diameter": 109}
+        operation = draft["operations"][0]
+        fields = operation["calculation"]["fields"]
+        first, second = fields["setups"][0]["transitions"]
+        first.update(before=70, after=65)
+        second["before"] = 109
+        operation["calculation"] = calculate_operation(fields)
+        result = summarize(draft)
+        row = result["rows"][0]
+        self.assertIn("39 мм по диаметру", str(row["missing"]))
+        self.assertIsNone(row["piece"])
+        self.assertIsNone(row["unit"])
+        self.assertIsNone(result["totals"]["batch"])
+        self.assertEqual(result["coverage"]["allowances"]["complete"], 1)
+
     def test_spline_tip_diameter_is_not_a_root_diameter(self):
         draft = sample_route()
         operation = draft["operations"][0]

@@ -211,7 +211,16 @@ def chain_review(entries, draft, surface):
             and stock.get("form") == "round"
             and stock.get("diameter") != start
         ):
-            issues.append("Начальный диаметр не связан с прокатом")
+            diameter = stock.get("diameter")
+            if diameter:
+                delta = diameter - start
+                issues.append(
+                    f"Начальный диаметр не связан с прокатом · Ø{diameter:g} → "
+                    f"Ø{start:g} мм, разница {delta:g} мм по диаметру. "
+                    "Проверить предшествующий переход и исходную выноску"
+                )
+            else:
+                issues.append("Не задан исходный диаметр проката")
         if labels and steps[-1]["method"] not in {
             "threading",
             "splines",

@@ -214,7 +214,13 @@ export function calculationPanel(op, draft, controls) {
   if (result) {
     const data = result.fields;
     const title = element("strong", calculationLabel(result), data.scenario ? "scenario-note" : "");
-    section.append(title, table(result.summary));
+    const row = draft.standard?.rows.find(item => item.number === op.number);
+    if (row?.status === "incomplete") {
+      section.append(element("strong", "Время операции не подтверждено", "scenario-note"));
+      for (const reason of row.missing) section.append(element("p", reason));
+    } else {
+      section.append(title, table(result.summary));
+    }
     const details = element("details", "", "time-proof");
     details.append(element("summary", "Переходы, формулы и источники"), element("p", result.method),
       element("p", "Мелкосерийное производство · загрузка 0,75 · партия " + (data.batch_size || "—") + " шт."),
@@ -231,7 +237,7 @@ export function calculationPanel(op, draft, controls) {
     });
     for (const line of evidenceLines(op)) details.append(element("p", line, "audit-muted"));
     section.append(details);
-    if (result.missing.length) {
+    if (result.missing.length && !row) {
       const missing = element("details");
       missing.open = true;
       missing.append(element("summary", "Недостающие данные · " + result.missing.length));

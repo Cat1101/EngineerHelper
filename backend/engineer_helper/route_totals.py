@@ -53,7 +53,10 @@ def time_row(operation, gaps):
         "machines": machines,
         "tools": tools,
         "batch_size": fields.get("batch_size"),
-        **{key: values.get(name) for key, name in MEASURES.items()},
+        **{
+            key: values.get(name) if not missing else None
+            for key, name in MEASURES.items()
+        },
         "status": status,
         "missing": missing,
         "warnings": warnings,

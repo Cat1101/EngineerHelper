@@ -1067,7 +1067,10 @@ function buildPrintReport() {
       const lines = [
         result.method, "Загрузка 0,75 · партия " + (result.fields.batch_size || "—") + " шт.",
         result.fields.batch_reference, result.fields.piece_reference, ...timeInputs(result.fields),
-        ...result.summary.map(metricText), ...evidenceLines(op),
+        ...(draft.standard?.excluded.includes(op.number)
+          ? ["Время операции не подтверждено"]
+          : result.summary.map(metricText)),
+        ...evidenceLines(op),
       ];
       result.setups.forEach((setup, index) => {
         lines.push(op.setups[index].name, setup.reference);
