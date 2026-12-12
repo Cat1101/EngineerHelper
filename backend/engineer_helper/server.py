@@ -35,6 +35,7 @@ from .pdf_input import PDF_TYPE, render_pdf
 from .pipeline import analyze_image, configure_runtime
 from .plant_catalog import Catalog, operation_resources
 from .plant_documents import PlantDocuments
+from .plant_experience import experience
 from .plant_resources import check_text, lookup_resources
 from .process_draft import ProcessUnavailable, build_process_draft
 from .qwen import MODEL, validate
@@ -63,6 +64,7 @@ STATIC_ASSETS = {
     "/process-time.js": "process-time.js",
     "/route-standard.js": "route-standard.js",
     "/knowledge.js": "knowledge.js",
+    "/plant-archive.js": "plant-archive.js",
     "/style.css": "style.css",
 }
 ASSET_TYPES = {
@@ -170,6 +172,9 @@ class AnalysisServer(ThreadingHTTPServer):
             "available": has_key and not missing,
             "has_key": has_key,
             "knowledge": bool(self.knowledge),
+            "plant_archive": bool(
+                self.knowledge and "plant" in self.knowledge.access
+            ),
             "missing_weights": missing,
             "model": os.getenv("QWEN_MODEL", MODEL),
             "pdf_available": bool(shutil.which("pdftoppm")),
@@ -409,6 +414,10 @@ class DrawingHandler(BaseHTTPRequestHandler):
         elif route == "/api/time-decision":
             self.process_action(
                 lambda payload: decide_time(payload, self.server.knowledge)
+            )
+        elif route == "/api/experience" and self.server.knowledge:
+            self.process_action(
+                lambda payload: experience(self.server.knowledge, payload)
             )
         elif route == "/api/knowledge" and self.server.knowledge:
             self.process_action(self.knowledge_action)

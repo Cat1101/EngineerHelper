@@ -641,6 +641,7 @@ function renderProcess(drawing) {
     start: () => buildProcess(drawing),
     openEvidence: selectRegion,
     knowledge: document.getElementById("knowledge-button")?.hidden === false,
+    plantArchive: ui.connection.dataset.plantArchive === "true",
     calculate: async (operation, fields, decision = {}) => {
       const { history, standard, ...draft } = run.draft;
       const requestVersion = draft.time_history?.length;
@@ -1345,6 +1346,7 @@ readDraft().then((draft) => {
 }).catch(() => {});
 setZoom(100);
 json("./api/status").then((status) => {
+  ui.connection.dataset.plantArchive = String(status.plant_archive === true);
   ui.connection.dataset.online = String(status.available);
   ui.connection.textContent = status.available ? "Анализ доступен" : "Сервер без ключа или весов";
 }).catch(() => {

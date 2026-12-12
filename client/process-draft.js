@@ -1,5 +1,6 @@
 import { sourceEntry } from "./plant-resources.js";
 import { routeToolbar } from "./process-editor.js";
+import { plantArchive } from "./plant-archive.js";
 import { calculationPanel, timeOverview } from "./process-time.js";
 
 function node(tag, text = "", className = "") {
@@ -315,6 +316,9 @@ export function processPanel(draft, review, controls) {
   }
   if (!draft) return panel;
   panel.append(routeToolbar(draft, controls));
+  if (controls.plantArchive && !controls.stale && !controls.pending && !draft.decisions_pending && draft.operations.length) {
+    panel.append(button("Архив предприятия", () => plantArchive(draft)));
+  }
   if (draft.surfaces) panel.append(surfaceTree(draft, review, controls));
   if (draft.findings) panel.append(auditPanel(draft, controls));
   if (draft.decisions?.length) {
