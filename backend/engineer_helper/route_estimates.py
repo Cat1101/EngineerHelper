@@ -165,6 +165,7 @@ def proposed_inputs(operation, request, row, book, stock):
     fields = {
         "scenario": True,
         "batch_size": 10,
+        "batch_assumption": True,
         "batch_reference": "Допущение для сравнения · N = 10, заменить размером заказа",
         "piece_reference": "",
         "conditions": check_text(row.get("conditions"), 1200),
@@ -262,6 +263,7 @@ def request_batch(ask, common, group, by_number, book, legacy):
                 previous["missing"]
             ):
                 op["calculation"] = result
+                op["proposal"] = row
             steps = row.get("steps", {})
             missing = [
                 item["id"]

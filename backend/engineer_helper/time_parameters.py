@@ -1,0 +1,254 @@
+"""Rebuild dependencies for a versioned operation from its saved inputs."""
+
+from .parameters import derive, parameter, status_of
+from .route_plan import positive
+from .time_coverage import CUTTING, input_steps
+
+UNITS = {
+    "batch_size": "шт.",
+    "auxiliary": "мин/шт.",
+    "service": "мин/шт.",
+    "rest": "мин/шт.",
+    "service_rest_percent": "%",
+    "prepare": "мин/партию",
+    "finish": "мин/партию",
+    "setup_total": "мин/партию",
+    "before": "мм",
+    "after": "мм",
+    "diameter": "мм",
+    "length": "мм",
+    "approach": "мм",
+    "overrun": "мм",
+    "count": "шт.",
+    "load": "шт.",
+    "passes": "проход",
+    "speed": "м/мин",
+    "teeth": "шт.",
+    "cycle": "мин",
+    "minutes": "мин",
+    "rpm_min": "об/мин",
+    "rpm_limit": "об/мин",
+    "feed_limit": "мм/мин",
+    "diameter_limit": "мм",
+    "stroke_mm": "мм",
+}
+OUTPUTS = {
+    "main": "Основное",
+    "piece": "Тшт",
+    "setup": "Тпз",
+    "batch": "Партия",
+    "unit": "Тшт-к",
+}
+
+
+def numeric(value):
+    return (
+        float(str(value).replace(",", "."))
+        if value not in (None, "")
+        else None
+    )
+
+
+def step_units(step):
+    method = step["method"]
+    if method not in CUTTING:
+        keys = ["minutes", "count"]
+        if method == "heat_treatment" or step.get("load"):
+            keys.extend(["load", "cycle"])
+        return {key: UNITS[key] for key in keys}
+    keys = [
+        "before",
+        "after",
+        "passes",
+        "speed",
+        "diameter",
+        "length",
+        "count",
+    ]
+    if "approach" in step or "overrun" in step:
+        keys.extend(["approach", "overrun"])
+    if method == "milling":
+        keys.append("teeth")
+    keys.extend(
+        key
+        for key in (
+            "rpm_min",
+            "rpm_limit",
+            "feed_limit",
+            "diameter_limit",
+            "stroke_mm",
+        )
+        if step.get(key) not in (None, "")
+    )
+    units = {key: UNITS[key] for key in keys}
+    units["feed"] = {
+        "milling": "мм/зуб",
+        "grinding": "мм/мин",
+        "splines": "мм/мин",
+    }.get(method, "мм/об")
+    return units
+
+
+def inputs(graph, row, scope, units, reference, scenario, proposal, evidence):
+    if not isinstance(proposal, dict):
+        proposal = {}
+    keys = []
+    for name, unit in units.items():
+        key = scope + "." + name
+        value = numeric(row.get(name))
+        reason = row.get(reference) or ""
+        origin = "model" if scenario else "engineer"
+        verify = "Сверить основание и условия у технолога" if scenario else ""
+        ids = []
+        problems = []
+        if name == "length" and row.get("length_source"):
+            length = row["length_source"]
+            ids = length.get("refs", [])
+            if not ids or any(ref not in evidence for ref in ids):
+                problems.append("Нет выноски выбранного исполнения")
+            elif value != length.get("mm"):
+                problems.append("Длина расходится с привязкой")
+            else:
+                origin = "drawing"
+                reason = length["reason"]
+                verify = "Проверить привязку осевых размеров и базу отсчёта"
+        if row.get("mode_table") and name in {"speed", "feed", "passes"}:
+            reason = row["mode_table"]["reference"]
+            verify = (
+                "Проверить материал, инструмент и доступные ступени станка"
+            )
+        graph[key] = parameter(
+            name,
+            scope,
+            value,
+            unit,
+            origin,
+            reason,
+            evidence=ids,
+            conditional=scenario,
+            verify=verify,
+            proposal=proposal.get(name),
+            issues=problems,
+            zero_reason=row.get("zero_reason") or "",
+        )
+        keys.append(key)
+    return keys
+
+
+def step_graph(graph, operation, evidence):
+    calculation = operation["calculation"]
+    fields = calculation["fields"]
+    raw = operation.get("proposal", {}).get("steps", {})
+    if not isinstance(raw, dict):
+        raw = {}
+    steps = []
+    for (i, j), step, result in input_steps(calculation):
+        index = f"{i + 1}.{j + 1}"
+        scope = "step." + index
+        dependencies = inputs(
+            graph,
+            step,
+            scope,
+            step_units(step),
+            "mode_reference",
+            fields.get("scenario"),
+            raw.get(index, {}),
+            evidence,
+        )
+        if positive(step.get("load")) or step["method"] == "heat_treatment":
+            dependencies.append("order.batch_size")
+        key = scope + ".main"
+        derive(
+            graph,
+            key,
+            result["minutes"],
+            "мин/шт.",
+            "То перехода",
+            dependencies,
+            [*result["missing"], *step.get("issues", [])],
+        )
+        steps.append(key)
+    return steps
+
+
+def setup_graph(graph, fields):
+    keys = []
+    for index, row in enumerate(fields["setups"], 1):
+        names = (
+            ["setup_total"]
+            if row.get("setup_total")
+            else ["prepare", "finish"]
+        )
+        keys.extend(
+            inputs(
+                graph,
+                row,
+                f"setup.{index}",
+                {key: UNITS[key] for key in names},
+                "setup_reference",
+                fields.get("scenario"),
+                {},
+                {},
+            )
+        )
+    return keys
+
+
+def trace_operation(operation, evidence, gaps):
+    calculation = operation["calculation"]
+    fields = calculation["fields"]
+    scenario = fields.get("scenario")
+    graph = {}
+    batch = inputs(
+        graph,
+        fields,
+        "order",
+        {"batch_size": "шт."},
+        "batch_reference",
+        fields.get("batch_assumption", scenario),
+        {},
+        evidence,
+    )
+    steps = step_graph(graph, operation, evidence)
+    setup = setup_graph(graph, fields)
+    extras = (
+        ["service_rest_percent"]
+        if fields.get("service_rest_percent")
+        else ["service", "rest"]
+    )
+    piece = inputs(
+        graph,
+        fields,
+        "operation",
+        {key: UNITS[key] for key in ["auxiliary", *extras]},
+        "piece_reference",
+        scenario,
+        operation.get("proposal", {}),
+        evidence,
+    )
+    summary = {item["name"]: item for item in calculation["summary"]}
+    dependencies = {
+        "main": steps,
+        "piece": ["main", *piece],
+        "setup": setup,
+        "batch": ["piece", "setup", *batch],
+        "unit": ["batch", *batch],
+    }
+    hard = [reason for reason in gaps if reason not in calculation["missing"]]
+    for key, names in dependencies.items():
+        item = summary[OUTPUTS[key]]
+        derive(
+            graph,
+            key,
+            item["value"],
+            item["unit"],
+            item["formula"],
+            names,
+            hard if key == "main" else [],
+        )
+        item["status"] = graph[key]["status"]
+    calculation["parameters"] = graph
+    calculation["status"] = status_of(
+        [graph["piece"], graph["setup"], graph["unit"]]
+    )
+    return graph

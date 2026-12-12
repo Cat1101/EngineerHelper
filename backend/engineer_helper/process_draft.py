@@ -1191,6 +1191,7 @@ def build_process_draft(
     draft = finalize(
         {
             "status": "draft",
+            "parameter_version": 1,
             "preliminary": preliminary,
             "stock": stock,
             "blank": blank,

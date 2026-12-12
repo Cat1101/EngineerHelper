@@ -4,7 +4,9 @@ from copy import deepcopy
 from math import fsum
 
 from .machining_time import calculate_operation
+from .parameters import MODES, permitted, status_of
 from .time_coverage import CUTTING, input_steps, route_coverage
+from .time_parameters import OUTPUTS, numeric, trace_operation
 
 MEASURES = {"piece": "Тшт", "setup": "Тпз", "batch": "Партия", "unit": "Тшт-к"}
 
@@ -102,6 +104,69 @@ def final_checks(draft):
     return list(dict.fromkeys(problems))
 
 
+def traced_row(operation, row, evidence):
+    if not operation.get("calculation"):
+        row["states"] = {key: "incomplete" for key in MEASURES}
+        return
+    graph = trace_operation(operation, evidence, row["missing"])
+    if operation["kind"] in CUTTING and any(
+        not message.startswith("Подтвердить допущения")
+        for message in row["warnings"]
+    ):
+        for key in ("main", "piece", "batch", "unit"):
+            if graph[key]["status"] == "calculated":
+                graph[key]["status"] = "estimate"
+                graph[key]["verify"] = "Сверить станок и инструмент"
+    row["states"] = {key: graph[key]["status"] for key in MEASURES}
+    row["states"]["batch_size"] = graph["order.batch_size"]["status"]
+    for metric in operation["calculation"]["summary"]:
+        for key, label in OUTPUTS.items():
+            if metric["name"] == label:
+                metric["status"] = graph[key]["status"]
+    row["status"] = status_of([graph[key] for key in MEASURES])
+    for key in MEASURES:
+        row[key] = (
+            graph[key]["value"] if permitted(graph[key], "assistant") else None
+        )
+    for name, item in graph.items():
+        for issue in item["issues"]:
+            message = f"{name} · {issue}"
+            if message not in row["missing"]:
+                row["missing"].append(message)
+    operation["calculation"]["status"] = row["status"]
+
+
+def mode_totals(rows, mode, problems):
+    values = {}
+    coverage = {}
+    excluded = {}
+    for key in MEASURES:
+        selected_rows = [
+            row
+            for row in rows
+            if permitted({"status": row["states"][key]}, mode)
+        ]
+        if (
+            key in {"batch", "unit"}
+            and len({numeric(row["batch_size"]) for row in selected_rows}) > 1
+        ):
+            selected_rows = []
+        values[key] = (
+            fsum(row[key] for row in selected_rows) if selected_rows else None
+        )
+        coverage[key] = len(selected_rows)
+        included = {row["number"] for row in selected_rows}
+        excluded[key] = [
+            row["number"] for row in rows if row["number"] not in included
+        ]
+    return {
+        "totals": values,
+        "coverage": coverage,
+        "excluded": excluded,
+        "partial": bool(problems or not rows or any(excluded.values())),
+    }
+
+
 def summarize(draft):
     coverage = route_coverage(draft)
     rows = [
@@ -110,9 +175,17 @@ def summarize(draft):
     problems = final_checks(draft)
     if coverage["allowances"]["gaps"]:
         problems.append("Не все цепочки размеров подтверждены")
+    if draft.get("parameter_version"):
+        for operation, row in zip(draft["operations"], rows):
+            traced_row(operation, row, draft.get("evidence", {}))
+            if row["status"] == "incomplete":
+                coverage["times"]["gaps"][row["number"]] = row["missing"]
+        coverage["times"]["complete"] = sum(
+            row["status"] != "incomplete" for row in rows
+        )
     valid = [row for row in rows if row["status"] != "incomplete"]
     excluded = [row["number"] for row in rows if row["status"] == "incomplete"]
-    batches = {float(row["batch_size"]) for row in valid}
+    batches = {numeric(row["batch_size"]) for row in valid}
     if len(batches) > 1:
         problems.append("Согласовать одинаковый размер партии")
     sums = {}
@@ -123,7 +196,7 @@ def summarize(draft):
         )
     estimate = any(row["status"] == "estimate" for row in valid)
     partial = bool(excluded or problems or not valid)
-    return {
+    result = {
         "coverage": coverage,
         "rows": rows,
         "issues": problems,
@@ -134,6 +207,17 @@ def summarize(draft):
         "batch_size": next(iter(batches)) if len(batches) == 1 else None,
         "source_count": sum(row["status"] == "calculated" for row in rows),
     }
+    if draft.get("parameter_version"):
+        modes = {
+            mode: mode_totals(rows, mode, problems) for mode in sorted(MODES)
+        }
+        result["modes"] = modes
+        result["totals"] = modes["assistant"]["totals"]
+        result["partial"] = modes["assistant"]["partial"]
+        result["estimate"] = any(
+            "estimate" in row["states"].values() for row in rows
+        )
+    return result
 
 
 def finalize(draft):
@@ -225,6 +309,9 @@ def update_time(payload):
             if other is operation or not other.get("calculation"):
                 continue
             inputs = other["calculation"]["fields"]
+            inputs["batch_assumption"] = fields.get(
+                "batch_assumption", fields.get("scenario", False)
+            )
             inputs["batch_size"] = fields.get("batch_size")
             inputs["batch_reference"] = fields.get("batch_reference", "")
             other["calculation"] = calculate_operation(inputs)
