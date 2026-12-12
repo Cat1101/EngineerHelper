@@ -8,7 +8,6 @@ import pdfplumber
 from PIL import Image
 
 from .drawing_variants import REFERENCE_SIZE, mask_image, overlaps, project_box
-from .machining_time import calculate_operation
 from .pdf_dimensions import (
     DEVIATION,
     FIT,
@@ -26,6 +25,7 @@ from .process_audit import (
 )
 from .process_changes import scoped_changes
 from .qwen import QwenClient, parse_response
+from .route_estimates import estimate_route
 from .route_plan import plan_work, stock_review
 from .surfaces import (
     REFERENCE_FIELDS,
@@ -813,99 +813,35 @@ def thread_without_diameter(labels):
     ) and not any(DIAMETER_LABEL.search(label) for label in labels)
 
 
-def estimate_operations(client, operations, surfaces, evidence, blank, checks):
+def estimate_operations(
+    client,
+    operations,
+    surfaces,
+    evidence,
+    blank,
+    checks,
+    *,
+    stock=None,
+    book=None,
+):
     labels = {
         row["id"]: [evidence[key]["label"] for key in row["dimension_refs"]]
         for row in surfaces
     }
-    candidates = []
-    for op in operations:
-        if op["kind"] not in {"turning", "boring", "drilling", "milling"}:
-            continue
-        available = [
-            key
-            for key in op["surface_ids"]
-            if not thread_without_diameter(labels[key])
-        ]
-        if available:
-            candidates.append(op)
-        elif op["surface_ids"]:
-            op["checks"].append(
-                "Для расчёта подготовки резьбы укажите диаметр и источник. "
-                "Одного обозначения резьбы недостаточно."
-            )
-    selected = sorted(candidates, key=lambda op: bool(op.get("hold")))[:3]
-    if not selected:
-        return
-    task = {
-        "stage": "estimate",
-        "blank": blank,
-        "production": "Мелкосерийное",
-        "operations": [
-            {
-                "number": op["number"],
-                "kind": op["kind"],
-                "setups": op["setups"],
-                "hold": op.get("hold"),
-                "surfaces": {
-                    key: labels[key]
-                    for key in op["surface_ids"]
-                    if not thread_without_diameter(labels[key])
-                },
-                "resources": [
-                    item.get("text") or item.get("name")
-                    for item in op["sources"]
-                    if item["id"] in op["machines"] + op["tools"]
-                ],
-            }
-            for op in selected
-        ],
-    }
-    remaining = {op["number"]: op for op in selected}
-    for attempt in range(2):
-        try:
-            answer = model_json(client, task, max_tokens=5000)
-            if not isinstance(answer, dict) or not isinstance(
-                answer.get("estimates"), dict
-            ):
-                raise TypeError("Ожидался набор исходных данных.")
-        except MODEL_ERRORS:
-            checks.append(
-                "Qwen не завершила сценарии расчёта. Проверьте исходные данные в операциях."
-            )
-            break
-        feedback = {}
-        for number, op in list(remaining.items()):
-            row = answer["estimates"].get(number)
-            try:
-                fields = estimate_fields(row, op, labels)
-                result = calculate_operation(fields)
-            except (ValueError, KeyError, TypeError, AttributeError) as error:
-                feedback[number] = str(error)
-                continue
-            previous = op.get("calculation")
-            if not previous or len(result["missing"]) < len(
-                previous["missing"]
-            ):
-                op["calculation"] = result
-            if result["missing"]:
-                feedback[number] = result["missing"]
-            else:
-                del remaining[number]
-        if not remaining or attempt:
-            break
-        task = {
-            **task,
-            "corrections": feedback,
-            "operations": [
-                row for row in task["operations"] if row["number"] in remaining
-            ],
-        }
-    for op in remaining.values():
-        if not op.get("calculation"):
-            op["checks"].append(
-                "Недостаточно данных для сценария. Уточните параметры расчёта."
-            )
+
+    def ask(task):
+        return model_json(client, task, max_tokens=8500)
+
+    def legacy(row, operation):
+        return estimate_fields(row, operation, labels)
+
+    estimate_route(
+        ask, operations, surfaces, evidence, blank, stock, book, legacy
+    )
+    if any("calculation" not in op for op in operations):
+        checks.append(
+            "Часть операций без расчёта. Проверьте незавершённые запросы."
+        )
 
 
 def estimate_fields(row, operation, labels):
@@ -1197,7 +1133,16 @@ def build_process_draft(
             **sources_loaded,
         )
 
-    estimate_operations(client, operations, surfaces, evidence, blank, checks)
+    estimate_operations(
+        client,
+        operations,
+        surfaces,
+        evidence,
+        blank,
+        checks,
+        stock=stock,
+        book=(norms or {}).get("handbook"),
+    )
     if not surfaces:
         checks.append(
             "Qwen не вернула карту с привязками. Полнота маршрута не подтверждена."

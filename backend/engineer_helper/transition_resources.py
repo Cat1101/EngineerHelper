@@ -1,0 +1,155 @@
+"""Verify proposed transition resources against the local search results."""
+
+import re
+
+from .norm_sources import table_values
+from .plant_resources import check_text
+from .route_plan import positive
+from .thread_labels import thread_callout
+from .time_coverage import CUTTING
+
+
+def incompatibility(item, callout, method, step):
+    if not item.get("quantity") or item["quantity"] <= 0:
+        return "Нет положительного остатка"
+    name = item["name"].casefold()
+    if method == "threading" and callout:
+        thread = item.get("thread", {})
+        for key in ("diameter_mm", "pitch_mm"):
+            if callout[key] and callout[key] != thread.get(key):
+                return "Диаметр или шаг метчика не совпадает с выноской"
+        tolerance = thread.get("tolerance")
+        if (
+            tolerance
+            and callout["tolerance"]
+            and tolerance != callout["tolerance"]
+        ):
+            return "Не совпадает поле допуска метчика"
+    if method == "drilling":
+        if "сверл" not in name:
+            return "Не сверло"
+        diameter = positive(step.get("diameter"))
+        if not diameter or not includes_number(name, diameter):
+            return "Диаметр сверла не подтверждён"
+    if method == "turning" and "отрезн" in name:
+        return "Отрезной резец не подтверждает обработку профиля"
+    return ""
+
+
+def includes_number(text, target):
+    return any(
+        positive(token) == target
+        for token in re.findall(r"\d+(?:[.,]\d+)?", text)
+    )
+
+
+def tool_review(operation, step, raw, label):
+    method = step["method"]
+    if method not in CUTTING:
+        return
+    callout = thread_callout(label)
+    candidates = []
+    rejected = {}
+    for item in operation["sources"]:
+        if item["kind"] != "xlsx":
+            continue
+        reason = incompatibility(item, callout, method, step)
+        if reason:
+            rejected[item["id"]] = reason
+        else:
+            candidates.append(item["id"])
+    tool = raw.get("tool_id")
+    basis = check_text(raw.get("tool_basis"), 400)
+    if tool not in candidates or not basis:
+        tool = None
+    step["resource"] = {
+        "tool_id": tool,
+        "basis": basis,
+        "rejected": rejected,
+        "status": "stock_candidate"
+        if tool
+        else ("cooperation" if raw.get("cooperation") is True else "purchase"),
+    }
+    if tool and tool not in operation["tools"]:
+        operation["tools"].append(tool)
+
+
+def apply_machine(operation, row, fields, book):
+    selected = [
+        item
+        for item in operation.get("sources", [])
+        if item["id"] in operation.get("machines", [])
+    ]
+    machine = next(
+        (item for item in selected if item["id"] == row.get("machine_id")),
+        None,
+    )
+    if not machine:
+        return
+    text = machine["text"]
+    bounds = {}
+    for key, pattern in (
+        ("rpm_limit", r"об\s*/\s*мин|мин[-−]1"),
+        ("feed_limit", r"мм\s*/\s*мин"),
+        ("capacity", r"мм"),
+    ):
+        value = positive(row.get(key))
+        quote = check_text(row.get(key + "_quote"), 250)
+        if (
+            value
+            and quote
+            and quote in text
+            and re.search(pattern, quote)
+            and includes_number(quote, value)
+        ):
+            bounds[key] = value
+    fields["machine_id"] = machine["id"]
+    fields["limits"] = bounds
+    for setup in fields["setups"]:
+        for step in setup["transitions"]:
+            for key in ("rpm_limit", "feed_limit"):
+                if key in bounds:
+                    step[key] = bounds[key]
+    if not book:
+        return
+    fixture = check_text(row.get("fixture"), 40)
+    tools = positive(row.get("tool_count"))
+    cells = table_values(
+        operation["kind"], fixture, bounds.get("capacity"), tools
+    )
+    if not cells:
+        return
+    fields["norms"] = []
+    for page, table, value, unit in cells:
+        reference = f"{book['document']}, с. {page}, табл. {table}"
+        fields["norms"].append(
+            {
+                **book,
+                "page": page,
+                "table": table,
+                "unit": unit,
+                "value": value,
+                "fixture": fixture,
+                "tool_count": tools,
+                "capacity": bounds.get("capacity"),
+            }
+        )
+        if unit == "%":
+            fields.update(
+                service=None,
+                rest=None,
+                service_rest_percent=value,
+                piece_reference=(
+                    reference + " · " + fields["piece_reference"]
+                )[:600],
+            )
+        elif len(fields["setups"]) == 1:
+            setup = fields["setups"][0]
+            setup.update(
+                prepare=value,
+                setup_reference=(
+                    reference
+                    + " · только наладка. "
+                    + setup["setup_reference"]
+                )[:600],
+            )
