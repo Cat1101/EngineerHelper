@@ -18,6 +18,10 @@ HANDLING = {
     "key_alignment_05": (2, (0.59, 0.80, 1.05, 1.20, 1.40, 1.75)),
     "key_alignment_01": (3, (1.25, 1.65, 2.15, 2.30, 2.85, 3.40)),
 }
+WITH_CENTRE = {
+    "key_no_alignment": (4, (0.32, 0.44, 0.60, 0.69, 0.83, 1.03)),
+    "key_alignment_01": (8, (0.53, 0.73, 0.98, 1.10, 1.35, 1.65)),
+}
 MASS_BANDS = (0.3, 1, 3, 5, 10, 20)
 SIZE_BANDS = (30, 50, 100, 500)
 LENGTH_BANDS = (100, 500, 1000, 2500)
@@ -145,12 +149,9 @@ def handling_minutes(mass, conditions, length=None):
     if fixture == "chuck" and isinstance(key, str) and key in HANDLING:
         position, values = HANDLING[key]
     elif fixture == "chuck_centre" and length and 0 < length <= 500:
-        if key == "key_no_alignment":
-            position, values = 4, (0.32, 0.44, 0.60, 0.69, 0.83, 1.03)
-        elif key == "key_alignment_01":
-            position, values = 8, (0.53, 0.73, 0.98, 1.10, 1.35, 1.65)
-        else:
+        if not isinstance(key, str) or key not in WITH_CENTRE:
             return None
+        position, values = WITH_CENTRE[key]
     else:
         return None
     return values[

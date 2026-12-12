@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw
 
 from .knowledge_import import cell_content
 from .knowledge_store import KnowledgeStore
+from .nii_tables import display_nii
 
 
 def picture(image):
@@ -140,7 +141,9 @@ def open_source_region(store, key, *, offered=None, preview=False):
         "images": [],
         "rows": [],
     }
-    if meta["format"] == "xlsx":
+    if meta["format"] == "nii_html":
+        result.update(display_nii(item))
+    elif meta["format"] == "xlsx":
         result["rows"] = sheet_rows(item["original"], item, related)
     elif meta["format"] in {"pdf", "doc"}:
         data = item["exported"] or item["original"]

@@ -9,6 +9,7 @@ import pdfplumber
 
 from .knowledge_store import canonical, digest
 from .knowledge_tables import with_cells
+from .nii_tables import extract_nii
 
 NUMBER = re.compile(r"[+−-]?\d+(?:[.,]\d+)?")
 
@@ -173,6 +174,13 @@ def extracted_pages(options):
 
 
 def extract(data, kind, options):
+    if kind == "nii_html":
+        if options:
+            raise ValueError(
+                "Разметка проверенной редакции задана в программе"
+            )
+        yield from extract_nii(data, cell_content)
+        return
     if kind == "xlsx":
         records = workbook_fragments(data, options)
     elif kind in {"pdf", "doc"}:

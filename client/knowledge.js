@@ -29,6 +29,7 @@ export async function showSource(id, preview = false) {
     const source = await request("open", { id, preview });
     body.replaceChildren(element("h3", source.title + " · " + source.edition),
       element("p", source.text), element("small", "SHA-256 · " + source.sha256));
+    if (source.header_text) body.append(element("pre", source.header_text));
     for (const note of source.notes) body.append(element("p", note));
     for (const page of source.images) {
       const image = element("img");
