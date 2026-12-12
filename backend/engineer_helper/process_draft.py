@@ -717,11 +717,14 @@ def normalize_plan(answer, evidence):
 def stage_instructions(stage):
     instructions = process_skill()
     common, _, estimates = instructions.partition("## Этап estimate")
-    if stage not in {"estimate", "actions", "explain"}:
+    if stage not in {"estimate", "actions", "knowledge", "explain"}:
         return common
     header = common.partition("## Границы исполнения")[0]
     inputs, _, explanation = estimates.partition("## Этап explain")
     inputs, _, actions = inputs.partition("## Этап actions")
+    actions, _, knowledge = actions.partition("## Этап knowledge")
+    if stage == "knowledge":
+        return header + "## Этап knowledge" + knowledge
     if stage == "actions":
         return header + "## Этап actions" + actions
     section = explanation if stage == "explain" else inputs
@@ -857,6 +860,7 @@ def estimate_operations(
     stock=None,
     book=None,
     images=(),
+    retrieval=None,
 ):
     labels = {
         row["id"]: [evidence[key]["label"] for key in row["dimension_refs"]]
@@ -870,8 +874,23 @@ def estimate_operations(
     def legacy(row, operation):
         return estimate_fields(row, operation, labels)
 
+    def retrieve(operation):
+        def consult(task, visuals, limit):
+            answer = model_json(client, task, images=visuals, max_tokens=limit)
+            return answer, getattr(client, "last_usage", None)
+
+        retrieval.run(consult, operation, stock or {})
+
     estimate_route(
-        ask, operations, surfaces, evidence, blank, stock, book, legacy
+        ask,
+        operations,
+        surfaces,
+        evidence,
+        blank,
+        stock,
+        book,
+        legacy,
+        retrieve=retrieve if retrieval else None,
     )
     if any("calculation" not in op for op in operations):
         checks.append(
@@ -921,6 +940,7 @@ def build_process_draft(
     norms=None,
     variant=None,
     changes=None,
+    retrieval=None,
 ):
     if client is None:
         client = QwenClient()
@@ -1158,6 +1178,7 @@ def build_process_draft(
         stock=stock,
         book=(norms or {}).get("handbook"),
         images=images,
+        retrieval=retrieval,
     )
     for operation in operations:
         if operation["kind"] not in CUTTING or not operation.get(
@@ -1224,4 +1245,6 @@ def build_process_draft(
         return model_json(client, task, max_tokens=3500)
 
     explain_results(explain, draft)
+    if retrieval:
+        draft["retrieval"] = retrieval.report()
     return draft

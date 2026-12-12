@@ -12,6 +12,8 @@ from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
 
+from .knowledge_store import KnowledgeStore
+from .knowledge_vectors import LocalEncoder
 from .norm_sources import norm_sources
 from .plant_catalog import Catalog
 from .plant_documents import PlantDocuments
@@ -139,6 +141,8 @@ def main():
     parser.add_argument("--tools", type=Path, required=True)
     parser.add_argument("--capabilities", type=Path)
     parser.add_argument("--handbook", type=Path)
+    parser.add_argument("--knowledge-db", type=Path)
+    parser.add_argument("--knowledge-encoder", type=Path)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument(
         "--variant",
@@ -184,6 +188,15 @@ def main():
         },
     )
     settings = SimpleNamespace(
+        knowledge=KnowledgeStore(
+            args.knowledge_db, access=("general", "plant")
+        )
+        if args.knowledge_db
+        else None,
+        knowledge_qwen=bool(args.knowledge_db),
+        encoder=LocalEncoder(args.knowledge_encoder)
+        if args.knowledge_encoder
+        else None,
         client_dir=Path("client"),
         plant_documents=PlantDocuments(root / "index.sqlite3", documents),
         norms=norm_sources(args.capabilities, args.handbook),

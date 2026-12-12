@@ -274,6 +274,15 @@ def trace_operation(operation, evidence, gaps):
         evidence,
     )
     action_graph(graph, fields)
+    for selected in fields.get("source_inputs", {}).values():
+        key = selected["scope"] + "." + selected["parameter"]
+        if key in graph and graph[key]["value"] == selected["value"]:
+            graph[key] = {**selected, "affects": []}
+            if scenario:
+                graph[key]["status"] = "estimate"
+                graph[key]["verify"] = (
+                    "Проверить допущения по условиям выбора карты"
+                )
     summary = {item["name"]: item for item in calculation["summary"]}
     dependencies = {
         "main": steps,

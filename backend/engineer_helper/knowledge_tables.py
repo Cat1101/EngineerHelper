@@ -167,6 +167,7 @@ def bind_cell(source, spec, records):
         "links": links,
         "conditions": spec["conditions"],
         "exceptions": spec.get("exceptions", []),
+        "includes_additions": spec.get("includes_additions"),
         "notes": [records[key]["text"] for key in notes],
         "review_required": any(
             records[key].get("review_required") for key in links

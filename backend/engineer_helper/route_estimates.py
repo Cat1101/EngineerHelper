@@ -398,7 +398,16 @@ def request_batch(ask, common, group, by_number, book, legacy):
 
 
 def estimate_route(
-    ask, operations, surfaces, evidence, blank, stock, book, legacy
+    ask,
+    operations,
+    surfaces,
+    evidence,
+    blank,
+    stock,
+    book,
+    legacy,
+    *,
+    retrieve=None,
 ):
     labels = {
         row["id"]: {
@@ -441,6 +450,9 @@ def estimate_route(
         ]
     chain_inputs(operations, stock or {})
     apply_catalog_modes(operations, stock or {})
+    if retrieve:
+        for operation in operations:
+            retrieve(operation)
     request_actions(ask, operations, stock or {})
 
 

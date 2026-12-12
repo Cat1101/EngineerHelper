@@ -312,7 +312,9 @@ class QwenClient:
             raise RuntimeError(
                 f"Qwen API HTTP {response.status_code}. {message}."
             )
-        choices = response.json().get("choices") or []
+        parsed = response.json()
+        self.last_usage = parsed.get("usage")
+        choices = parsed.get("choices") or []
         if not choices:
             raise RuntimeError("Qwen API вернул ответ без choices")
         choice = choices[0]

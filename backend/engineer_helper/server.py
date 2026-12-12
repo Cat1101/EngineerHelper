@@ -36,6 +36,7 @@ from .plant_documents import PlantDocuments
 from .plant_resources import check_text, lookup_resources
 from .process_draft import ProcessUnavailable, build_process_draft
 from .qwen import MODEL, validate
+from .route_knowledge import RouteSearch, SearchLimits
 from .route_revision import revise_route
 from .route_totals import update_time
 from .rules import machine_hints, round_stock_check
@@ -295,6 +296,15 @@ class AnalysisServer(ThreadingHTTPServer):
                     "Для маршрута нужен PDF с пригодным текстовым слоем."
                 )
             variant = select_variant(source, identity, layout)
+            retrieval = None
+            if self.knowledge and getattr(
+                self.settings, "knowledge_qwen", False
+            ):
+                retrieval = RouteSearch(
+                    self.knowledge,
+                    self.encoder,
+                    getattr(self.settings, "knowledge_limits", None),
+                )
             result = build_process_draft(
                 path,
                 native,
@@ -305,6 +315,7 @@ class AnalysisServer(ThreadingHTTPServer):
                 norms=self.norms,
                 variant=variant,
                 changes=changes,
+                retrieval=retrieval,
             )
             return {**result, "source": source}
 
@@ -801,6 +812,10 @@ def main():
     parser.add_argument("--knowledge-db", type=Path)
     parser.add_argument("--knowledge-plant", action="store_true")
     parser.add_argument("--knowledge-encoder", type=Path)
+    parser.add_argument("--knowledge-qwen", action="store_true")
+    parser.add_argument("--knowledge-seconds", type=float, default=180)
+    parser.add_argument("--knowledge-tokens", type=int, default=48000)
+    parser.add_argument("--knowledge-rubles", type=float, default=4)
     parser.add_argument("--plant-pdf", type=Path, action="append", default=[])
     parser.add_argument(
         "--plant-index",
@@ -813,6 +828,11 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     settings = parser.parse_args()
     if settings.knowledge_db:
+        settings.knowledge_limits = SearchLimits(
+            seconds=settings.knowledge_seconds,
+            tokens=settings.knowledge_tokens,
+            rubles=settings.knowledge_rubles,
+        )
         access = (
             ("general", "plant") if settings.knowledge_plant else ("general",)
         )

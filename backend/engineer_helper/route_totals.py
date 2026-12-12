@@ -234,7 +234,13 @@ def check_table_edits(previous, fields):
         "Изменение затрагивает табличные значения. Очистите допущения "
         "и укажите собственные данные с основанием."
     )
-    if previous.get("time_basis") or previous.get("norms"):
+    if previous.get("source_inputs") != fields.get("source_inputs"):
+        raise ValueError(message)
+    if (
+        previous.get("time_basis")
+        or previous.get("norms")
+        or previous.get("source_inputs")
+    ):
         if previous.get("actions") != fields.get("actions"):
             raise ValueError(message)
         for key in ("service_rest_percent", "auxiliary"):
