@@ -7,6 +7,7 @@ from engineer_helper.knowledge_store import KnowledgeStore
 from engineer_helper.machining_time import calculate_operation
 from engineer_helper.route_knowledge import RouteSearch, SearchLimits
 from engineer_helper.route_totals import summarize
+from engineer_helper.time_decisions import decide_time, revise_inputs
 
 USAGE = {"cost_rub": 0.1, "total_tokens": 200}
 LOOKUP = {
@@ -87,7 +88,7 @@ class RouteSearchTests(unittest.TestCase):
             ),
         }
 
-    def stage(self, external=True, gross=False):
+    def stage(self, external=True, gross=False, raw="0,25"):
         meta = {
             "document_id": "norm",
             "kind": "plant_card",
@@ -110,14 +111,14 @@ class RouteSearchTests(unittest.TestCase):
             "region": "B1",
             "parameter": "auxiliary",
             "unit": "мин/шт.",
-            "raw": "0,25",
-            "value": 0.25,
+            "raw": raw,
+            "value": float(raw.replace(",", ".")),
             "reason": "Проверено",
             "notes": [],
             "conditions": {"process": "inspection"},
             "includes_additions": gross,
         }
-        edition = self.store.stage(meta, b"example", lambda data: [cell])
+        edition = self.store.stage(meta, raw.encode(), lambda data: [cell])
         self.store.activate(edition, "Автор")
         return self.store.preview(edition)[0]["id"]
 
@@ -155,6 +156,66 @@ class RouteSearchTests(unittest.TestCase):
         self.assertEqual(parameter["origin"], "document")
         self.assertEqual(parameter["value"], 0.25)
         self.assertEqual(parameter["status"], "estimate")
+
+    def test_decisions_preserve_assumptions_and_compare_actual_editions(self):
+        key = self.stage(external=False)
+        draft = {
+            "operations": [self.operation],
+            "parameter_version": 1,
+            "approval": {"author": "A"},
+        }
+        payload = {
+            "draft": draft,
+            "number": "005",
+            "parameter": "auxiliary",
+            "author": "А",
+            "reason": "Уточнение карты",
+            "action": "candidates",
+        }
+        found = decide_time(payload, self.store)
+        self.assertEqual(found["matches"][0]["id"], key)
+        payload.update(action="source", id=key)
+        first = decide_time(payload, self.store)
+        self.assertIn("approval", draft)
+        self.assertNotIn("approval", first)
+        payload.update(draft=first)
+        updated = self.stage(external=False, raw="0,75")
+        changes = decide_time(
+            {"action": "changes", "draft": first}, self.store
+        )["changes"]
+        self.assertEqual(changes[0]["old"]["value"], 0.25)
+        self.assertEqual(changes[0]["matches"][0]["value"], 0.75)
+        with self.assertRaises(ValueError):
+            decide_time(payload, self.store)
+        payload.update(id=updated)
+        second = decide_time(payload, self.store)
+        self.assertFalse(
+            decide_time({"action": "changes", "draft": second}, self.store)[
+                "changes"
+            ]
+        )
+        event = second["time_history"][-1]
+        self.assertEqual(event["version"], 2)
+        self.assertAlmostEqual(event["totals"]["piece"]["before"], 1.45)
+        self.assertAlmostEqual(
+            event["operations"]["005"]["piece"]["after"], 1.95
+        )
+        self.assertEqual(event["previous"]["005"]["auxiliary"], 0.25)
+        payload.update(draft=second, action="accept")
+        accepted = decide_time(payload)
+        self.assertEqual(accepted["standard"]["rows"][0]["status"], "estimate")
+        payload.update(draft=accepted, action="reject")
+        rejected = decide_time(payload)
+        self.assertIsNone(rejected["standard"]["totals"]["piece"])
+        self.assertNotIn("calculation", rejected["operations"][0])
+        fields = {
+            **accepted["operations"][0]["calculation"]["fields"],
+            "batch_size": 9,
+        }
+        revised = revise_inputs({**payload, "fields": fields})
+        self.assertNotIn("time_decision", revised["operations"][0])
+        self.assertIn("batch", revised["time_history"][-1]["totals"])
+        self.assertNotIn("piece", revised["time_history"][-1]["totals"])
 
     def test_unavailable_private_source(self):
         self.stage(external=False)

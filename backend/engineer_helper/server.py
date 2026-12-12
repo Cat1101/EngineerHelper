@@ -40,9 +40,9 @@ from .process_draft import ProcessUnavailable, build_process_draft
 from .qwen import MODEL, validate
 from .route_knowledge import RouteSearch, SearchLimits
 from .route_revision import revise_route
-from .route_totals import update_time
 from .rules import machine_hints, round_stock_check
 from .source_regions import open_source_region
+from .time_decisions import decide_time, revise_inputs
 from .vision import TASK_SIZES
 
 LOGGER = logging.getLogger(__name__)
@@ -404,7 +404,11 @@ class DrawingHandler(BaseHTTPRequestHandler):
         elif route == "/api/process-time":
             self.process_action(calculate_operation)
         elif route == "/api/route-time":
-            self.process_action(update_time)
+            self.process_action(revise_inputs)
+        elif route == "/api/time-decision":
+            self.process_action(
+                lambda payload: decide_time(payload, self.server.knowledge)
+            )
         elif route == "/api/knowledge" and self.server.knowledge:
             self.process_action(self.knowledge_action)
         elif route == "/api/knowledge-upload" and self.server.knowledge:

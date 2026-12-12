@@ -640,19 +640,24 @@ function renderProcess(drawing) {
     },
     start: () => buildProcess(drawing),
     openEvidence: selectRegion,
-    calculate: async (operation, fields) => {
+    knowledge: document.getElementById("knowledge-button")?.hidden === false,
+    calculate: async (operation, fields, decision = {}) => {
       const { history, standard, ...draft } = run.draft;
-      const revised = await json("./api/route-time", {
+      const requestVersion = draft.time_history?.length;
+      const revised = await json(decision.action ? "./api/time-decision" : "./api/route-time", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draft, fields, number: operation.number }),
+        body: JSON.stringify({ draft, fields, number: operation.number, ...decision }),
       });
-      if (current !== drawing || run.stale || processRequests.has(drawing)) {
+      if (current !== drawing || run.stale || processRequests.has(drawing) ||
+          requestVersion !== run.draft.time_history?.length || !run.draft.operations.includes(operation)) {
         throw new Error("Состояние чертежа изменилось. Откройте расчёт заново.");
       }
+      if (["candidates", "changes"].includes(decision.action)) return revised;
       withdrawApproval("Изменены параметры расчёта " + operation.number);
       Object.assign(run.draft, revised);
       const calculation = revised.operations.find(item => item.number === operation.number).calculation;
-      record("Пересчёт " + operation.number, "Технолог", calculationLabel(calculation));
+      record("Пересчёт " + operation.number, decision.author || "Технолог",
+        decision.reason || (calculation ? calculationLabel(calculation) : "Сценарий отклонён"));
       drawing.review_state.checked = false;
       run.review = {};
       if (!variant) drawing.process_review = {};

@@ -506,6 +506,27 @@ def route(trial, index):
     if "draft" not in trial:
         return body + listing([trial["meta"].get("error") or "Нет результата"])
     draft, standard = trial["draft"], trial["standard"]
+    for event in draft.get("time_history", []):
+        body += details(
+            f"Версия {event['version']} · {event['number']} · {event['author']} · {event['at']}",
+            listing([event["reason"]])
+            + table(
+                ["Область", "Показатель", "До, мин", "После, мин"],
+                (
+                    [
+                        scope,
+                        MEASURE_LABELS[key],
+                        change["before"],
+                        change["after"],
+                    ]
+                    for scope, values in {
+                        **event["operations"],
+                        "Сумма по детали": event["totals"],
+                    }.items()
+                    for key, change in values.items()
+                ),
+            ),
+        )
     if search := draft.get("retrieval"):
         body += table(
             ["Поиск Qwen", "Токены", "Стоимость, ₽", "Секунды", "Индекс"],

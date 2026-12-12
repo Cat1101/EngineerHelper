@@ -155,7 +155,8 @@ function transitionForm(step, title, surfaces) {
   } }));
   if (Object.keys(surfaces).length > 1) header.append(field("Поверхность", step, "surface_id", { choices: surfaces }));
   refresh();
-  panel.append(element("strong", title), header, parameters, field("Группа одновременных действий", step, "parallel"), basis);
+  panel.append(element("strong", title), header, parameters, field("Группа одновременных действий", step, "parallel"), basis,
+    reference("Основание нулевого размера или хода", step, "zero_reason"));
   return panel;
 }
 
@@ -175,10 +176,13 @@ function editTime(op, draft, controls) {
     const labels = item.dimension_refs.map(key => draft.evidence[key]?.label).filter(Boolean);
     surfaces[item.id] = item.id + " · " + item.name + " · " + labels.join(", ");
   }
+  const info = {};
   const { content } = openDialog(op.number + " · Расчёт времени", "Рассчитать и сохранить", () =>
-    controls.calculate(op, inputs));
+    controls.calculate(op, inputs, info));
   function render() {
     content.replaceChildren(element("p", "Мелкосерийное производство · загрузка 0,75. Размер партии меняется во всём маршруте. Одинаковый ID наладки в пределах операции учитывается один раз. Пустое поле означает отсутствие данных."));
+    content.append(field("Автор правки", info, "author", { limit: 120 }),
+      reference("Причина изменения", info, "reason"));
     if (inputs.scenario) {
       content.append(element("p", "Условия обработки предложены Qwen. При редактировании сценарий остаётся оценкой.", "scenario-note"),
         button("Очистить допущения и ввести свои данные", () => {
@@ -208,6 +212,82 @@ function editTime(op, draft, controls) {
     });
   }
   render();
+}
+
+function decide(op, controls) {
+  const info = { action: "accept" };
+  const options = { accept: "Принять сценарий с допущениями", reject: "Отклонить и исключить из сумм" };
+  if (controls.knowledge) options.source = "Выбрать ячейку справочника";
+  const { content } = openDialog(op.number + " · Решение технолога", "Сохранить решение",
+    () => controls.calculate(op, undefined, info));
+  const lookup = element("section");
+  function refresh() {
+    lookup.replaceChildren();
+    delete info.id;
+    if (info.action !== "source") return;
+    info.parameter = "auxiliary";
+    const results = element("section");
+    const choices = { auxiliary: "Тв без добавок", service_rest_percent: "Обслуживание и отдых, %", setup_total: "Комплекс Тпз" };
+    const target = field("Показатель", info, "parameter", { choices, change: () => {
+      delete info.id;
+      results.replaceChildren();
+    } });
+    const find = button("Найти применимые строки", async () => {
+      delete info.id;
+      find.disabled = true;
+      target.querySelector("select").disabled = true;
+      results.textContent = "Проверка условий…";
+      try {
+        const found = await controls.calculate(op, undefined, { action: "candidates", parameter: info.parameter });
+        results.replaceChildren(element("p", found.matches.length ? "Выберите строку" : "Нет подходящих строк"));
+        for (const [group, items] of Object.entries(found)) {
+          for (const item of items) {
+            const label = element("label");
+            if (group === "matches") {
+              const radio = element("input");
+              radio.type = "radio";
+              radio.name = "source-id";
+              radio.onchange = () => { info.id = item.id; };
+              label.append(radio);
+            }
+            label.append(document.createTextNode([item.document_id, item.edition, item.raw, item.unit,
+              ...(item.rejected || []), ...(item.missing || [])].join(" · ")));
+            results.append(label, button("Открыть источник", () => showSource(item.id)));
+          }
+        }
+      } catch (error) {
+        results.textContent = error.message;
+      } finally {
+        find.disabled = false;
+        target.querySelector("select").disabled = false;
+      }
+    });
+    lookup.append(target, find, results);
+  }
+  content.append(element("p", "Принятые допущения сохранят статус оценки. Отклонение снимет расчёт операции. Предыдущие входы останутся в истории."),
+    field("Действие", info, "action", { choices: options, change: refresh }), lookup,
+    field("Автор", info, "author", { limit: 120 }), reference("Основание", info, "reason"));
+  if (controls.knowledge) {
+    const changes = element("section");
+    content.append(button("Сверить редакции маршрута", async () => {
+      try {
+        const data = await controls.calculate(op, undefined, { action: "changes" });
+        changes.replaceChildren(element("p", data.changes.length ?
+          "Изменились основания. Выберите новую строку в нужной операции." : "Обновлений для выбранных ячеек нет."));
+        for (const change of data.changes) {
+          const label = change.number + " · " + change.parameter + " · " + change.old.edition +
+            " → " + (change.edition || "снято с публикации");
+          changes.append(element("p", label), button("Было · " + change.old.raw, () => showSource(change.old.id)));
+          for (const hit of change.matches) {
+            changes.append(button("Стало · " + hit.raw, () => showSource(hit.id)));
+          }
+          if (!change.matches.length) changes.append(element("p", "Нет применимой замены"));
+        }
+      } catch (error) {
+        changes.textContent = error.message;
+      }
+    }), changes);
+  }
 }
 
 export function calculationPanel(op, draft, controls) {
@@ -262,6 +342,13 @@ export function calculationPanel(op, draft, controls) {
     }
   }
   section.append(edit);
+  if (result?.fields.scenario && draft.parameter_version) {
+    const decision = button("Решение технолога", () => decide(op, controls));
+    decision.disabled = edit.disabled;
+    const actions = element("div", "", "actions");
+    actions.append(decision);
+    section.append(actions);
+  }
   return section;
 }
 

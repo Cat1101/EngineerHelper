@@ -211,6 +211,7 @@ def revise_route(payload, *, book=None):
                 )
             )
         if affected:
+            operation.pop("time_decision", None)
             new_chain = new_chain or key != number
             recalculate_revision(
                 previous,

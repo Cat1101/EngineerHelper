@@ -228,6 +228,18 @@ def finalize(draft):
 
 
 def check_table_edits(previous, fields):
+    if (
+        previous.get("scenario")
+        and not fields.get("scenario")
+        and (
+            fields.get("source_inputs")
+            or fields.get("time_basis")
+            or fields.get("actions")
+        )
+    ):
+        raise ValueError(
+            "Очистите допущения перед вводом собственных значений"
+        )
     if not fields.get("scenario"):
         return
     message = (

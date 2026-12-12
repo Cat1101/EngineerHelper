@@ -308,6 +308,19 @@ export function standardPanel(draft, print = false) {
     body.append(element("p", "Поиск Qwen · " + search.requests + " запросов · " + search.tokens +
       " токенов · " + number(search.cost_rub) + " ₽ · " + number(search.seconds) + " с"));
   }
+  if (draft.time_history?.length) {
+    const lines = [];
+    for (const event of [...draft.time_history].reverse()) {
+      const action = { edit: "Правка", accept: "Принят сценарий", reject: "Отклонён сценарий", source: "Смена источника" }[event.action];
+      lines.push(["№" + event.version, event.number, action, event.author, event.at, event.reason].join(" · "));
+      for (const [scope, values] of Object.entries({ ...event.operations, "Сумма по детали": event.totals })) {
+        for (const [key, change] of Object.entries(values)) {
+          lines.push(scope + " · " + labels[key] + " · " + number(change.before) + " → " + number(change.after) + " мин");
+        }
+      }
+    }
+    body.append(section("Изменения расчёта · " + draft.time_history.length, lines, print));
+  }
   if (draft.status === "stale" || draft.decisions_pending) {
     body.append(element("strong", "Устаревший расчёт · пересоберите маршрут"));
   } else if (data.modes) {
