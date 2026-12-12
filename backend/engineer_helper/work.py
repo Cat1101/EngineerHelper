@@ -22,6 +22,7 @@ SNAPSHOT_FIELDS = {
     "stock_check",
     "machine_hints",
     "manual",
+    "layout_issue",
     "pdf_text",
     "pdf_geometry",
     "pdf_geometry_model",
@@ -33,6 +34,9 @@ SNAPSHOT_FIELDS = {
     "process_draft",
     "process_review",
     "process_stale",
+    "process_variants",
+    "process_variant",
+    "process_runs",
     "scan_dimension_skill",
     "scan_dimension_skill_version",
 }
@@ -100,6 +104,7 @@ def snapshot_json(snapshot, size):
             "original_card",
             "process_draft",
             "process_review",
+            "process_runs",
             "review_state",
         ):
             if snapshot.get(key) is not None and not isinstance(
@@ -513,9 +518,23 @@ class WorkStore:
                 region = payload.get("region")
                 if region:
                     snapshot = self.version(db, work_id, version)
-                    evidence = (snapshot.get("process_draft") or {}).get(
-                        "evidence"
-                    ) or {}
+                    variant = payload.get("variant") or snapshot.get(
+                        "process_variant"
+                    )
+                    runs = snapshot.get("process_runs") or {}
+                    run = (
+                        runs.get(variant) if isinstance(variant, str) else None
+                    )
+                    draft = (
+                        run.get("draft")
+                        if isinstance(run, dict)
+                        else snapshot.get("process_draft")
+                    )
+                    evidence = (
+                        draft.get("evidence")
+                        if isinstance(draft, dict)
+                        else None
+                    )
                     if not isinstance(region, str) or not (
                         region in snapshot["regions"]
                         or isinstance(evidence, dict)
@@ -527,6 +546,12 @@ class WorkStore:
                             "Выберите выноску текущей версии.",
                         )
                     reference = {"region": region, "version": version}
+                    if (
+                        run
+                        and isinstance(evidence, dict)
+                        and region in evidence
+                    ):
+                        reference["variant"] = variant
             db.execute(
                 """UPDATE work SET status=?, assignee=?, approved_version=?, version=?,
                    revision=revision+1, updated_at=? WHERE id=?""",

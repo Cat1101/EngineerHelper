@@ -351,3 +351,86 @@ class WorkApiTest(unittest.TestCase):
             self.assertEqual(
                 self.change(self.engineer, work, "analyze").status_code, 403
             )
+
+    def test_shared_process_preserves_variant_changes_and_review_reference(
+        self,
+    ):
+        original = b"%PDF-test"
+        variant = {"id": "variant-a", "name": "Исполнение А"}
+        preview = self.server.preview(self.image, "image/png", 1)
+        preview.update({**snapshot(), "process_variants": [variant]})
+        with patch.object(
+            self.server, "preview", side_effect=lambda *_: preview.copy()
+        ):
+            response = self.request(
+                self.engineer,
+                "POST",
+                "/api/work",
+                data={"title": "Деталь с исполнениями"},
+                files={"file": ("drawing.pdf", original, "application/pdf")},
+            )
+            self.assertEqual(response.status_code, 201, response.text)
+            work = response.json()["work"]
+            self.assertEqual(
+                self.open(self.engineer, work, "/variants").json()["variants"],
+                [variant],
+            )
+            self.assertEqual(
+                self.open(self.other, work, "/variants").status_code, 403
+            )
+        changes = {
+            "sha256": sha256(original).hexdigest(),
+            "page": 1,
+            "records": [],
+            "removed": [],
+            "variant": variant["id"],
+        }
+        with patch.object(
+            self.server, "process_draft", return_value={"variant": variant}
+        ) as build:
+            rejected = self.change(
+                self.engineer,
+                work,
+                "process",
+                variant=variant["id"],
+                changes={**changes, "page": 2},
+            )
+            self.assertEqual(rejected.status_code, 400)
+            result = self.change(
+                self.engineer,
+                work,
+                "process",
+                variant=variant["id"],
+                changes=changes,
+            )
+            self.assertEqual(result.status_code, 200, result.text)
+            build.assert_called_once_with(original, 1, variant["id"], changes)
+
+        draft = {
+            **snapshot(),
+            "process_variants": [variant],
+            "process_variant": variant["id"],
+            "process_runs": {
+                variant["id"]: {
+                    "draft": {"evidence": {"sheet1": {"box": [0, 0, 10, 10]}}}
+                }
+            },
+        }
+        work = self.changed(self.engineer, work, "save", snapshot=draft)
+        work = self.changed(self.engineer, work, "submit")
+        work = self.changed(
+            self.senior,
+            work,
+            "return",
+            comment="Уточните зону",
+            region="sheet1",
+            variant=variant["id"],
+        )
+        reopened = self.open(self.engineer, work, "?version=2").json()
+        self.assertEqual(
+            reopened["snapshot"]["process_runs"], draft["process_runs"]
+        )
+        self.assertEqual(
+            reopened["history"][0]["reference"],
+            {"version": 2, "region": "sheet1", "variant": variant["id"]},
+        )

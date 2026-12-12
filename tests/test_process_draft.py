@@ -9,10 +9,72 @@ from engineer_helper.process_draft import (
     normalize_plan,
     require_nitrided_layer_review,
     source_selections,
+    validate_variant_plan,
 )
 
 
 class ProcessDraftTest(unittest.TestCase):
+    def test_rejects_transferred_deviations_and_unsupported_hole_purpose(self):
+        actions = [
+            "Проверить ⌀23,5H6 (+0,013).",
+            "Проверить ⌀6,3 (+0,013).",
+            "Довести ⌀23,5H6(+0,013/-0,002).",
+            "Сверлить центральное отверстие ⌀38,6.",
+            "Сверлить ⌀6,3 под резьбу M5.",
+            "Нарезать наружную резьбу M48×1,5-6g на ступени ⌀45h8.",
+        ]
+        operations = [
+            {"number": str(i), "action": text, "checks": [], "searches": []}
+            for i, text in enumerate(actions)
+        ]
+        validate_variant_plan(
+            operations,
+            [],
+            None,
+            {},
+            "⌀23,5Н6(+0,013)\n⌀6,3\n⌀38,6\nM5-6Н\nM48х1,5-6g\n⌀45h8",
+        )
+        self.assertNotIn("hold", operations[0])
+        for item in operations[1:]:
+            self.assertIn("hold", item)
+
+    def test_confirmed_hole_role_controls_drill_selection(self):
+        evidence = {"pdf1": {"status": "extracted", "label": "⌀12"}}
+        for confirmed in (False, True):
+            operation = {
+                "kind": "drilling",
+                "number": "005",
+                "action": "Сверлить отверстие ⌀12.",
+                "checks": [],
+                "searches": [("search_warehouse", "сверло 12", None)],
+            }
+            if confirmed:
+                evidence["pdf1"].update(
+                    source="engineer", kind="hole_diameter"
+                )
+            validate_variant_plan([operation], [], None, evidence)
+            self.assertEqual("hold" not in operation, confirmed)
+            self.assertEqual(bool(operation["searches"]), confirmed)
+
+    def test_numeric_claims_on_an_unprofiled_page(self):
+        actions = [
+            "Шлицы 40×h8×2×9g.",
+            "Шлицы 4,0×h8×2×9g.",
+            "Нарезать М18×2,5.",
+            "Расточить до Ø92.",
+            "Длина 92 мм.",
+        ]
+        operations = [
+            {"number": str(i), "action": text, "checks": [], "searches": []}
+            for i, text in enumerate(actions)
+        ]
+        validate_variant_plan(
+            operations, [], None, {}, "40xh8x2x9g\nM18х1,5-6Н\n⌀9,2"
+        )
+        self.assertNotIn("hold", operations[0])
+        for item in operations[1:]:
+            self.assertIn("hold", item)
+
     def setUp(self):
         self.evidence = {
             "pdf8": {"label": "M18×1,5-6Н", "status": "extracted"},
@@ -125,6 +187,88 @@ class ProcessDraftTest(unittest.TestCase):
         self.assertEqual(operations[0]["machines"], ["005/S1"])
         self.assertEqual(operations[0]["tools"], ["005/S2"])
 
+    def test_single_run_links_decisions_audit_and_catalog_sources(self):
+        documents = Mock()
+        documents.search.return_value = [
+            {"text": "Участок А · станок", "document": "a.pdf", "page": 3},
+            {"text": "Участок Б · станок", "document": "a.pdf", "page": 4},
+        ]
+        decision = {"issue": "Группа", "note": "Сверять отдельно"}
+        self.plan["operations"][0]["surface_ids"] = ["S01"]
+        replies = [
+            {
+                "observations": [{"text": "Размер", "drawing_refs": ["pdf8"]}],
+                "surfaces": [
+                    {
+                        "name": "Резьба",
+                        "dimension_refs": ["pdf8"],
+                        "requirement_refs": ["sheet1"],
+                        "nitriding_refs": ["sheet1", "unknown"],
+                    }
+                ],
+            },
+            self.plan,
+            {
+                "findings": [
+                    {
+                        "kind": "conflict",
+                        "title": "Сверить шаг",
+                        "impact": "Уточнить выбор метчика",
+                        "surface_ids": ["S01"],
+                        "operation_numbers": ["005"],
+                        "drawing_refs": ["pdf8", "pdf9"],
+                    }
+                ]
+            },
+            {
+                "selections": {
+                    "005": {
+                        "machines": ["005/S1"],
+                        "alternatives": ["005/S2"],
+                        "shop": "Участок А",
+                    }
+                }
+            },
+        ]
+        client = Mock(model="qwen")
+        client.complete.side_effect = [
+            {"content": json.dumps(answer)} for answer in replies
+        ]
+        with patch(
+            "engineer_helper.process_draft.sheet_inputs",
+            return_value=(
+                self.evidence,
+                {"stage": "plan", "sheet_text": ""},
+                [],
+            ),
+        ):
+            result = build_process_draft(
+                Path("drawing.png"),
+                {},
+                1,
+                documents,
+                Catalog(),
+                client=client,
+                changes={"decisions": [decision], "variant": ""},
+            )
+        tasks = [
+            json.loads(call.args[0][1]["content"])
+            for call in client.complete.call_args_list
+        ]
+        self.assertEqual(
+            [task["stage"] for task in tasks],
+            ["observe", "plan", "audit", "select"],
+        )
+        for task in tasks[:3]:
+            self.assertEqual(task["engineer_decisions"], [decision])
+        self.assertEqual(result["audit_status"], "reviewed")
+        self.assertEqual(result["surfaces"][0]["nitriding_refs"], ["sheet1"])
+        self.assertIn("азотирование", result["findings"][0]["title"])
+        self.assertIn("pdf9", result["evidence"])
+        assessment = result["operations"][0]["feasibility"]
+        self.assertEqual(assessment["shop"], "Участок А")
+        self.assertEqual(assessment["alternatives"], ["005/S2"])
+
     def test_keeps_generated_operations_and_local_sources_if_selection_fails(
         self,
     ):
@@ -141,6 +285,7 @@ class ProcessDraftTest(unittest.TestCase):
         client.complete.side_effect = [
             {"content": json.dumps(visual)},
             {"content": json.dumps(self.plan)},
+            RuntimeError("audit unavailable"),
             RuntimeError("network"),
         ]
         with patch(
@@ -156,5 +301,6 @@ class ProcessDraftTest(unittest.TestCase):
             )
         self.assertEqual(result["status"], "draft")
         self.assertTrue(result["warning"])
+        self.assertEqual(result["audit_status"], "unavailable")
         self.assertEqual(result["operations"][0]["sources"][0]["id"], "005/S1")
         self.assertEqual(result["operations"][0]["machines"], [])
