@@ -1,0 +1,525 @@
+"""Generate self-contained HTML and the comparison sheet from saved runs."""
+
+import json
+from html import escape
+from pathlib import Path
+
+from .time_acceptance import compare
+
+STYLE = """
+body {max-width:1280px;margin:2em auto;padding:0 3vw;color:#173633;background:#f8faf9;
+font:15px/1.48 system-ui,sans-serif}
+h1,h2,h3 {line-height:1.2;color:#07534c;break-after:avoid}
+h2 {border-top:1px solid #b5d4ce;padding-top:1em;margin-top:1.6em}
+a {color:#075b54} p,li {max-width:98ch} summary {cursor:pointer;font-weight:650}
+details {border:1px solid #d2e2de;margin:.5em 0;padding:.85em;background:white;border-radius:8px}
+.scroll {overflow:auto} table {width:100%;border-collapse:collapse;font-size:.88em;background:white}
+td,th {border-bottom:1px solid #cfe0da;padding:7px;text-align:left;vertical-align:top}
+th {background:#dceee9} td {font-variant-numeric:tabular-nums;max-width:33em;overflow-wrap:anywhere}
+tr {break-inside:avoid} .flag {padding:.8em;border-left:4px solid #a56512;background:#fff2dc}
+small {color:#4b6a65} @media print {body{margin:0;padding:0;font-size:10pt}.scroll{overflow:visible}
+table{font-size:8pt} details{border:0} details::details-content{content-visibility:visible}}
+"""
+COLUMNS = [
+    "Деталь",
+    "Серия",
+    "Припуски",
+    "Режимы",
+    "Тшт и Тпз",
+    "По источникам",
+    "Тшт¹",
+    "Тпз¹",
+    "Тшт-к¹",
+    "Запросы",
+    "Секунды",
+    "Стоимость²",
+]
+STATUS = {
+    "estimate": "Оценка",
+    "incomplete": "Не подтверждено",
+    "calculated": "По источникам",
+}
+
+
+def text(value):
+    if value is None or value == "":
+        return "—"
+    if isinstance(value, float):
+        value = f"{value:.5f}".rstrip("0").rstrip(".").replace(".", ",")
+    return escape(str(value))
+
+
+def table(headers, rows):
+    heading = "".join(f"<th>{text(header)}</th>" for header in headers)
+    body = []
+    for row in rows:
+        cells = "".join(f"<td>{text(value)}</td>" for value in row)
+        body.append(f"<tr>{cells}</tr>")
+    return (
+        f'<div class="scroll"><table><thead><tr>{heading}</tr></thead>'
+        f"<tbody>{''.join(body)}</tbody></table></div>"
+    )
+
+
+def listing(lines):
+    return (
+        "<ul>"
+        + "".join(f"<li>{text(item)}</li>" for item in lines if item)
+        + "</ul>"
+    )
+
+
+def details(title, content):
+    return f"<details><summary>{text(title)}</summary>{content}</details>"
+
+
+def page(path, title, body):
+    path.write_text(
+        '<!doctype html><html lang="ru"><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>{text(title)}</title><style>{STYLE}</style><body>"
+        "<small>EngineerHelper · Мелкосерийное производство · Загрузка 0,75</small>"
+        f"<h1>{text(title)}</h1>{body}</body></html>",
+        encoding="utf-8",
+    )
+
+
+def overview(title, index, trial):
+    meta = trial["meta"]
+    standard = trial.get("standard")
+    values = [title, index]
+    if standard:
+        for key in ("allowances", "modes", "times"):
+            metric = standard["coverage"][key]
+            values.append(f"{metric['complete']}/{metric['total']}")
+        values.append(standard["source_count"])
+        values.extend(
+            standard["totals"][key] for key in ("piece", "setup", "unit")
+        )
+    else:
+        values.extend(["Сбой", None, None, None, None, None, None])
+    values.extend(meta.get(key) for key in ("requests", "seconds", "cost"))
+    return values
+
+
+def sources(operation):
+    items = []
+    for row in operation["sources"]:
+        if row["id"] not in operation["machines"] + operation["tools"]:
+            continue
+        ref = row.get("source", row)
+        items.append(
+            [
+                row["id"],
+                row.get("name") or row.get("text"),
+                ref["document"],
+                ref.get("page") or ref.get("sheet"),
+                ref.get("row"),
+                ref.get("date"),
+            ]
+        )
+    if not items:
+        return "<p>Кандидаты из каталогов не назначены.</p>"
+    return table(
+        ["ID", "Позиция", "Документ", "Страница / лист", "Строка", "Дата"],
+        items,
+    )
+
+
+def metrics(items):
+    return table(
+        ["Показатель", "Значение", "Ед.", "Расчёт"],
+        (
+            [item[key] for key in ("name", "value", "unit", "formula")]
+            for item in items
+        ),
+    )
+
+
+def transition_details(step, result):
+    resource = step.get("resource", {})
+    fields = {
+        "before": "До, мм",
+        "after": "После, мм",
+        "diameter": "D, мм",
+        "passes": "Ходы",
+        "count": "Повторы",
+        "length": "Зона, мм",
+        "approach": "Подвод, мм",
+        "overrun": "Перебег, мм",
+        "speed": "V, м/мин",
+        "feed": "Подача",
+        "teeth": "Зубья",
+        "minutes": "На приём, мин",
+        "load": "Загрузка, шт.",
+        "cycle": "Цикл, мин",
+    }
+    unit = {"milling": "мм/зуб", "grinding": "мм/мин", "splines": "мм/мин"}
+    fields["feed"] += ", " + unit.get(step["method"], "мм/об")
+    values = [
+        f"{title} · {step[key]}"
+        for key, title in fields.items()
+        if step.get(key) is not None
+    ]
+    resource_note = {
+        "purchase": "Проверить закупку",
+        "cooperation": "Кооперация",
+    }
+    return (
+        f"<p>{text(' / '.join(values))}</p>"
+        + metrics(result["metrics"])
+        + listing(
+            [
+                result["reference"],
+                *result["missing"],
+                *step.get("issues", []),
+                resource.get("tool_id")
+                or resource_note.get(resource.get("status")),
+                resource.get("basis"),
+            ]
+        )
+        + listing(
+            f"{key} · {reason}"
+            for key, reason in resource.get("rejected", {}).items()
+        )
+    )
+
+
+def operation_details(op, row):
+    body = listing(
+        [op["action"], *op["checks"], *row["missing"], *row["warnings"]]
+    )
+    body += sources(op)
+    feasibility = op.get("feasibility", {})
+    body += listing(
+        feasibility.get(key) for key in ("shop", "tooling", "limits")
+    )
+    calc = op.get("calculation")
+    if calc:
+        data = calc["fields"]
+        body += metrics(calc["summary"]) + listing(
+            [calc["method"], data["batch_reference"], data["piece_reference"]]
+        )
+        body += table(
+            ["Тв, мин", "Тобс, мин", "Тотд, мин", "Суммарно, %"],
+            [
+                [
+                    data.get(key)
+                    for key in (
+                        "auxiliary",
+                        "service",
+                        "rest",
+                        "service_rest_percent",
+                    )
+                ]
+            ],
+        )
+        for i, setup in enumerate(data["setups"]):
+            title = op["setups"][i]
+            body += f"<h4>Установ {i + 1} · {text(title['name'])}</h4>"
+            body += f"<p>Подготовка {text(setup['prepare'])} мин · завершение {text(setup['finish'])} мин · {text(setup['setup_reference'])}</p>"
+            for j, step in enumerate(setup["transitions"]):
+                body += f"<strong>{i + 1}.{j + 1} · {text(title['transitions'][j])}</strong>"
+                body += transition_details(
+                    step, calc["setups"][i]["transitions"][j]
+                )
+    return details(
+        f"{op['number']} · {op['title']} · {STATUS[row['status']]}", body
+    )
+
+
+def summary_rows(standard):
+    for row in standard["rows"]:
+        yield [
+            row["number"],
+            row["title"],
+            ", ".join(row["machines"]),
+            ", ".join(row["tools"]),
+            row["piece"],
+            row["setup"],
+            row["batch_size"],
+            row["batch"],
+            row["unit"],
+            STATUS[row["status"]],
+        ]
+    totals = standard["totals"]
+    yield [
+        "Σ",
+        "Частичная сумма" if standard["partial"] else "Итого",
+        "",
+        "",
+        totals["piece"],
+        totals["setup"],
+        standard["batch_size"],
+        totals["batch"],
+        totals["unit"],
+        "Оценка" if standard["estimate"] else "См. ограничения",
+    ]
+
+
+def route(trial, index):
+    directory = Path(trial["path"])
+    body = f'<h2 id="run-{index}">Прогон {index}</h2>'
+    body += f'<a href="{directory.as_uri()}">Архив запросов и ответов</a>'
+    if "draft" not in trial:
+        return body + listing([trial["meta"].get("error") or "Нет результата"])
+    draft, standard = trial["draft"], trial["standard"]
+    body += f"<p>{text((draft.get('variant') or {}).get('description'))}</p>"
+    body += f"<p>{text(draft['blank'])}</p>"
+    stock = draft.get("stock", {})
+    limit = stock.get("capability", {})
+    body += listing(
+        [
+            stock.get("material"),
+            stock.get("dimensions"),
+            stock.get("tolerance"),
+            stock.get("basis"),
+            stock.get("mass_basis"),
+        ]
+    )
+    body += table(
+        ["До обработки, кг", "Готовая деталь, кг", "Диапазон", "Источник"],
+        [
+            [
+                stock.get("mass_kg"),
+                stock.get("finished_kg"),
+                {
+                    True: "В пределах",
+                    False: "Вне пределов",
+                    None: "Не подтверждено",
+                }[stock.get("within_limits")],
+                f"{limit.get('document', '—')} · с. {limit.get('page', '—')} · {limit.get('text', '')}",
+            ]
+        ],
+    )
+    body += details(
+        "Предварительный маршрут",
+        listing(
+            f"{op['number']} · {op['title']} · {op['action']}"
+            for op in draft.get("preliminary", [])
+        ),
+    )
+    body += "<h3>Маршрут после подбора ресурсов · минуты</h3>"
+    body += table(
+        [
+            "№",
+            "Операция",
+            "Оборудование",
+            "Инструмент",
+            "Тшт",
+            "Тпз",
+            "N",
+            "Партия",
+            "Тшт-к",
+            "Статус",
+        ],
+        summary_rows(standard),
+    )
+    body += f'<p class="flag">Исключены из суммы · {text(", ".join(standard["excluded"]))}</p>'
+    body += listing(standard["issues"])
+    body += "<h3>Независимая сверка</h3>" + listing(
+        trial["evaluation"]["open"]
+    )
+    body += details(
+        "Проверенные привязки",
+        listing(
+            f"{key} · {value}"
+            for key, value in trial["evaluation"]["matched"].items()
+        ),
+    )
+    body += details(
+        "Замечания по листу и противоречия",
+        listing(
+            [
+                *draft["checks"],
+                *(
+                    item["title"] + " · " + item["impact"]
+                    for item in draft["findings"]
+                ),
+            ]
+        ),
+    )
+    rows = []
+    for surface in draft["surfaces"]:
+        labels = [
+            draft["evidence"][key]["label"]
+            for key in surface["dimension_refs"]
+        ]
+        reason = standard["coverage"]["allowances"]["gaps"].get(surface["id"])
+        rows.append(
+            [
+                surface["id"],
+                surface["name"],
+                " / ".join(labels),
+                " / ".join(surface["dimension_refs"]),
+                ", ".join(surface["operation_numbers"]),
+                reason or surface.get("exclusion") or "Есть расчёт",
+            ]
+        )
+    body += details(
+        "Карта поверхностей и цепочки",
+        table(
+            [
+                "ID",
+                "Поверхность",
+                "Размеры",
+                "Области",
+                "Операции",
+                "Припуски",
+            ],
+            rows,
+        ),
+    )
+    for op, row in zip(draft["operations"], standard["rows"]):
+        body += operation_details(op, row)
+    return body
+
+
+def variation(runs):
+    differences = compare(runs)
+    body = "<h3>Различия между запусками</h3>"
+    body += "<p>Для каждой строки показано число появлений по успешным запускам в порядке серий. Причина каждого несовпадения открыта. Требуется сверить привязку, состав переходов и выбор кандидатов с источником.</p>"
+    for title, items in differences.items():
+        rows = [
+            [key, " / ".join(map(str, counts))]
+            for key, counts in items.items()
+        ]
+        body += details(
+            f"{title} · {len(items)} расхождений",
+            table(["Признак", "Число появлений"], rows),
+        )
+    body += "<p>Частичные суммы относятся к разным наборам операций. Для сравнения времени ниже приведены Тшт рассчитанных строк одного вида и одной группы выносок. Прочерк означает отсутствие сопоставимого расчёта.</p>"
+    series = {}
+    for index, trial in enumerate(runs):
+        if not trial.get("draft"):
+            continue
+        draft = trial["draft"]
+        surfaces = {
+            row["id"]: row["dimension_refs"] for row in draft["surfaces"]
+        }
+        for op, row in zip(draft["operations"], trial["standard"]["rows"]):
+            if row["status"] == "incomplete":
+                continue
+            refs = sorted(
+                {
+                    key
+                    for identity in op["surface_ids"]
+                    for key in surfaces[identity]
+                }
+            )
+            key = row["title"] + " · " + ", ".join(refs)
+            times = series.setdefault(key, [None] * len(runs))
+            times[index] = (times[index] or 0) + row["piece"]
+    if not series:
+        return body + "<p>Нет рассчитанных строк для оценки разброса.</p>"
+    rows = []
+    for key, times in series.items():
+        values = [value for value in times if value is not None]
+        spread = max(values) - min(values) if len(values) > 1 else None
+        rows.append([key, *times, spread])
+    labels = [f"№ {i + 1}" for i in range(len(runs))]
+    return body + table(["Группа", *labels, "Размах, мин"], rows)
+
+
+def labor_rows(parts, criteria):
+    for index, runs in parts.items():
+        for number, trial in enumerate(runs, 1):
+            times = trial["durations"]
+            local = trial["meta"].get("local_seconds", {})
+            yield [
+                criteria[index]["title"],
+                number,
+                times.get("observe"),
+                local.get("search"),
+                local.get("find_inventory"),
+                times.get("select"),
+                times.get("plan"),
+                times.get("estimate"),
+                times.get("audit"),
+                trial["meta"].get("seconds"),
+            ]
+
+
+def write_reports(root, parts, criteria, baseline=()):
+    root.mkdir(exist_ok=True, parents=True)
+    links = []
+    all_rows = []
+    note = (
+        '<p class="flag">Автономные результаты. Согласования технолога нет. '
+        "Оценка при N = 10 основана на допущении. Показатели неполных операций исключены из суммы.</p>"
+        "<p>¹ В минутах по включённым операциям. Это частичные суммы при пропусках. "
+        "² Стоимость по usage.cost API. Прочерк означает нехватку данных.</p>"
+    )
+    for index, runs in parts.items():
+        title = criteria[index]["title"]
+        manifest = runs[0]["manifest"]
+        rows = [overview(title, i, run) for i, run in enumerate(runs, 1)]
+        all_rows.extend(rows)
+        report = note + table(COLUMNS, rows)
+        report += f"<p>{text(manifest['model'])} · температура {text(manifest['temperature'])} · {text(manifest['version'][:10])}</p>"
+        report += variation(runs)
+        report += "".join(route(run, i) for i, run in enumerate(runs, 1))
+        file = f"part-{index + 1}.html"
+        links.append(f'<a href="{file}">{text(title)}</a>')
+        page(root / file, title, report)
+    summary = note + "<p>" + " &nbsp; · &nbsp; ".join(links) + "</p>"
+    summary += table(COLUMNS, all_rows)
+    if len(parts) != len(criteria) or any(
+        len(runs) != 3 for runs in parts.values()
+    ):
+        summary += '<p class="flag">Серия не соответствует требованию трёх запусков каждого листа.</p>'
+    previous = [
+        overview(
+            item["meta"]["drawing"], item["manifest"]["version"][:7], item
+        )
+        for item in baseline
+    ]
+    if previous:
+        summary += "<h2>До изменения алгоритма</h2>" + table(COLUMNS, previous)
+        summary += listing(item["meta"].get("error") for item in baseline)
+    summary += "<h2>Продолжительность этапов, с</h2>"
+    summary += "<p>Время запросов Qwen и локальных поисков. Общее время также включает подготовку PDF и вычисления. Поиск кандидатов измерен отдельно от их совместной оценки. Аудит выполняется до выбора ресурсов. Это машинное время. Для оценки экономии нужен независимый ручной хронометраж технолога на тех же листах.</p>"
+    summary += table(
+        [
+            "Деталь",
+            "Серия",
+            "Чтение",
+            "Станки",
+            "Склад",
+            "Подбор",
+            "Маршрут",
+            "Нормирование",
+            "Аудит",
+            "Всего",
+        ],
+        labor_rows(parts, criteria),
+    )
+    page(root / "index.html", "Приёмка нормирования", summary)
+    (root / "summary.json").write_text(
+        json.dumps(
+            {
+                "columns": COLUMNS,
+                "baseline": previous,
+                "runs": all_rows,
+                "seconds": list(labor_rows(parts, criteria)),
+                "parts": [
+                    {
+                        "title": criteria[index]["title"],
+                        "differences": compare(runs),
+                        "results": [
+                            {
+                                key: value
+                                for key, value in run.items()
+                                if key != "draft"
+                            }
+                            for run in runs
+                        ],
+                    }
+                    for index, runs in parts.items()
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )

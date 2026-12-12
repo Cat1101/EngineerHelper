@@ -1,0 +1,287 @@
+"""Post-run evaluation only. Never imported by the production planner."""
+
+import argparse
+import json
+import re
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from .route_totals import summarize
+from .thread_labels import normalize_thread_text
+from .time_coverage import CUTTING, input_steps
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def normalize(text):
+    text = normalize_thread_text(text).replace("ø", "⌀").replace("∅", "⌀")
+    return re.sub(r"\s+|(?<=отв)\.", "", text)
+
+
+def callouts(draft):
+    evidence = draft.get("evidence", {})
+    return {
+        key: evidence[key]["label"]
+        for surface in draft.get("surfaces", [])
+        for key in surface["dimension_refs"]
+    }
+
+
+def label_matches(expected, text):
+    token = normalize(expected)
+    suffix = r"(?![\d.])" if token[-1].isdigit() else ""
+    return bool(re.search(re.escape(token) + suffix, normalize(text)))
+
+
+def evaluate(draft, spec):
+    labels = callouts(draft)
+    unused = dict(sorted(labels.items()))
+    gaps = []
+    matches = {}
+    for value in spec.get("labels", []):
+        match = next(
+            (
+                key
+                for key, text in unused.items()
+                if label_matches(value, text)
+            ),
+            None,
+        )
+        if match:
+            matches[match] = unused.pop(match)
+        else:
+            gaps.append(f"Нет отдельной привязки {value}")
+    operations = draft["operations"]
+    for key, label in matches.items():
+        ids = {
+            surface["id"]
+            for surface in draft["surfaces"]
+            if key in surface["dimension_refs"]
+        }
+        linked = [
+            op for op in operations if ids.intersection(op["surface_ids"])
+        ]
+        if "x9g" in normalize(label):
+            applicable = {"splines"}
+        elif re.search(r"m\d", normalize(label)):
+            applicable = {"threading"}
+        else:
+            applicable = CUTTING
+        if not any(
+            op["kind"] in applicable and not op.get("hold") for op in linked
+        ):
+            gaps.append(
+                f"{key} · {label} · нет свободного от ограничений перехода"
+            )
+        if not any(op["kind"] == "inspection" for op in linked):
+            gaps.append(f"{key} · {label} · нет привязки контроля")
+        if "k6" in label or "h8" in label and "x9g" not in label:
+            sequence = [op["kind"] for op in linked if op["kind"] in CUTTING]
+            if not sequence or sequence[0] != "turning":
+                gaps.append(f"{key} · проверить порядок обработки ступени")
+    actions = " ".join(op["action"] for op in operations)
+    variant = draft.get("variant") or {}
+    if spec.get("variant") and variant.get("name") != spec["variant"]:
+        gaps.append("Другое исполнение")
+    for value in spec.get("absent", []):
+        if normalize(value) in normalize(
+            actions + " " + " ".join(labels.values())
+        ):
+            gaps.append(f"Проверить чужое исполнение · {value}")
+    for value in spec.get("process", []):
+        if normalize(value) not in normalize(actions):
+            gaps.append(f"Нет явного действия · {value}")
+    stock = draft.get("stock", {})
+    if normalize(spec.get("material", "")) not in normalize(
+        stock.get("material", draft.get("blank", ""))
+    ):
+        gaps.append("Не подтверждён основной материал")
+    if spec.get("casting") and (
+        stock.get("form") != "casting"
+        or stock.get("within_limits") is not True
+    ):
+        gaps.append(
+            "Не подтверждена масса исходной отливки в пределах участка"
+        )
+    if spec.get("tap") and not any(
+        [
+            item.get("thread", {}).get(key)
+            for key in ("diameter_mm", "pitch_mm")
+        ]
+        == spec["tap"]
+        for op in operations
+        if op["kind"] == "threading"
+        for _, step, _ in input_steps(op.get("calculation", {}))
+        if any(
+            label_matches(value, labels.get(step.get("drawing_ref"), ""))
+            for value in spec.get("labels", [])
+            if normalize(value).startswith("m" + str(spec["tap"][0]) + "x")
+        )
+        for item in op["sources"]
+        if item["id"] == step.get("resource", {}).get("tool_id")
+    ):
+        gaps.append("Не назначен метчик с подтверждённым диаметром и шагом")
+    if spec.get("spheres") and not any(
+        re.search(r"(?:8|восьм)\S*\s*сфер", op["action"].casefold())
+        and len(
+            {
+                key
+                for surface in draft["surfaces"]
+                if surface["id"] in op["surface_ids"]
+                for key in surface["dimension_refs"]
+                if "сфер" in labels[key].casefold()
+            }
+        )
+        >= 2
+        for op in operations
+    ):
+        gaps.append(
+            "Проверить связь обеих выносок сфер с требованием о восьми"
+        )
+    return {"matched": matches, "open": gaps}
+
+
+def signatures(draft):
+    surfaces = {
+        row["id"]: ",".join(sorted(row["dimension_refs"]))
+        for row in draft["surfaces"]
+    }
+    signatures = {
+        "Выноски": sorted(
+            f"{key} · {value}" for key, value in callouts(draft).items()
+        ),
+        "Переходы": [],
+        "Ресурсы": [],
+        "Порядок": [],
+    }
+    for op in draft["operations"]:
+        kind = op["kind"]
+        signatures["Порядок"].append(f"{op['number']} · {kind}")
+        for setup in op.get("work", []):
+            for step in setup:
+                signatures["Переходы"].append(
+                    f"{kind} · {step['drawing_ref']} × {step.get('count') or 1}"
+                )
+        if not op.get("work"):
+            ids = sorted(surfaces[key] for key in op["surface_ids"])
+            signatures["Переходы"].append(f"{kind} · {' / '.join(ids)}")
+        for item in op["sources"]:
+            if item["id"] not in op["machines"] + op["tools"]:
+                continue
+            location = item.get("source", item)
+            key = location.get("row") or location.get("page")
+            name = item.get("name") or item.get("text")
+            signatures["Ресурсы"].append(
+                f"{kind} · {location['document']} · {key} · {name}"
+            )
+    return signatures
+
+
+def compare(runs):
+    valid = [item for item in runs if item.get("draft")]
+    if not valid:
+        return {}
+    result = {}
+    for title in valid[0]["signatures"]:
+        series = [Counter(item["signatures"][title]) for item in valid]
+        keys = sorted(set().union(*series))
+        result[title] = {
+            key: [row[key] for row in series]
+            for key in keys
+            if len({row[key] for row in series}) > 1
+        }
+    return result
+
+
+def durations(directory):
+    elapsed = defaultdict(float)
+    if not (directory / "calls.json").is_file():
+        return {}
+    for call in read(directory / "calls.json"):
+        request = read(directory / (call["id"] + ".request.json"))
+        content = request["messages"][-1]["content"]
+        if isinstance(content, list):
+            content = content[0]["text"]
+        stage = json.loads(content)["stage"]
+        elapsed[stage] += call["seconds"]
+    return dict(elapsed)
+
+
+def collect(directory, spec):
+    meta = read(directory / "run.json")
+    record = {
+        "meta": meta,
+        "manifest": read(directory.parent / "manifest.json"),
+        "durations": durations(directory),
+        "path": str(directory.resolve()),
+    }
+    if not (directory / "draft.json").is_file():
+        return record
+    draft = read(directory / "draft.json")
+    record.update(
+        draft=draft,
+        evaluation=evaluate(draft, spec),
+        signatures=signatures(draft),
+        standard=draft.get("standard") or summarize(draft),
+    )
+    return record
+
+
+def bundle(roots, criteria):
+    parts = defaultdict(list)
+    for root in roots:
+        for directory in sorted(root.glob("part-*-run-*")):
+            index = int(directory.name.split("-")[1]) - 1
+            if index >= len(criteria):
+                raise ValueError("Нет перечня для этого листа")
+            parts[index].append(collect(directory, criteria[index]))
+    for index, runs in parts.items():
+        if len({item["path"] for item in runs}) != len(runs):
+            raise ValueError("Повторная ссылка на один запуск")
+        if any("seconds" not in item["meta"] for item in runs):
+            raise ValueError("В серии есть незавершённый запуск")
+        settings = {
+            (
+                row["meta"]["drawing"],
+                row["meta"]["variant"],
+                row["manifest"]["version"],
+                row["manifest"]["model"],
+                row["manifest"]["temperature"],
+                row["manifest"]["reasoning_override"],
+                tuple(sorted(row["manifest"]["sha256"].items())),
+            )
+            for row in runs
+        }
+        if len(settings) != 1:
+            raise ValueError(f"Разные настройки серии {index + 1}")
+    return parts
+
+
+def main():
+    from .time_report import write_reports
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--criteria", type=Path, required=True)
+    parser.add_argument("--baseline", type=Path, action="append", default=[])
+    parser.add_argument("roots", type=Path, nargs="+")
+    args = parser.parse_args()
+    criteria = read(args.criteria)
+    parts = bundle(args.roots, criteria)
+    baseline = []
+    for root in args.baseline:
+        for directory in sorted(root.glob("part-*-run-*")):
+            meta = read(directory / "run.json")
+            index = next(
+                key
+                for key, group in parts.items()
+                if group[0]["meta"]["drawing"] == meta["drawing"]
+            )
+            baseline.append(collect(directory, criteria[index]))
+    write_reports(args.out, parts, criteria, baseline)
+
+
+if __name__ == "__main__":
+    main()

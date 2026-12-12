@@ -1,0 +1,33 @@
+import unittest
+
+from engineer_helper.time_acceptance import compare, evaluate, label_matches
+
+
+class AcceptanceTest(unittest.TestCase):
+    def test_exact_diameter_and_distinct_callouts(self):
+        self.assertFalse(label_matches("⌀10", "⌀100"))
+        self.assertFalse(label_matches("⌀10", "⌀10,2"))
+        self.assertTrue(label_matches("М18×1,5", "2 отв. M18х1,5-6Н"))
+        draft = {
+            "surfaces": [{"id": "S01", "dimension_refs": ["a", "a"]}],
+            "operations": [
+                {
+                    "action": "Контроль шлицев",
+                    "kind": "inspection",
+                    "surface_ids": ["S01"],
+                }
+            ],
+            "evidence": {"a": {"label": "7 отв. M5-6Н"}},
+        }
+        check = evaluate(draft, {"labels": ["7 отв. М5"] * 2})
+        self.assertIn("Нет отдельной привязки", str(check["open"]))
+        self.assertIn("перехода", str(check["open"]))
+
+    def test_missing_and_repeated_elements_differ(self):
+        runs = [
+            {"draft": {"status": "draft"}, "signatures": {"Выноски": labels}}
+            for labels in [["a", "b"], ["b", "b"], ["a", "b"]]
+        ]
+        self.assertEqual(
+            compare(runs)["Выноски"], {"a": [1, 0, 1], "b": [1, 2, 1]}
+        )
