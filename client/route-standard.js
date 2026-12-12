@@ -1,0 +1,183 @@
+import { button, element } from "./process-editor.js";
+
+const format = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 5 });
+const statusNames = { calculated: "По источникам", incomplete: "Не подтверждено", estimate: "Оценка" };
+const measures = ["piece", "setup", "batch_size", "batch", "unit"];
+const captions = ["Операция", "Станок", "Инструмент", "Тшт", "Тпз", "N", "Партия", "Тшт-к", "Статус"];
+
+function number(value) {
+  return value == null || value === "" ? "—" : format.format(Number(String(value).replace(",", ".")));
+}
+
+function location(source) {
+  return [source.document, source.page && "с. " + source.page,
+    source.table && "табл. " + source.table, source.sheet, source.row && "строка " + source.row,
+    source.date].filter(Boolean).join(" · ");
+}
+
+export function evidenceLines(op) {
+  const sources = op.sources.filter(item => op.machines.includes(item.id) || op.tools.includes(item.id));
+  const result = sources.map(item => [item.id, item.name || item.text, location(item.source || item)].join(" · "));
+  const fields = op.calculation?.fields;
+  for (const norm of fields?.norms || []) {
+    result.push([location(norm), number(norm.value) + " " + norm.unit, norm.fixture,
+      norm.capacity && number(norm.capacity) + " мм", norm.tool_count && norm.tool_count + " инстр."].filter(Boolean).join(" · "));
+  }
+  for (const [i, setup] of (fields?.setups || []).entries()) {
+    for (const [j, step] of setup.transitions.entries()) {
+      const prefix = [i + 1, j + 1].join(".") + " · ";
+      const resource = step.resource;
+      if (resource) {
+        const name = resource.tool_id || (resource.status === "cooperation" ? "Кооперация" : "Проверить закупку");
+        result.push(prefix + [name, resource.basis].filter(Boolean).join(" · "));
+        for (const [id, reason] of Object.entries(resource.rejected || {})) {
+          result.push(prefix + id + " · исключён · " + reason);
+        }
+      }
+      for (const issue of step.issues || []) result.push(prefix + issue);
+    }
+  }
+  return result;
+}
+
+function section(title, content, print) {
+  const group = element(print ? "section" : "details", "", "standard-group");
+  group.append(element(print ? "h3" : "summary", title));
+  for (const line of content) group.append(element("p", line));
+  return group;
+}
+
+function stockLines(stock) {
+  if (!stock) return [];
+  const source = stock.capability || {};
+  const message = stock.within_limits == null ? "Диапазон не проверен" :
+    stock.within_limits ? "В пределах участка" : "Вне диапазона участка";
+  return [
+    [stock.material, stock.dimensions, stock.tolerance].filter(Boolean).join(" · "),
+    stock.basis, "Масса до обработки " + number(stock.mass_kg) + " кг · готовая деталь " + number(stock.finished_kg) + " кг",
+    stock.mass_basis, [message, location(source), source.text].filter(Boolean).join(" · "),
+    ...(stock.missing || []),
+  ].filter(Boolean);
+}
+
+function chainLines(draft) {
+  const lines = [];
+  for (const surface of draft.surfaces || []) {
+    const title = surface.id + " · " + surface.name;
+    const chains = draft.standard.coverage.chains?.[surface.id];
+    if (!chains) lines.push(title + " · " + (surface.exclusion || "Нет назначения"));
+    for (const chain of chains || []) {
+      lines.push([title, ...Object.values(chain.labels),
+        chain.target_mm && "Цель " + chain.target_mm.map(number).join("…") + " мм",
+        "Суммарное изменение " + number(chain.change_mm) + " мм", ...chain.issues].filter(Boolean).join(" · "));
+      for (const step of chain.steps) {
+        lines.push([step.key, step.drawing_ref, number(step.before) + " → " + number(step.after) + " мм",
+          "на сторону " + number(step.side_mm) + " мм",
+          step.diameter_mm != null && "на диаметр " + number(step.diameter_mm) + " мм",
+          step.basis].filter(Boolean).join(" · "));
+      }
+    }
+  }
+  return lines;
+}
+
+function openOperation(number) {
+  const target = document.getElementById("operation-" + number);
+  if (!target) return;
+  target.open = true;
+  target.querySelector(".time-section > button")?.focus({ preventScroll: true });
+  target.scrollIntoView({ block: "start" });
+}
+
+function resourceLabel(items) {
+  return items.map(value => value.match(/Модель: ([^·]+)/)?.[1]?.trim() || value).join(", ") || "—";
+}
+
+function summaryTable(standard, print) {
+  const grid = element("table", "", "standard-table");
+  grid.createCaption().textContent = "Время в минутах · N в штуках · прочерк означает отсутствие данных";
+  const header = grid.createTHead().insertRow();
+  for (const title of captions) header.append(element("th", title));
+  const body = grid.createTBody();
+  for (const item of standard.rows) {
+    const row = body.insertRow();
+    const name = item.number + " · " + item.title;
+    const first = row.insertCell();
+    first.append(print ? element("strong", name) : button(name, () => openOperation(item.number)));
+    for (const list of [item.machines, item.tools]) {
+      const cell = row.insertCell();
+      cell.textContent = resourceLabel(list);
+      cell.title = list.join("\n");
+    }
+    for (const key of measures) row.insertCell().textContent = number(item[key]);
+    row.insertCell().textContent = statusNames[item.status];
+    row.dataset.status = item.status;
+  }
+  const total = grid.createTFoot().insertRow();
+  const heading = total.insertCell();
+  heading.colSpan = 3;
+  heading.textContent = standard.partial ? "Частичная сумма" : "Итого по детали";
+  for (const key of measures) {
+    total.insertCell().textContent = number(key === "batch_size" ? standard.batch_size : standard.totals[key]);
+  }
+  total.insertCell().textContent = standard.estimate ? "Оценка" : standard.partial ? "Неполно" : "По источникам";
+  const wrap = element("div", "", "standard-scroll");
+  wrap.append(grid);
+  return wrap;
+}
+
+function showTable(data) {
+  const dialog = element("dialog", "", "standard-dialog");
+  const close = button("Закрыть", () => dialog.close());
+  const grid = summaryTable(data, false);
+  grid.addEventListener("click", event => {
+    if (event.target.closest("button")) dialog.close();
+  }, true);
+  dialog.append(close, element("h2", "Нормирование по операциям"), grid);
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+export function standardPanel(draft, print = false) {
+  const data = draft.standard;
+  const panel = element(print ? "section" : "details", "", "audit-section route-standard");
+  const count = data.coverage.times;
+  const heading = "Нормирование · " + count.complete + " из " + count.total + " операций";
+  panel.append(element(print ? "h2" : "summary", heading));
+  const body = element("div", "", "standard-body");
+  const counters = element("div", "", "standard-counts");
+  for (const [key, title] of Object.entries({ allowances: "Припуски", modes: "Режимы", times: "Тшт и Тпз" })) {
+    const item = data.coverage[key];
+    const box = element("span", title);
+    box.append(element("strong", item.complete + " / " + item.total));
+    counters.append(box);
+  }
+  body.append(counters, element("p", "По источникам · " + data.source_count + " операций. Остальные строки требуют проверки исходных данных."));
+  if (draft.status === "stale" || draft.decisions_pending) {
+    body.append(element("strong", "Устаревший расчёт · пересоберите маршрут"));
+  } else {
+    if (!print) {
+      const description = data.partial ? "Частичная сумма" : "Итого по детали";
+      body.append(element("strong", description + (data.estimate ? " · оценка" : "")),
+        element("p", "Тшт " + number(data.totals.piece) + " мин · Тпз " + number(data.totals.setup) +
+          " мин · Тшт-к " + number(data.totals.unit) + " мин"),
+        button("Открыть таблицу на весь экран", () => showTable(data)));
+    }
+    body.append(summaryTable(data, print));
+  }
+  if (data.excluded.length) body.append(element("p", "Исключены из суммы · " + data.excluded.join(", "), "scenario-note"));
+  const limits = [...data.issues];
+  for (const row of data.rows) {
+    for (const text of [...row.missing, ...row.warnings]) limits.push(row.number + " · " + text);
+  }
+  if (limits.length) body.append(section("Что требуется для подтверждения", limits, print));
+  if (draft.stock) body.append(section("Заготовка и возможности участка", stockLines(draft.stock), print));
+  body.append(section("Цепочки размеров", chainLines(draft), print));
+  if (draft.preliminary) {
+    body.append(section("Предварительный маршрут", draft.preliminary.map(op =>
+      [op.number, op.title, op.action, ...op.setups.map(setup => setup.name + " · " + setup.transitions.join(" → "))].join(" · ")), print));
+  }
+  panel.append(body);
+  return panel;
+}

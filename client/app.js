@@ -5,6 +5,7 @@ import { plantLookup } from "./plant-resources.js";
 import { processPanel } from "./process-draft.js";
 import { engineerRoute } from "./process-editor.js";
 import { calculationLabel, metricText, timeInputs } from "./process-time.js";
+import { evidenceLines, standardPanel } from "./route-standard.js";
 
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -630,18 +631,21 @@ function renderProcess(drawing) {
     start: () => buildProcess(drawing),
     openEvidence: selectRegion,
     calculate: async (operation, fields) => {
-      const calculation = await json("./api/process-time", {
+      const { history, standard, ...draft } = run.draft;
+      const revised = await json("./api/route-time", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(fields),
+        body: JSON.stringify({ draft, fields, number: operation.number }),
       });
       if (current !== drawing || run.stale || processRequests.has(drawing)) {
         throw new Error("Состояние чертежа изменилось. Откройте расчёт заново.");
       }
-      operation.calculation = calculation;
       withdrawApproval("Изменены параметры расчёта " + operation.number);
+      Object.assign(run.draft, revised);
+      const calculation = revised.operations.find(item => item.number === operation.number).calculation;
       record("Пересчёт " + operation.number, "Технолог", calculationLabel(calculation));
       drawing.review_state.checked = false;
-      if (run.review) delete run.review[operation.number];
+      run.review = {};
+      if (!variant) drawing.process_review = {};
       renderDetails();
       const target = document.getElementById("operation-" + operation.number);
       target.open = true;
@@ -1025,6 +1029,7 @@ function buildPrintReport() {
     const state = stale || draft.decisions_pending ? "Требуется пересборка"
       : draft.approval ? "Согласовано" : "Черновик";
     if (draft.blank) printSection(page, "Заготовка маршрута", [draft.blank]);
+    if (draft.standard) page.append(standardPanel(draft, true));
     printSection(page, "История согласования", draft.history?.map(event => [
       new Date(event.at).toLocaleString("ru-RU"), event.action, event.author, event.note,
     ].join(" · ")));
@@ -1051,7 +1056,7 @@ function buildPrintReport() {
       const lines = [
         result.method, "Загрузка 0,75 · партия " + (result.fields.batch_size || "—") + " шт.",
         result.fields.batch_reference, result.fields.piece_reference, ...timeInputs(result.fields),
-        ...result.summary.map(metricText),
+        ...result.summary.map(metricText), ...evidenceLines(op),
       ];
       result.setups.forEach((setup, index) => {
         lines.push(op.setups[index].name, setup.reference);
