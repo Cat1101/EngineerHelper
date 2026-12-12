@@ -233,6 +233,49 @@ button.record:hover { background: #f0f7f3; }
   cursor: pointer;
 }
 
+.audit-section {
+  margin-bottom: 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.audit-section > summary {
+  padding: 9px 10px;
+  background: var(--pale);
+  font-weight: 650;
+  color: var(--green);
+}
+
+.audit-findings > summary { background: #fcf2de; color: #70450a; }
+.audit-findings > p { padding: 10px; }
+.audit-entry { border-top: 1px solid var(--border); }
+.audit-entry[data-kind="conflict"] { border-left: 4px solid #b44629; }
+.audit-entry > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 9px 10px;
+  overflow-wrap: anywhere;
+}
+.audit-entry > summary::before { content: "▸"; color: var(--muted); }
+.audit-entry[open] > summary::before { content: "▾"; }
+.audit-entry[open] > summary { background: #f6f9f8; }
+.audit-body { display: grid; gap: 6px; padding: 8px 12px 14px; overflow-wrap: anywhere; }
+.audit-body h4, .audit-muted { color: var(--muted); font-size: .76rem; margin: 3px 0 0; }
+.audit-body .actions, .process-evidence { min-width: 0; gap: 5px; }
+.process-evidence .button, .audit-body .button {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.process-evidence [aria-pressed="true"] { border-color: var(--green); background: var(--pale); }
+.route-links .button { color: var(--green); }
+.decision-field { display: grid; gap: 6px; margin-top: 6px; }
+.decision-field button { justify-self: start; }
+.decision-field textarea { width: 100%; resize: vertical; }
+
 .process-operations {
   display: grid;
   gap: 6px;

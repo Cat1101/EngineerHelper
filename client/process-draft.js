@@ -22,9 +22,174 @@ function list(title, entries) {
   return section;
 }
 
+const surfaceFields = {
+  dimension_refs: "Размеры и выноски",
+  tolerance_refs: "Допуски",
+  roughness_refs: "Шероховатость",
+  requirement_refs: "Технические требования",
+};
+
+function evidenceLinks(refs, draft, controls) {
+  const strip = node("div", "", "actions process-evidence");
+  for (const key of refs) {
+    const item = draft.evidence[key];
+    if (!item) continue;
+    const label = item.label.replaceAll("\uf03e", ">");
+    if (!item.box) {
+      strip.append(node("span", label));
+      continue;
+    }
+    const link = button(label, () => controls.openEvidence(key));
+    link.dataset.region = key;
+    link.setAttribute("aria-pressed", "false");
+    strip.append(link);
+  }
+  if (!strip.childElementCount) strip.append(node("span", "Нет привязки", "audit-muted"));
+  return strip;
+}
+
+function routeLinks(surfaceIds, numbers, draft) {
+  const links = node("div", "", "actions route-links");
+  function link(label, id) {
+    links.append(button(label, () => {
+      const target = document.getElementById(id);
+      if (!target) return;
+      for (let parent = target; parent; parent = parent.parentElement) {
+        if (parent.tagName === "DETAILS") parent.open = true;
+      }
+      target.querySelector("summary").focus({ preventScroll: true });
+      target.scrollIntoView({ block: "nearest" });
+    }));
+  }
+  for (const id of surfaceIds) link(id, "surface-" + id);
+  for (const number of numbers) {
+    const op = draft.operations.find(item => item.number === number);
+    if (op) link(number + " · " + op.title, "operation-" + number);
+  }
+  return links;
+}
+
+function surfaceTree(draft, review, controls) {
+  const tree = node("details", "", "audit-section");
+  tree.append(node("summary", "Карта поверхностей · " + draft.surfaces.length));
+  for (const surface of draft.surfaces) {
+    const entry = node("details", "", "audit-entry");
+    entry.id = "surface-" + surface.id;
+    const heading = node("summary");
+    const status = node("span", "", "process-operation-meta");
+    const refresh = () => {
+      status.textContent = review[surface.id] ? "Сверено" : "На сверку";
+    };
+    refresh();
+    heading.append(node("span", surface.id, "process-number"), node("strong", surface.name), status);
+    const body = node("div", "", "audit-body");
+    if (surface.source === "callout") body.append(node("small", "Добавлено по выноске · проверьте назначение"));
+    for (const [field, title] of Object.entries(surfaceFields)) {
+      body.append(node("h4", title), evidenceLinks(surface[field], draft, controls));
+    }
+    body.append(node("h4", "Операции"), surface.operation_numbers.length
+      ? routeLinks([], surface.operation_numbers, draft) : node("p", "Нет связанных операций"));
+    const label = node("label", "Поверхность сверена", "check-label");
+    const check = node("input");
+    check.type = "checkbox";
+    check.checked = Boolean(review[surface.id]);
+    check.disabled = controls.stale || controls.pending || draft.decisions_pending;
+    check.addEventListener("change", () => {
+      controls.check(surface.id, check.checked);
+      status.textContent = check.checked ? "Сверено" : "На сверку";
+    });
+    label.prepend(check);
+    body.append(label);
+    entry.append(heading, body);
+    tree.append(entry);
+  }
+  return tree;
+}
+
+function decisionField(issue, draft, controls) {
+  const form = node("form", "", "decision-field");
+  const label = node("label", "Решение технолога", "editor-field");
+  const input = node("textarea");
+  input.rows = 2;
+  input.maxLength = 600;
+  input.placeholder = "Уточнение для пересборки маршрута";
+  input.disabled = controls.stale || controls.pending;
+  input.value = draft.decisions.find(item => item.issue === issue)?.note || "";
+  const save = node("button", "Сохранить решение", "button small");
+  save.disabled = true;
+  input.addEventListener("input", () => {
+    save.disabled = false;
+    save.textContent = input.value.trim() ? "Сохранить решение" : "Снять решение";
+  });
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    controls.decide(issue, input.value.trim());
+  });
+  label.append(input);
+  form.append(label, save);
+  return form;
+}
+
+function auditPanel(draft, controls) {
+  const panel = node("details", "", "audit-section audit-findings");
+  const names = { conflict: "Противоречие", coverage: "Полнота маршрута", requirement: "Требование" };
+  const issues = [...draft.findings].sort((a, b) => Number(b.kind === "conflict") - Number(a.kind === "conflict"));
+  panel.append(node("summary", "Замечания · " + issues.length));
+  for (const issue of issues) {
+    const entry = node("details", "", "audit-entry");
+    entry.dataset.kind = issue.kind;
+    const heading = node("summary", issue.title);
+    const body = node("div", "", "audit-body");
+    body.append(node("strong", names[issue.kind]), node("p", issue.impact),
+      evidenceLinks(issue.drawing_refs, draft, controls),
+      routeLinks(issue.surface_ids, issue.operation_numbers, draft),
+      decisionField(issue.title, draft, controls));
+    entry.append(heading, body);
+    panel.append(entry);
+  }
+  if (!issues.length) panel.append(node("p", "Замечания не получены. Сверьте результат с чертежом."));
+  return panel;
+}
+
+function feasibilityPanel(draft) {
+  const panel = node("details", "", "audit-section");
+  panel.append(node("summary", "Оборудование и оснастка · " + draft.operations.length));
+  for (const operation of draft.operations) {
+    const assessment = operation.feasibility;
+    if (!assessment) continue;
+    const entry = node("details", "", "audit-entry");
+    const heading = node("summary");
+    heading.append(node("span", operation.number, "process-number"), node("strong", operation.title),
+      node("span", assessment.status === "candidate" ? "Кандидаты" : "На подбор", "process-operation-meta"));
+    const body = node("div", "", "audit-body");
+    for (const [title, value] of [["Участок", assessment.shop], ["Оснастка", assessment.tooling], ["Ограничения", assessment.limits]]) {
+      body.append(node("h4", title), node("p", value));
+    }
+    for (const action of assessment.actions) body.append(node("p", action, "operation-message"));
+    const resources = operation.sources.filter(item => [...operation.machines, ...operation.tools, ...assessment.alternatives].includes(item.id));
+    if (resources.length) {
+      const links = node("div", "", "actions");
+      for (const item of resources) {
+        const name = assessment.alternatives.includes(item.id) ? "Альтернатива" : "Источник";
+        links.append(button(name + " · " + item.id, () => {
+          const source = document.getElementById("plant-source-" + item.id);
+          source.closest(".process-operation > details").open = true;
+          source.focus();
+        }));
+      }
+      body.append(links);
+    }
+    body.append(routeLinks([], [operation.number], draft));
+    entry.append(heading, body);
+    panel.append(entry);
+  }
+  return panel;
+}
+
 function operationEntry(operation, draft, review, controls) {
   const entry = node("li", "", "process-operation");
   const detail = node("details");
+  detail.id = "operation-" + operation.number;
   const done = Boolean(review[operation.number]);
   const counts = [operation.machines.length && `Станки ${operation.machines.length}`,
     operation.tools.length && `Инструмент ${operation.tools.length}`].filter(Boolean);
@@ -38,19 +203,15 @@ function operationEntry(operation, draft, review, controls) {
   if (operation.hold) body.append(node("p", operation.hold, "operation-message process-message"));
   body.append(node("p", operation.action, "process-action"));
 
-  if (operation.drawing_refs.length) {
-    const strip = node("div", "", "actions process-evidence");
-    for (const key of operation.drawing_refs) {
-      const item = draft.evidence[key];
-      strip.append(item.box ? button(item.label, () => controls.openEvidence(key)) : node("span", item.label));
-    }
-    body.append(strip);
-  }
+  if (operation.surface_ids?.length) body.append(routeLinks(operation.surface_ids, [], draft));
+  if (operation.drawing_refs.length) body.append(evidenceLinks(operation.drawing_refs, draft, controls));
 
   const selected = new Set([...operation.machines, ...operation.tools]);
   const equipment = operation.sources.filter((item) => operation.machines.includes(item.id));
   const warehouse = operation.sources.filter((item) => operation.tools.includes(item.id));
-  const other = operation.sources.filter((item) => !selected.has(item.id));
+  const alternatives = operation.sources.filter(item => operation.feasibility?.alternatives.includes(item.id));
+  const other = operation.sources.filter((item) => !selected.has(item.id) && !alternatives.includes(item));
+  if (alternatives.length) body.append(list("Альтернативы", alternatives.map(sourceEntry)));
   if (equipment.length) body.append(list("Кандидаты из PDF", equipment.map(sourceEntry)));
   if (warehouse.length) body.append(list("Позиции из Excel", warehouse.map(sourceEntry)));
   if (other.length) {
@@ -72,7 +233,7 @@ function operationEntry(operation, draft, review, controls) {
   const checkbox = node("input");
   checkbox.type = "checkbox";
   checkbox.checked = done;
-  checkbox.disabled = controls.stale;
+  checkbox.disabled = controls.stale || controls.pending || draft.decisions_pending;
   checkbox.addEventListener("change", () => {
     controls.check(operation.number, checkbox.checked);
     summary.lastElementChild.textContent = checkbox.checked ? "Сверено"
@@ -121,7 +282,10 @@ export function processPanel(draft, review, controls) {
   }
 
   const messages = [
-    controls.pending ? "Qwen читает лист, строит маршрут и ищет ресурсы…" : "",
+    controls.pending ? "Qwen читает лист, строит карту, проверяет маршрут и подбирает ресурсы…" : "",
+    draft?.audit_status === "unavailable" ? "Проверка Qwen не завершена. Доступны локальные замечания." : "",
+    draft?.audit_status === "partial" ? "Проверка неполная. Часть привязок не подтверждена." : "",
+    draft?.decisions_pending ? "Решения сохранены. Пересоберите маршрут, чтобы учесть их." : "",
     controls.error,
     controls.stale ? "Карточка изменилась. Пересоберите маршрут с правками инженера." : "",
     !controls.stale && draft?.corrections ? `Учтено правок инженера · ${draft.corrections}` : "",
@@ -134,6 +298,19 @@ export function processPanel(draft, review, controls) {
     panel.append(status);
   }
   if (!draft) return panel;
+  if (draft.surfaces) panel.append(surfaceTree(draft, review, controls));
+  if (draft.findings) panel.append(auditPanel(draft, controls));
+  if (draft.decisions?.length) {
+    const history = node("details", "", "audit-section");
+    history.append(node("summary", "Решения технолога · " + draft.decisions.length));
+    for (const item of draft.decisions) {
+      const body = node("div", "", "audit-body");
+      body.append(node("strong", item.issue), decisionField(item.issue, draft, controls));
+      history.append(body);
+    }
+    panel.append(history);
+  }
+  if (draft.operations.some(item => item.feasibility)) panel.append(feasibilityPanel(draft));
 
   if (draft.variant?.lengths.length) {
     const dimensions = node("div", "", "actions process-variant-length");

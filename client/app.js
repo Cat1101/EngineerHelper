@@ -502,7 +502,13 @@ async function buildProcess(drawing) {
   try {
     const query = new URLSearchParams({ page });
     if (variant) query.set("variant", variant);
-    const changes = processChanges(drawing);
+    let changes = processChanges(drawing);
+    const previousDraft = activeProcess(drawing).draft;
+    if (previousDraft?.decisions?.length) {
+      changes ||= { sha256, page, records: [], removed: [] };
+      changes.decisions = previousDraft.decisions;
+      changes.variant = variant || "";
+    }
     const request = { method: "POST", body: pdfFile };
     if (changes) {
       request.body = new FormData();
@@ -588,6 +594,18 @@ function renderProcess(drawing) {
     },
     start: () => buildProcess(drawing),
     openEvidence: selectRegion,
+    decide: (issue, note) => {
+      if (current !== drawing || run.stale || processRequests.has(drawing)) return;
+      const draft = run.draft;
+      draft.decisions = draft.decisions.filter(item => item.issue !== issue);
+      if (note) draft.decisions.push({ issue, note });
+      draft.decisions_pending = true;
+      run.review = {};
+      if (!variant) drawing.process_review = {};
+      drawing.review_state.checked = false;
+      renderDetails();
+      persistDraft();
+    },
     check: (number, checked) => {
       if (current !== drawing || run.stale) return;
       const review = { ...run.review, [number]: checked };
@@ -914,6 +932,26 @@ function buildPrintReport() {
     item.operation, item.candidate, item.status, item.reason, item.checks,
   ].filter(Boolean).join(" · ")));
   printSection(page, "Сверить по листу", card.review);
+  const { draft, review: marks, stale } = activeProcess(current);
+  if (draft?.surfaces) {
+    const title = draft.variant?.name || "Текущее исполнение";
+    const state = stale || draft.decisions_pending ? "Требуется пересборка" : "Черновик";
+    const labels = keys => keys.map(key => draft.evidence[key]?.label).filter(Boolean).join(", ");
+    printSection(page, title + " · " + state, draft.surfaces.map(surface => [
+      surface.id, surface.name, labels(surface.dimension_refs), labels(surface.tolerance_refs),
+      labels(surface.roughness_refs), labels(surface.requirement_refs),
+      surface.operation_numbers.join(", "), marks?.[surface.id] ? "Сверено" : "На сверку",
+    ].filter(Boolean).join(" · ")));
+    if (draft.audit_status !== "reviewed") page.append(node("p", "", "Проверка маршрута неполная."));
+    printSection(page, "Замечания", draft.findings?.map(item => [
+      item.title, item.impact, labels(item.drawing_refs), item.operation_numbers.join(", "),
+    ].join(" · ")));
+    printSection(page, "Решения технолога", draft.decisions?.map(item => item.issue + " — " + item.note));
+    printSection(page, "Маршрут и ограничения", draft.operations.map(op => [
+      op.number, op.title, op.action, op.hold, op.feasibility?.shop, op.feasibility?.tooling,
+      op.feasibility?.limits, ...op.feasibility?.actions || [],
+    ].filter(Boolean).join(" · ")));
+  }
   printSection(page, "Комментарий инженера", review.note ? [review.note] : []);
   page.hidden = false;
 }
