@@ -64,11 +64,15 @@ def independent_coverage(record, spec):
         spec["labels"], record["evaluation"]["refs"], strict=True
     ):
         keys = planned.get(ref, set()) if ref else set()
+        bindings = record["evaluation"].get("bindings", {}).get(ref)
+        complete = bindings is None or (
+            bool(bindings) and all(item["count_matches"] for item in bindings)
+        )
         allowance = "incomplete"
         mode = "incomplete"
-        if keys and keys == chains.get(ref):
+        if complete and keys and keys == chains.get(ref):
             allowance = confidence(keys, observed, ("before", "after"))
-        if keys and not mode_gaps.intersection(keys):
+        if complete and keys and not mode_gaps.intersection(keys):
             mode = confidence(keys, observed, ("main",))
         slots.append(
             {

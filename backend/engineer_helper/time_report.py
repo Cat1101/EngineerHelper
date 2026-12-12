@@ -656,9 +656,26 @@ def route(trial, index):
     )
     body += details(
         "Проверенные привязки",
-        listing(
-            f"{key} · {value}"
-            for key, value in trial["evaluation"]["matched"].items()
+        table(
+            [
+                "Выноска",
+                "На чертеже",
+                "Операция / установ / переход × повторы",
+            ],
+            (
+                [
+                    key,
+                    value,
+                    ", ".join(
+                        f"{step['key']} × {step['count']}"
+                        + (" · ограничение" if step["hold"] else "")
+                        for step in trial["evaluation"]
+                        .get("bindings", {})
+                        .get(key, [])
+                    ),
+                ]
+                for key, value in trial["evaluation"]["matched"].items()
+            ),
         ),
     )
     body += details(

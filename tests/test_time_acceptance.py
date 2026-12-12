@@ -13,6 +13,28 @@ from engineer_helper.time_acceptance import (
 
 
 class AcceptanceTest(unittest.TestCase):
+    def test_group_needs_its_own_transition_and_correct_repeat_count(self):
+        draft = {
+            "surfaces": [{"id": "S01", "dimension_refs": ["a", "b"]}],
+            "operations": [
+                {
+                    "number": "005",
+                    "kind": "threading",
+                    "action": "Нарезать резьбу",
+                    "surface_ids": ["S01"],
+                    "work": [[{"drawing_ref": "a", "count": 6}]],
+                }
+            ],
+            "evidence": {
+                "a": {"label": "2 отв. M8-6H"},
+                "b": {"label": "6 отв. M8-6H"},
+            },
+        }
+        result = evaluate(draft, {"labels": ["2 отв. M8", "6 отв. M8"]})
+        self.assertIn("повторов 6, требуется 2", str(result["open"]))
+        self.assertIn("нет отдельного перехода", str(result["open"]))
+        self.assertEqual(result["bindings"]["b"], [])
+
     def test_instruction_and_formula_revisions_are_independent(self):
         first = calculation_versions("Этап 1", {})
         second = calculation_versions("Этап 2", {})

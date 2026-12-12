@@ -44,6 +44,33 @@ def label_matches(expected, text):
     return bool(re.search(prefix + re.escape(token) + suffix, normalize(text)))
 
 
+def repeat_count(label):
+    match = re.search(r"(?<!\d)(\d+)\s*(?:отв\.?|сфер)", label.casefold())
+    return int(match[1]) if match else 1
+
+
+def transition_bindings(operations, ref, applicable, expected):
+    bindings = []
+    for op in operations:
+        if op["kind"] not in applicable:
+            continue
+        for i, group in enumerate(op.get("work", []), 1):
+            for j, step in enumerate(group, 1):
+                for zone in step.get("zones") or [step]:
+                    if zone.get("drawing_ref") != ref:
+                        continue
+                    count = zone.get("count") or step.get("count") or 1
+                    bindings.append(
+                        {
+                            "key": f"{op['number']}/{i}/{j}",
+                            "count": count,
+                            "hold": op.get("hold"),
+                            "count_matches": count == expected,
+                        }
+                    )
+    return bindings
+
+
 def evaluate(draft, spec):
     labels = callouts(draft)
     unused = dict(sorted(labels.items()))
@@ -65,6 +92,7 @@ def evaluate(draft, spec):
         else:
             gaps.append(f"Нет отдельной привязки {value}")
     operations = draft["operations"]
+    bindings = {}
     for key, label in matches.items():
         ids = {
             surface["id"]
@@ -80,12 +108,21 @@ def evaluate(draft, spec):
             applicable = {"threading"}
         else:
             applicable = CUTTING
-        if not any(
-            op["kind"] in applicable and not op.get("hold") for op in linked
-        ):
+        expected = repeat_count(label)
+        bindings[key] = transition_bindings(linked, key, applicable, expected)
+        if not bindings[key]:
+            gaps.append(
+                f"{key} · {label} · нет отдельного перехода по выноске"
+            )
+        elif not any(not step["hold"] for step in bindings[key]):
             gaps.append(
                 f"{key} · {label} · нет свободного от ограничений перехода"
             )
+        for step in bindings[key]:
+            if not step["count_matches"]:
+                gaps.append(
+                    f"{key} · {step['key']} · повторов {step['count']}, требуется {expected}"
+                )
         if not any(op["kind"] == "inspection" for op in linked):
             gaps.append(f"{key} · {label} · нет привязки контроля")
         if ("k6" in label or "h8" in label) and "x9g" not in normalize(label):
@@ -157,7 +194,12 @@ def evaluate(draft, spec):
         gaps.append(
             "Проверить связь обеих выносок сфер с требованием о восьми"
         )
-    return {"matched": matches, "open": gaps, "refs": refs}
+    return {
+        "matched": matches,
+        "open": gaps,
+        "refs": refs,
+        "bindings": bindings,
+    }
 
 
 def assigned_sources(op):
