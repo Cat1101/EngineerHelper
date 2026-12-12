@@ -48,6 +48,7 @@ def evaluate(draft, spec):
     unused = dict(sorted(labels.items()))
     gaps = []
     matches = {}
+    refs = []
     for value in spec.get("labels", []):
         match = next(
             (
@@ -57,6 +58,7 @@ def evaluate(draft, spec):
             ),
             None,
         )
+        refs.append(match)
         if match:
             matches[match] = unused.pop(match)
         else:
@@ -154,7 +156,7 @@ def evaluate(draft, spec):
         gaps.append(
             "Проверить связь обеих выносок сфер с требованием о восьми"
         )
-    return {"matched": matches, "open": gaps}
+    return {"matched": matches, "open": gaps, "refs": refs}
 
 
 def assigned_sources(op):

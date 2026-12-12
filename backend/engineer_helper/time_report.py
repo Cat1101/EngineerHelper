@@ -5,6 +5,7 @@ from hashlib import sha256
 from html import escape
 from pathlib import Path
 
+from .acceptance_coverage import independent_coverage
 from .time_acceptance import assigned_sources, compare
 
 STYLE = """
@@ -794,6 +795,56 @@ def reference_table(parts, criteria):
     )
 
 
+def coverage_table(parts, criteria):
+    rows = []
+    for index, runs in parts.items():
+        spec = criteria[index]
+        for number, run in enumerate(runs, 1):
+            data = independent_coverage(run, spec)
+            if not data:
+                continue
+            run["independent_coverage"] = data
+            slots = len(data["callouts"])
+            count = data["operations"]
+            for mode, title in (
+                ("sources", "Только источники"),
+                ("assistant", "Помощник"),
+            ):
+                values = data["totals"][mode]
+                rows.append(
+                    [
+                        spec["title"],
+                        number,
+                        title,
+                        f"{values['allowances']}/{slots}",
+                        f"{values['modes']}/{slots}",
+                        f"{values['piece']}/{count}",
+                        f"{values['setup']}/{count}",
+                    ]
+                )
+    if not rows:
+        return ""
+    return (
+        "<h2>Охват по режимам расчёта</h2>"
+        "<p>Припуски и режимы сверяются с независимым списком выносок. "
+        "Пропуски и повторяющиеся группы остаются в знаменателе. "
+        "Тшт и Тпз посчитаны отдельно по операциям построенного маршрута. "
+        "Архивы без статусов параметров не участвуют.</p>"
+        + table(
+            [
+                "Деталь",
+                "Серия",
+                "Режим",
+                "Припуски",
+                "Режимы резания",
+                "Тшт",
+                "Тпз",
+            ],
+            rows,
+        )
+    )
+
+
 def write_reports(root, parts, criteria, baseline=(), additional=()):
     root.mkdir(exist_ok=True, parents=True)
     links = []
@@ -814,6 +865,7 @@ def write_reports(root, parts, criteria, baseline=(), additional=()):
         rows = [overview(title, i, run) for i, run in enumerate(runs, 1)]
         all_rows.extend(rows)
         report = note + table(COLUMNS, rows)
+        report += coverage_table({index: runs}, criteria)
         report += f"<p>{text(manifest['model'])} · температура {text(manifest['temperature'])} · {text(manifest['version'][:10])}</p>"
         report += variation(runs)
         report += "".join(route(run, i) for i, run in enumerate(runs, 1))
@@ -822,6 +874,7 @@ def write_reports(root, parts, criteria, baseline=(), additional=()):
         page(root / file, title, report)
     summary = note + "<p>" + " &nbsp; · &nbsp; ".join(links) + "</p>"
     summary += table(COLUMNS, all_rows)
+    summary += coverage_table(parts, criteria)
     trials = [trial for runs in parts.values() for trial in runs]
     if trials and all(trial["rubles"] is not None for trial in trials):
         amount = sum(trial["rubles"] for trial in trials)

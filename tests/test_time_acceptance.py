@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
 
+from engineer_helper.acceptance_coverage import independent_coverage
 from engineer_helper.time_acceptance import (
     compare,
     evaluate,
@@ -60,6 +61,7 @@ class AcceptanceTest(unittest.TestCase):
             "evidence": {"a": {"label": "7 отв. M5-6Н"}},
         }
         check = evaluate(draft, {"labels": ["7 отв. М5"] * 2})
+        self.assertEqual(check["refs"], ["a", None])
         self.assertIn("Нет отдельной привязки", str(check["open"]))
         self.assertIn("перехода", str(check["open"]))
 
@@ -71,3 +73,48 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual(
             compare(runs)["Выноски"], {"a": [1, 0, 1], "b": [1, 2, 1]}
         )
+
+    def test_denominator_includes_missing_group_and_rejects_missing_transition(
+        self,
+    ):
+        step = {"drawing_ref": "a"}
+        graph = {
+            "step.1.1.before": {"status": "estimate"},
+            "step.1.1.after": {"status": "calculated"},
+            "step.1.1.main": {"status": "estimate"},
+        }
+        operation = {
+            "kind": "turning",
+            "number": "005",
+            "work": [[step]],
+            "calculation": {
+                "parameters": graph,
+                "fields": {"setups": [{"transitions": [step]}]},
+                "setups": [{"transitions": [{}]}],
+            },
+        }
+        review = {"steps": [{**step, "key": "005/1/1"}], "issues": []}
+        record = {
+            "draft": {"parameter_version": 1, "operations": [operation]},
+            "evaluation": {"refs": ["a", None]},
+            "standard": {
+                "coverage": {
+                    "chains": {"S01": [review]},
+                    "modes": {"gaps": {}},
+                },
+                "modes": {
+                    "assistant": {"coverage": {"piece": 0, "setup": 1}},
+                    "sources": {"coverage": {"piece": 0, "setup": 0}},
+                },
+            },
+        }
+        spec = {"labels": ["⌀35", "⌀35"]}
+        result = independent_coverage(record, spec)
+        self.assertEqual(len(result["callouts"]), 2)
+        self.assertEqual(result["totals"]["sources"]["allowances"], 0)
+        self.assertEqual(result["totals"]["assistant"]["allowances"], 1)
+        self.assertEqual(result["totals"]["assistant"]["modes"], 1)
+        operation["work"][0].append(step)
+        result = independent_coverage(record, spec)
+        self.assertEqual(result["totals"]["assistant"]["allowances"], 0)
+        self.assertEqual(result["totals"]["assistant"]["modes"], 0)
