@@ -15,6 +15,87 @@ TURNING = {
 }
 GRINDING = {"centres": (7, 8), "chuck": (10, 11)}
 
+# Only printed settings. A range alone does not establish a discrete step.
+MACHINE_TABLES = {
+    "16К20": (
+        163,
+        "4.7",
+        {
+            "rpm_min": 12.5,
+            "rpm_limit": 1600,
+            "rpm_steps": [
+                12.5,
+                16,
+                20,
+                25,
+                31.5,
+                40,
+                50,
+                63,
+                80,
+                100,
+                125,
+                160,
+                200,
+                250,
+                315,
+                400,
+                500,
+                630,
+                800,
+                1000,
+                1250,
+                1600,
+            ],
+            "swing_mm": 400,
+            "over_slide_mm": 220,
+        },
+    ),
+    "2Н135": (
+        167,
+        "4.11",
+        {
+            "rpm_min": 31.5,
+            "rpm_limit": 1400,
+            "steel_drill_mm": 35,
+            "stroke_mm": 250,
+        },
+    ),
+    "5350А": (
+        184,
+        "4.28",
+        {
+            "rpm_min": 80,
+            "rpm_limit": 250,
+            "stroke_mm": 675,
+            "cutter_mm": 150,
+            "workpiece_mm": 150,
+            "centres_mm": 1000,
+        },
+    ),
+}
+
+
+def machine_table(text, book):
+    if not book or book.get("sha256") != EDITION:
+        return None
+    names = [
+        name
+        for name in MACHINE_TABLES
+        if re.search(rf"(?<![\w-]){name}(?![\w-])", text.upper())
+    ]
+    if len(names) != 1:
+        return None
+    model = names[0]
+    page, table, limits = MACHINE_TABLES[model]
+    return {
+        **book,
+        "model": model,
+        "page": page,
+        "table": table,
+        "limits": limits,
+    }
+
 
 def column(value, limits):
     if not value or value <= 0:

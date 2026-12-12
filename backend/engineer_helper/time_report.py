@@ -197,6 +197,16 @@ def operation_details(op, row):
     calc = op.get("calculation")
     if calc:
         data = calc["fields"]
+        profile = data.get("machine_table")
+        if profile:
+            body += listing(
+                [
+                    (
+                        f"{profile['model']} · {profile['document']} · с. {profile['page']} · табл. {profile['table']} · "
+                        f"{profile['limits']['rpm_min']}…{profile['limits']['rpm_limit']} об/мин"
+                    )
+                ]
+            )
         body += metrics(calc["summary"]) + listing(
             [calc["method"], data["batch_reference"], data["piece_reference"]]
         )

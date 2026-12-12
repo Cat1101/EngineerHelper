@@ -33,7 +33,7 @@ def time_row(operation, gaps):
     if operation["kind"] in CUTTING:
         if not machines:
             warnings.append("Назначить станок и проверить габариты")
-        if not fields.get("limits"):
+        if not fields.get("limits", {}).get("rpm_steps"):
             warnings.append("Подтвердить доступные режимы по паспорту станка")
         for (i, j), step, _ in input_steps(result):
             if not step.get("resource", {}).get(

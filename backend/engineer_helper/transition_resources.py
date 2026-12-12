@@ -2,7 +2,7 @@
 
 import re
 
-from .norm_sources import table_values
+from .norm_sources import machine_table, table_values
 from .plant_resources import check_text
 from .route_plan import positive
 from .thread_labels import thread_callout
@@ -76,7 +76,7 @@ def tool_review(operation, step, raw, label):
     }
 
 
-def apply_machine(operation, row, fields, book):
+def apply_machine(operation, row, fields, book, stock=None):
     selected = [
         item
         for item in operation.get("sources", [])
@@ -86,6 +86,8 @@ def apply_machine(operation, row, fields, book):
         (item for item in selected if item["id"] == row.get("machine_id")),
         None,
     )
+    if not machine and len(selected) == 1 and not row.get("machine_id"):
+        machine = selected[0]
     if not machine:
         return
     text = machine["text"]
@@ -106,16 +108,43 @@ def apply_machine(operation, row, fields, book):
         ):
             bounds[key] = value
     fields["machine_id"] = machine["id"]
+    profile = machine_table(text, book)
+    if profile:
+        fields["machine_table"] = profile
+        bounds.update(profile["limits"])
+    steel = "стал" in (stock or {}).get("material", "").casefold()
     fields["limits"] = bounds
     for setup in fields["setups"]:
         for step in setup["transitions"]:
-            for key in ("rpm_limit", "feed_limit"):
+            for key in (
+                "rpm_limit",
+                "feed_limit",
+                "rpm_min",
+                "rpm_steps",
+                "stroke_mm",
+            ):
                 if key in bounds:
                     step[key] = bounds[key]
+            if (
+                operation["kind"] == "drilling"
+                and steel
+                and "steel_drill_mm" in bounds
+            ):
+                step["diameter_limit"] = bounds["steel_drill_mm"]
+            if operation["kind"] == "splines" and "cutter_mm" in bounds:
+                step["diameter_limit"] = bounds["cutter_mm"]
+            if operation["kind"] == "turning" and "swing_mm" in bounds:
+                step["diameter_limit"] = bounds["swing_mm"]
     if not book:
         return
     fixture = check_text(row.get("fixture"), 40)
     tools = positive(row.get("tool_count"))
+    if "steel_drill_mm" in bounds and steel:
+        bounds["capacity"] = bounds["steel_drill_mm"]
+    if fixture == "spline_centres" and not re.search(
+        "шлиц|5350А", text, re.IGNORECASE
+    ):
+        return
     cells = table_values(
         operation["kind"], fixture, bounds.get("capacity"), tools
     )

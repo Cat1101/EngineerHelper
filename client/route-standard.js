@@ -19,6 +19,9 @@ export function evidenceLines(op) {
   const sources = op.sources.filter(item => op.machines.includes(item.id) || op.tools.includes(item.id));
   const result = sources.map(item => [item.id, item.name || item.text, location(item.source || item)].join(" · "));
   const fields = op.calculation?.fields;
+  const profile = fields?.machine_table;
+  if (profile) result.push(profile.model + " · " + location(profile) + " · " + profile.limits.rpm_min +
+    "…" + profile.limits.rpm_limit + " об/мин");
   for (const norm of fields?.norms || []) {
     result.push([location(norm), number(norm.value) + " " + norm.unit, norm.fixture,
       norm.capacity && number(norm.capacity) + " мм", norm.tool_count && norm.tool_count + " инстр."].filter(Boolean).join(" · "));

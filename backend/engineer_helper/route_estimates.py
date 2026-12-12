@@ -149,7 +149,7 @@ def read_step(operation, request, raw):
     return step
 
 
-def proposed_inputs(operation, request, row, book):
+def proposed_inputs(operation, request, row, book, stock):
     if not isinstance(row, dict):
         raise TypeError("Нет объекта расчёта")
     raw_steps = row.get("steps")
@@ -186,7 +186,7 @@ def proposed_inputs(operation, request, row, book):
         raw = raw_steps.get(item["id"])
         step = read_step(operation, item, raw)
         fields["setups"][index]["transitions"].append(step)
-    apply_machine(operation, row, fields, book)
+    apply_machine(operation, row, fields, book, stock)
     return fields
 
 
@@ -234,7 +234,9 @@ def request_batch(ask, common, group, by_number, book, legacy):
                 ):
                     fields = legacy(row, op)
                 else:
-                    fields = proposed_inputs(op, request, row, book)
+                    fields = proposed_inputs(
+                        op, request, row, book, common["stock"]
+                    )
                 result = calculate_operation(fields)
             except (ValueError, KeyError, TypeError, AttributeError) as error:
                 feedback[number] = str(error)

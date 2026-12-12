@@ -100,7 +100,8 @@ def selected_rpm(row, speed, diameter, missing):
     )
     if not speed or not diameter:
         return None, ""
-    rpm = math.floor(1000 * speed / (math.pi * diameter))
+    target = 1000 * speed / (math.pi * diameter)
+    rpm = math.floor(target)
     formula = "n = ⌊1000 V / (π D)⌋"
     if limit:
         rpm = min(rpm, limit)
@@ -115,15 +116,21 @@ def selected_rpm(row, speed, diameter, missing):
                 "rpm",
                 "Ступень оборотов",
                 missing,
-                integer=True,
             )
             for value in steps
         ]
+        maximum = min(target, limit) if limit else target
         rpm = max(
-            (value for value in choices if value and value <= rpm), default=0
+            (value for value in choices if value and value <= maximum),
+            default=0,
         )
-        formula += " · ближайшая доступная ступень снизу"
-    if rpm < 1:
+        formula = (
+            "n = max доступных ступеней ≤ 1000 V / (π D) и предела станка"
+        )
+    minimum = number(
+        row, "rpm_min", "Нижний предел оборотов", missing, optional=True
+    )
+    if rpm < (minimum or 1):
         missing.append("Нет доступной частоты вращения в пределах станка")
         return None, ""
     return rpm, formula
@@ -145,6 +152,14 @@ def cutting(row, method, missing):
     diameter = number(row, "diameter", "Расчётный диаметр, мм", missing)
     length = travel(row, missing)
     count = number(row, "count", "Повторения", missing, integer=True)
+    for key, actual, label in (
+        ("diameter_limit", diameter, "Диаметр"),
+        ("stroke_mm", length, "Ход"),
+    ):
+        limit = number(row, key, label, missing, optional=True)
+        if actual and limit and actual > limit:
+            missing.append(f"{label} превышает предел станка {limit:g} мм")
+            return metrics, None
     rpm, formula = selected_rpm(row, speed, diameter, missing)
     if not rpm:
         return metrics, None
