@@ -160,6 +160,14 @@ def transition_details(step, result):
         for key, title in fields.items()
         if step.get(key) is not None
     ]
+    if step.get("zones"):
+        zones = ", ".join(
+            f"{zone['surface_id']} / {zone['drawing_ref']}"
+            for zone in step["zones"]
+        )
+        values.append(
+            f"Общий проход · {zones} · {step['common_basis']} · время учтено один раз"
+        )
     if length := step.get("length_source"):
         values.extend([f"Длина |{length['formula']}| мм", length["reason"]])
     if mode := step.get("mode_table") or step.get("mode_candidate"):

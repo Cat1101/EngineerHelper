@@ -41,6 +41,12 @@ def requests_for(operation, labels):
                 "labels": labels.get(item["surface_id"], {}),
                 "drawing_ref": item.get("drawing_ref"),
                 "count": item.get("count") or 1,
+                "zones": [
+                    {**zone, "labels": labels.get(zone["surface_id"], {})}
+                    for zone in item.get("zones", [])
+                ],
+                "common_basis": item.get("common_basis"),
+                "turning_phase": operation.get("turning_phase"),
             }
 
 
@@ -127,11 +133,32 @@ def read_step(operation, request, raw):
         value = raw.get(key)
         if positive(value) or str(value) in {"0", "0.0"}:
             step[key] = value
+    if request.get("zones"):
+        step["zones"] = [
+            {
+                "surface_id": zone["surface_id"],
+                "drawing_ref": zone["drawing_ref"],
+            }
+            for zone in request["zones"]
+        ]
+        step["common_basis"] = request["common_basis"]
+    if request.get("turning_phase"):
+        step["turning_phase"] = request["turning_phase"]
     if method in CUTTING:
         step.setdefault("approach", None)
         step.setdefault("overrun", None)
     label = request["labels"].get(request["drawing_ref"], "")
     issues = validate_geometry(step, request)
+    if request.get("zones") and step["cut"] not in {
+        "skin",
+        "continuous",
+        "light_interrupt",
+    }:
+        issues.append(
+            "Для общего прохода требуется продольное черновое точение"
+        )
+    if step.get("turning_phase") == "rough" and step["cut"] == "precision":
+        issues.append("Чистовой рез противоречит черновому переходу")
     if "axial_dimensions" in request and step.get("cut"):
         check_length(step, raw, request["axial_dimensions"], issues)
     tool_review(operation, step, raw, label)
@@ -317,12 +344,13 @@ def estimate_route(
     for group in batches(requests):
         request_batch(ask, common, group, by_number, book, legacy)
         common["previous"] = [
-            [op["number"], step.get("surface_id"), step.get("after")]
+            [op["number"], zone.get("surface_id"), step.get("after")]
             for op in operations
             for setup in op.get("calculation", {})
             .get("fields", {})
             .get("setups", [])
             for step in setup["transitions"]
+            for zone in step.get("zones") or [step]
             if step.get("after") is not None
         ]
     chain_inputs(operations, stock or {})

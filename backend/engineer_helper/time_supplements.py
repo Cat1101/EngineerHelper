@@ -20,6 +20,24 @@ def chain_inputs(operations, stock):
         fields = result["fields"]
         changed = False
         for _, step, _ in input_steps(result):
+            if zones := step.get("zones"):
+                for zone in zones:
+                    identity = zone["surface_id"]
+                    touched.add(identity)
+                    previous.pop(identity, None)
+                    if (
+                        step.get("issues")
+                        or not positive(step.get("before"))
+                        or not positive(step.get("after"))
+                        or not step.get("mode_reference")
+                    ):
+                        continue
+                    previous[identity] = (
+                        positive(step["after"]),
+                        "общий проход " + operation["number"],
+                        (zone["drawing_ref"], False),
+                    )
+                continue
             identity = step.get("surface_id")
             if not identity:
                 continue

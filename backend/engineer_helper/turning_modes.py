@@ -28,6 +28,7 @@ def apply_mode(step, limits, allowed):
         or (
             count != mode["requested"]
             and step.get("turning_class") != "rz80_it12_14"
+            and step.get("turning_phase") != "rough"
         )
     ):
         step["mode_candidate"] = mode

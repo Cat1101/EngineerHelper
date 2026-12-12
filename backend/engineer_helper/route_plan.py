@@ -134,6 +134,41 @@ def work_items(operation, surface, evidence):
         }
 
 
+def turning_work(items, raw, operation):
+    phase = raw.get("turning_phase")
+    if phase in ("rough", "finish"):
+        operation["turning_phase"] = phase
+    if not raw.get("common_pass"):
+        return items
+    reason = check_text(raw.get("common_basis"), 300)
+    if (
+        phase != "rough"
+        or not reason
+        or len(items) < 2
+        or len({item["surface_id"] for item in items}) != len(items)
+        or any(item["count"] for item in items)
+        or (isinstance(raw.get("setups"), list) and len(raw["setups"]) > 1)
+    ):
+        operation.setdefault("checks", []).append(
+            "Общий проход требует обоснования, одного установа и разных одиночных зон"
+        )
+        operation["hold"] = "Уточнить состав общего прохода"
+        return items
+    zones = [
+        {"surface_id": item["surface_id"], "drawing_ref": item["drawing_ref"]}
+        for item in items
+    ]
+    return [
+        {
+            **items[0],
+            "zones": zones,
+            "common_basis": reason,
+            "label": "Общий черновой проход · "
+            + ", ".join(item["label"] for item in items),
+        }
+    ]
+
+
 def plan_work(plan, operations, surfaces, evidence, variant):
     by_id = {row["id"]: row for row in surfaces}
     for operation, raw in zip(operations, plan["operations"]):
@@ -144,6 +179,8 @@ def plan_work(plan, operations, surfaces, evidence, variant):
             items.extend(work_items(operation, by_id[identity], evidence))
         if not items:
             continue
+        if operation["kind"] == "turning":
+            items = turning_work(items, raw, operation)
         requested = raw.get("setups")
         setups = []
         if isinstance(requested, list):

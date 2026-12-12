@@ -93,6 +93,8 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
             step.get("method") != operation["kind"]
             or identity != planned["surface_id"]
             or step.get("drawing_ref") != planned.get("drawing_ref")
+            or step.get("zones") != planned.get("zones")
+            or step.get("common_basis") != planned.get("common_basis")
             or decimal(step.get("count") or 0) != (planned.get("count") or 1)
         ):
             mode_gaps[key] = (
@@ -102,11 +104,33 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
             linked.add(planned["surface_id"])
             chains.setdefault(planned["surface_id"], []).append((key, {}, {}))
             continue
+        if step.get("zones") and (
+            not planned
+            or not planned.get("common_basis")
+            or operation.get("turning_phase") != "rough"
+            or step.get("method") != "turning"
+            or decimal(step.get("count") or 0) != 1
+        ):
+            reasons.append(f"{key} · общий проход не подтверждён маршрутом")
+            mode_gaps[key] = "Уточнить общий проход"
+            continue
         if identity not in operation.get("surface_ids", []):
             reasons.append(f"{key} · нет привязки к поверхности")
         else:
-            linked.add(identity)
-            chains.setdefault(identity, []).append((key, step, result))
+            zones = step.get("zones") or [
+                {
+                    "surface_id": identity,
+                    "drawing_ref": step.get("drawing_ref"),
+                }
+            ]
+            for zone in zones:
+                target = zone["surface_id"]
+                if target not in operation["surface_ids"]:
+                    reasons.append(f"{key} · посторонняя зона {target}")
+                    continue
+                linked.add(target)
+                item = {**step, "drawing_ref": zone["drawing_ref"]}
+                chains.setdefault(target, []).append((key, item, result))
         issue = geometry_issue(
             step, evidence, calculation["fields"].get("limits", {})
         )
@@ -192,6 +216,14 @@ def chain_review(entries, draft, surface):
                 "basis": result["reference"],
                 "drawing_ref": step.get("drawing_ref"),
                 "method": step["method"],
+                **(
+                    {
+                        "zones": step["zones"],
+                        "common_basis": step["common_basis"],
+                    }
+                    if step.get("zones")
+                    else {}
+                ),
             }
         )
     if not entries:
