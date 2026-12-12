@@ -24,7 +24,7 @@ from .process_audit import (
     route_gaps,
 )
 from .process_changes import scoped_changes
-from .qwen import QwenClient, parse_response
+from .qwen import QwenClient, TruncatedResponse, parse_response
 from .route_estimates import estimate_route
 from .route_plan import plan_work, stock_review
 from .route_totals import finalize
@@ -731,18 +731,31 @@ def model_json(client, task, *, images=(), max_tokens):
     effort = os.getenv("QWEN_PROCESS_REASONING_EFFORT")
     if effort is None and client.model == "qwen/qwen4-35b-a3b":
         effort = "none"
-    reply = client.complete(
-        [
-            {
-                "role": "system",
-                "content": stage_instructions(task.get("stage")),
-            },
-            {"role": "user", "content": content},
-        ],
-        max_tokens=max_tokens,
-        reasoning_effort=effort,
-        json_object=True,
-    )
+    instructions = stage_instructions(task.get("stage"))
+
+    def request(system, limit):
+        return client.complete(
+            [
+                {"role": "system", "content": system},
+                {"role": "user", "content": content},
+            ],
+            max_tokens=limit,
+            reasoning_effort=effort,
+            json_object=True,
+        )
+
+    try:
+        reply = request(instructions, max_tokens)
+    except TruncatedResponse:
+        if task.get("stage") not in {"observe", "plan"}:
+            raise
+        if task["stage"] == "observe":
+            instructions = instructions.partition("## Этап plan")[0]
+        instructions += (
+            "\nОтвет не поместился. Верни целый JSON без отступов. "
+            "Сохрани все привязки, используй короткие формулировки."
+        )
+        reply = request(instructions, 16384)
     return parse_response(reply.get("content") or "")
 
 

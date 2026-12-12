@@ -225,6 +225,10 @@ def run_tool(name, arguments, drawing):
     return {"error": "Неизвестный инструмент или неверные аргументы"}, []
 
 
+class TruncatedResponse(RuntimeError):
+    """A structured response reached the provider's output token limit."""
+
+
 class QwenClient:
     def __init__(self):
         api_key = os.getenv("QWEN_API_KEY", "").strip()
@@ -315,7 +319,7 @@ class QwenClient:
         if choice.get("finish_reason") == "length" and (
             structured or json_object
         ):
-            raise RuntimeError("Ответ Qwen прерван по лимиту токенов")
+            raise TruncatedResponse("Ответ Qwen прерван по лимиту токенов")
         return choice["message"]
 
     def read_image(self, image, question, max_tokens, *, png=False):
