@@ -21,6 +21,7 @@ from PIL import Image, ImageOps
 
 from .casting import Foundry, casting_check
 from .drawing_variants import drawing_variants, select_variant
+from .machining_time import calculate_operation
 from .operation_draft import create_draft
 from .pdf_card import build_pdf_card
 from .pdf_geometry import review_pdf_geometry
@@ -367,6 +368,8 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.analyze_drawing(process=True)
         elif route == "/api/process-revision":
             self.process_action(revise_route)
+        elif route == "/api/process-time":
+            self.process_action(calculate_operation)
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
