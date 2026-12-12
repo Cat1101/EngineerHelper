@@ -276,6 +276,58 @@ button.record:hover { background: #f0f7f3; }
 .decision-field button { justify-self: start; }
 .decision-field textarea { width: 100%; resize: vertical; }
 
+.route-tools, .route-content, .setup-editor, .revision-list, .revision-row {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.route-tools { margin-bottom: 12px; }
+.route-error { color: #962e12; font-size: .86rem; }
+.route-dialog {
+  width: min(840px, 96vw);
+  max-height: 92vh;
+  border: 0;
+  padding: 0;
+  border-radius: 12px;
+  color: var(--ink);
+  background: #f7faf8;
+}
+.route-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.route-dialog::backdrop { background: #112e2966; }
+.route-dialog header, .route-dialog footer, .revision-heading, .transition-editor {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.route-dialog header, .route-dialog footer {
+  padding: 14px 18px;
+  background: white;
+  border-block: 1px solid var(--border);
+}
+.route-dialog footer p, .transition-editor label { flex: 1 1 220px; }
+.route-content { padding: 16px; overflow-y: auto; font-size: .88rem; }
+.route-content .button { white-space: normal; }
+.route-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px; }
+.revision-row, .route-content fieldset {
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  margin: 0;
+  min-width: 0;
+}
+.route-content legend { font-weight: 650; color: var(--green); }
+.route-content textarea { min-height: 60px; resize: vertical; }
+.revision-heading > button { border: 0; color: var(--green); text-align: left; }
+.setup-editor .order-controls { justify-content: end; }
+.route-choices { max-height: 175px; overflow-y: auto; }
+.route-choices label { display: flex; align-items: baseline; gap: 6px; margin-block: 4px; }
+.route-dialog .editor-field { min-width: 0; }
+.route-dialog .editor-field :is(input, select, textarea) { width: 100%; }
+
 .process-operations {
   display: grid;
   gap: 6px;

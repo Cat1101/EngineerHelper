@@ -1,4 +1,5 @@
 import { sourceEntry } from "./plant-resources.js";
+import { routeToolbar } from "./process-editor.js";
 
 function node(tag, text = "", className = "") {
   const element = document.createElement(tag);
@@ -207,7 +208,14 @@ function operationEntry(operation, draft, review, controls) {
   );
   const body = node("div", "", "process-operation-body");
   if (operation.hold) body.append(node("p", operation.hold, "operation-message process-message"));
-  body.append(node("p", operation.action, "process-action"));
+  if (operation.needs_review && !done) body.append(node("p", "После правки проверьте переходы и совместимость ресурсов.", "operation-message"));
+  if (operation.setups?.length) {
+    for (const setup of operation.setups) {
+      body.append(list(setup.name, setup.transitions.map(text => node("li", text))));
+    }
+  } else body.append(node("p", operation.action, "process-action"));
+  if (operation.machine_note) body.append(node("p", "Оборудование · " + operation.machine_note));
+  if (operation.tool_note) body.append(node("p", "Инструмент · " + operation.tool_note));
 
   if (operation.surface_ids?.length) body.append(routeLinks(operation.surface_ids, [], draft));
   if (operation.drawing_refs.length) body.append(evidenceLinks(operation.drawing_refs, draft, controls));
@@ -228,7 +236,7 @@ function operationEntry(operation, draft, review, controls) {
     results.append(items);
     body.append(results);
   }
-  if (!selected.size && !["deburring", "inspection", "marking"].includes(operation.kind)) {
+  if (!selected.size && !operation.machine_note && !operation.tool_note && !["deburring", "inspection", "marking"].includes(operation.kind)) {
     body.append(node("p", "Ресурсы для операции требуют подбора технологом.", "operation-message"));
   }
   if (operation.checks.length) {
@@ -256,7 +264,7 @@ export function processPanel(draft, review, controls) {
   const panel = node("section", "", "process-panel");
   const header = node("div", "", "process-header");
   const intro = node("div", "", "process-intro");
-  intro.append(node("h3", "Черновик техпроцесса"));
+  intro.append(node("h3", draft?.approval && !controls.stale ? "Согласованный маршрут" : "Черновик техпроцесса"));
   if (draft) {
     intro.append(node("p", `${draft.operations.length} операций · ${draft.model}`, "operation-message"));
   }
@@ -304,6 +312,7 @@ export function processPanel(draft, review, controls) {
     panel.append(status);
   }
   if (!draft) return panel;
+  panel.append(routeToolbar(draft, controls));
   if (draft.surfaces) panel.append(surfaceTree(draft, review, controls));
   if (draft.findings) panel.append(auditPanel(draft, controls));
   if (draft.decisions?.length) {

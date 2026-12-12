@@ -3,6 +3,7 @@ import { readDraft, saveDraft } from "./draft.js";
 import { operationForm, operationSummary } from "./operation.js";
 import { plantLookup } from "./plant-resources.js";
 import { processPanel } from "./process-draft.js";
+import { engineerRoute } from "./process-editor.js";
 
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -504,9 +505,10 @@ async function buildProcess(drawing) {
     if (variant) query.set("variant", variant);
     let changes = processChanges(drawing);
     const previousDraft = activeProcess(drawing).draft;
-    if (previousDraft?.decisions?.length) {
+    if (previousDraft?.decisions?.length || previousDraft?.edited) {
       changes ||= { sha256, page, records: [], removed: [] };
       changes.decisions = previousDraft.decisions;
+      if (previousDraft.edited) changes.route = engineerRoute(previousDraft);
       changes.variant = variant || "";
     }
     const request = { method: "POST", body: pdfFile };
@@ -524,6 +526,13 @@ async function buildProcess(drawing) {
     }
     if ((result.variant?.id || "") !== (variant || "")) {
       throw new Error("Ответ относится к другому исполнению. Повторите построение.");
+    }
+    if (previousDraft) {
+      result.history = [...(previousDraft.history || []), {
+        action: "Пересборка", author: result.model, at: new Date().toISOString(),
+        note: "Сформирована новая версия. Требуется повторная сверка.",
+      }];
+      drawing.review_state.checked = false;
     }
     if (variant) {
       drawing.process_runs = { ...drawing.process_runs, [variant]: { draft: result, review: {}, stale: false } };
@@ -570,6 +579,17 @@ function renderProcess(drawing) {
   const hasText = Boolean(drawing.pdf_text && drawing.source?.format === "pdf");
   const variant = drawing.process_variants?.find((item) => item.id === drawing.process_variant);
   const run = activeProcess(drawing);
+  function record(action, author, note) {
+    const event = { action, author, note, at: new Date().toISOString() };
+    (run.draft.history ||= []).push(event);
+    return event;
+  }
+  function withdrawApproval(note) {
+    if (!run.draft.approval) return;
+    record("Согласование снято", "Технолог", note);
+    delete run.draft.approval;
+    run.draft.status = "draft";
+  }
   const chooseVariant = Boolean(drawing.process_variants?.length && !variant);
   return processPanel(run.draft, run.review || {}, {
     available: hasText && Boolean(pdfFile) && Boolean(drawing.process_variants) && !chooseVariant && !drawing.layout_issue,
@@ -594,9 +614,37 @@ function renderProcess(drawing) {
     },
     start: () => buildProcess(drawing),
     openEvidence: selectRegion,
+    revise: async changes => {
+      const { history = [], ...draft } = run.draft;
+      const revised = await json("./api/process-revision", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ draft, ...changes }),
+      });
+      if (current !== drawing || run.stale || processRequests.has(drawing)) {
+        throw new Error("Состояние чертежа изменилось. Откройте редактор заново.");
+      }
+      revised.history = [...history, ...revised.history];
+      run.draft = revised;
+      run.review = {};
+      if (!variant) {
+        drawing.process_draft = revised;
+        drawing.process_review = {};
+      }
+      drawing.review_state.checked = false;
+      renderDetails();
+      await persistDraft();
+    },
+    approve: ({author, note}) => {
+      run.draft.approval = record("Согласование", author, note);
+      run.draft.status = "approved";
+      renderDetails();
+      persistDraft();
+    },
     decide: (issue, note) => {
       if (current !== drawing || run.stale || processRequests.has(drawing)) return;
       const draft = run.draft;
+      withdrawApproval("Изменено решение по замечанию.");
+      record("Решение по замечанию", "Технолог", issue + " — " + (note || "решение снято"));
       draft.decisions = draft.decisions.filter(item => item.issue !== issue);
       if (note) draft.decisions.push({ issue, note });
       draft.decisions_pending = true;
@@ -609,12 +657,15 @@ function renderProcess(drawing) {
     check: (number, checked) => {
       if (current !== drawing || run.stale) return;
       const review = { ...run.review, [number]: checked };
+      const withdrawn = !checked && run.draft.approval;
+      if (withdrawn) withdrawApproval("Снята сверка " + number);
       if (variant) {
         run.review = review;
       } else {
         drawing.process_review = review;
         run.review = review;
       }
+      if (withdrawn) renderDetails();
       persistDraft();
     },
   });
@@ -935,7 +986,12 @@ function buildPrintReport() {
   const { draft, review: marks, stale } = activeProcess(current);
   if (draft?.surfaces) {
     const title = draft.variant?.name || "Текущее исполнение";
-    const state = stale || draft.decisions_pending ? "Требуется пересборка" : "Черновик";
+    const state = stale || draft.decisions_pending ? "Требуется пересборка"
+      : draft.approval ? "Согласовано" : "Черновик";
+    if (draft.blank) printSection(page, "Заготовка маршрута", [draft.blank]);
+    printSection(page, "История согласования", draft.history?.map(event => [
+      new Date(event.at).toLocaleString("ru-RU"), event.action, event.author, event.note,
+    ].join(" · ")));
     const labels = keys => keys.map(key => draft.evidence[key]?.label).filter(Boolean).join(", ");
     printSection(page, title + " · " + state, draft.surfaces.map(surface => [
       surface.id, surface.name, labels(surface.dimension_refs), labels(surface.tolerance_refs),
@@ -948,7 +1004,9 @@ function buildPrintReport() {
     ].join(" · ")));
     printSection(page, "Решения технолога", draft.decisions?.map(item => item.issue + " — " + item.note));
     printSection(page, "Маршрут и ограничения", draft.operations.map(op => [
-      op.number, op.title, op.action, op.hold, op.feasibility?.shop, op.feasibility?.tooling,
+      op.number, op.title, op.setups?.map(item => item.name + " · " + item.transitions.join(" → ")).join(" / ") || op.action,
+      op.machine_note, op.tool_note, ...op.sources.filter(item => op.machines.includes(item.id) || op.tools.includes(item.id)).map(item => item.name || item.text),
+      op.hold, op.feasibility?.shop, op.feasibility?.tooling,
       op.feasibility?.limits, ...op.feasibility?.actions || [],
     ].filter(Boolean).join(" · ")));
   }

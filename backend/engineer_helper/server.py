@@ -49,6 +49,7 @@ STATIC_ASSETS = {
     "/operation.js": "operation.js",
     "/plant-resources.js": "plant-resources.js",
     "/process-draft.js": "process-draft.js",
+    "/process-editor.js": "process-editor.js",
     "/style.css": "style.css",
 }
 ASSET_TYPES = {
