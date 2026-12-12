@@ -11,6 +11,7 @@ from engineer_helper.knowledge_tables import (
     condition_matches,
     lookup_table,
 )
+from engineer_helper.source_regions import open_source_region
 
 try:
     from openpyxl import Workbook
@@ -111,6 +112,12 @@ class CellTests(unittest.TestCase):
         key = old["id"]
         self.assertEqual(self.choose(key, [key])["value"], 0.58)
         self.assertEqual(old["region"], "B2")
+        view = open_source_region(self.store, key)
+        self.assertEqual(view["rows"][0]["values"][1], "0,58")
+        self.assertIn(1, [row["row"] for row in view["rows"]])
+        self.assertIn(3, [row["row"] for row in view["rows"]])
+        with self.assertRaises(ValueError):
+            open_source_region(self.store, key, offered=[])
         self.assertEqual(old["notes"], ["Не применять с центром"])
         self.assertFalse(self.lookup(parameter="removal")["matches"])
         self.publish("0,72")

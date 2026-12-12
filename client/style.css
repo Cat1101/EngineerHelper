@@ -365,6 +365,19 @@ button.record:hover { background: #f0f7f3; }
 .standard-table tbody td:nth-child(-n+3) { min-width: 120px; max-width: 190px; }
 .standard-table td:not(:nth-child(-n+3)) { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .standard-table .button { white-space: normal; text-align: left; }
+.knowledge-dialog { width: min(940px, 94vw); max-height: 88vh; padding: 0; border: 0; border-radius: 12px; color: inherit; }
+.knowledge-dialog::backdrop { background: #10252177; }
+.knowledge-dialog header { position: sticky; top: 0; background: white; padding: 14px 20px; border-bottom: 1px solid var(--border); }
+.knowledge-dialog :is(header, form) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.knowledge-dialog section { padding: 16px 20px; overflow-wrap: anywhere; }
+.knowledge-dialog input { flex: 1; min-width: 180px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
+.knowledge-dialog img { width: 100%; }
+.knowledge-dialog table { border-collapse: collapse; margin-block: 1em; }
+.knowledge-dialog :is(td, th) { padding: 9px; border: 1px solid var(--border); text-align: left; }
+.knowledge-dialog .source-row { background: var(--pale); }
+.knowledge-dialog .source-cell { background: #ffe3a2; font-weight: 700; }
+.source-list { display: grid; gap: 8px; margin-top: 12px; }
+.source-list .button { white-space: normal; text-align: left; justify-content: flex-start; }
 .standard-table small { display: block; font-size: .85em; font-weight: 500; }
 .standard-table td[data-status="estimate"] small { color: #88500c; }
 .standard-table td[data-status="calculated"] small { color: var(--green); }

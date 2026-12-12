@@ -21,6 +21,9 @@ from PIL import Image, ImageOps
 
 from .casting import Foundry, casting_check
 from .drawing_variants import drawing_variants, select_variant
+from .knowledge_search import search_knowledge
+from .knowledge_store import KnowledgeStore
+from .knowledge_vectors import LocalEncoder
 from .machining_time import calculate_operation
 from .norm_sources import norm_sources
 from .operation_draft import create_draft
@@ -36,6 +39,7 @@ from .qwen import MODEL, validate
 from .route_revision import revise_route
 from .route_totals import update_time
 from .rules import machine_hints, round_stock_check
+from .source_regions import open_source_region
 from .vision import TASK_SIZES
 
 LOGGER = logging.getLogger(__name__)
@@ -55,6 +59,7 @@ STATIC_ASSETS = {
     "/process-editor.js": "process-editor.js",
     "/process-time.js": "process-time.js",
     "/route-standard.js": "route-standard.js",
+    "/knowledge.js": "knowledge.js",
     "/style.css": "style.css",
 }
 ASSET_TYPES = {
@@ -140,6 +145,8 @@ class AnalysisServer(ThreadingHTTPServer):
         self.plant_documents = getattr(settings, "plant_documents", None)
         self.foundry = getattr(settings, "foundry", None)
         self.norms = getattr(settings, "norms", {})
+        self.knowledge = getattr(settings, "knowledge", None)
+        self.encoder = getattr(settings, "encoder", None)
 
     def check_stock(self, card):
         stock = card.get("stock") or {}
@@ -159,6 +166,7 @@ class AnalysisServer(ThreadingHTTPServer):
         return {
             "available": has_key and not missing,
             "has_key": has_key,
+            "knowledge": bool(self.knowledge),
             "missing_weights": missing,
             "model": os.getenv("QWEN_MODEL", MODEL),
             "pdf_available": bool(shutil.which("pdftoppm")),
@@ -385,8 +393,43 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.process_action(calculate_operation)
         elif route == "/api/route-time":
             self.process_action(update_time)
+        elif route == "/api/knowledge" and self.server.knowledge:
+            self.process_action(self.knowledge_action)
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
+
+    def knowledge_action(self, payload):
+        store = self.server.knowledge
+        action = payload["action"]
+        if action == "search":
+            return search_knowledge(
+                store,
+                payload["question"],
+                encoder=self.server.encoder,
+                kinds=payload.get("kinds", []),
+                parameter=payload.get("parameter"),
+                unit=payload.get("unit"),
+                conditions=payload.get("conditions"),
+            )
+        if action == "open":
+            return open_source_region(
+                store, payload["id"], preview=payload.get("preview") is True
+            )
+        if action == "list":
+            return {
+                "active": store.editions(),
+                "editions": store.editions(active=False),
+            }
+        if action == "preview":
+            return {
+                "items": store.preview(
+                    payload["id"], offset=int(payload.get("offset", 0))
+                )
+            }
+        if action == "activate":
+            store.activate(payload["id"], payload["author"])
+            return {"active": store.editions()}
+        raise ValueError("Неизвестное действие со справочником")
 
     def process_action(self, action):
         payload = self.read_card_payload()
@@ -394,6 +437,10 @@ class DrawingHandler(BaseHTTPRequestHandler):
             return
         try:
             result = action(payload)
+        except PermissionError:
+            self.send_json(
+                HTTPStatus.FORBIDDEN, {"error": "Нет доступа к редакции"}
+            )
         except ValueError as error:
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
         except (
@@ -751,6 +798,9 @@ def main():
     parser.add_argument("--tool-inventory", type=Path)
     parser.add_argument("--capabilities", type=Path)
     parser.add_argument("--handbook", type=Path)
+    parser.add_argument("--knowledge-db", type=Path)
+    parser.add_argument("--knowledge-plant", action="store_true")
+    parser.add_argument("--knowledge-encoder", type=Path)
     parser.add_argument("--plant-pdf", type=Path, action="append", default=[])
     parser.add_argument(
         "--plant-index",
@@ -762,6 +812,18 @@ def main():
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--port", type=int, default=8765)
     settings = parser.parse_args()
+    if settings.knowledge_db:
+        access = (
+            ("general", "plant") if settings.knowledge_plant else ("general",)
+        )
+        settings.knowledge = KnowledgeStore(
+            settings.knowledge_db, access=access
+        )
+        if settings.knowledge_encoder:
+            try:
+                settings.encoder = LocalEncoder(settings.knowledge_encoder)
+            except Exception as error:  # noqa: BLE001 - optional ONNX runtime
+                LOGGER.warning("Продолжаем с FTS5, E5 недоступна · %s", error)
     if not (settings.client_dir / "index.html").is_file():
         parser.error(
             "Запустите из корня репозитория или укажите --client-dir."
