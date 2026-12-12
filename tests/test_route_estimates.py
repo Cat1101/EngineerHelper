@@ -41,6 +41,49 @@ def proposal(request):
 
 
 class EstimateTests(unittest.TestCase):
+    def test_only_conflicting_diameter_is_retried_with_its_own_callout(self):
+        operations = [
+            {
+                "number": number,
+                "kind": "turning",
+                "surface_ids": ["S01"],
+                "sources": [],
+                "setups": [{"name": "А", "transitions": ["Точить"]}],
+                "work": [[{"surface_id": "S01", "drawing_ref": ref}]],
+            }
+            for number, ref in [("005", "a"), ("010", "a"), ("015", "b")]
+        ]
+        calls = []
+
+        def ask(task):
+            calls.append([row["number"] for row in task["operations"]])
+            sizes = {"005": (115, 112), "010": (115, 109), "015": (115, 50)}
+            if "corrections" in task:
+                self.assertIn("Разрыв 3 мм", str(task["corrections"]))
+                sizes["010"] = (112, 109)
+            answers = {}
+            for row in task["operations"]:
+                answer = proposal(row)
+                before, after = sizes[row["number"]]
+                answer["steps"]["1.1"].update(before=before, after=after)
+                answers[row["number"]] = answer
+            return {"estimates": answers}
+
+        estimate_route(
+            ask,
+            operations,
+            [{"id": "S01", "dimension_refs": ["a", "b"]}],
+            {"a": {"label": "⌀109"}, "b": {"label": "⌀50"}},
+            "",
+            {"form": "round", "diameter": 115},
+            None,
+            None,
+        )
+        self.assertEqual(calls, [["005", "010", "015"], ["010"]])
+        self.assertEqual(
+            operations[1]["proposal"]["steps"]["1.1"]["before"], 112
+        )
+
     def test_bad_common_pass_invalidates_prior_diameters_in_following_prompts(
         self,
     ):

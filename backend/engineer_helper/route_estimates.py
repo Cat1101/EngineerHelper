@@ -1,5 +1,6 @@
 """Request small, independently recoverable groups of operation inputs."""
 
+import math
 import re
 
 from .axial_lengths import axial_spans, check_length, length_candidates
@@ -332,9 +333,46 @@ def turning_feedback(request, fields, stock):
     return issues
 
 
+def check_diameter_chain(fields, previous):
+    """Keep the original proposal, ask again only for a conflicting cut."""
+    known = {
+        (entry["surface_id"], entry["drawing_ref"]): entry
+        for entry in previous
+    }
+    issues = []
+    for i, setup in enumerate(fields.get("setups", []), 1):
+        for j, step in enumerate(setup["transitions"], 1):
+            if step.get("method") not in {"turning", "grinding"}:
+                continue
+            before = positive(step.get("before"))
+            for zone in step.get("zones") or [step]:
+                key = (zone.get("surface_id"), zone.get("drawing_ref"))
+                source = known.pop(key, None)
+                if not source or not before or step.get("internal"):
+                    continue
+                expected = source["after"]
+                if math.isclose(before, expected):
+                    continue
+                difference = abs(expected - before)
+                message = (
+                    f"{i}.{j} · {key[0]} / {key[1]} · после операции "
+                    f"{source['operation']} Ø{expected:g} мм, начало "
+                    f"Ø{before:g} мм. Разрыв {difference:g} мм по диаметру. "
+                    "Сверьте предшествующий переход и припуск на отделку"
+                )
+                step["issues"].append(message)
+                issues.append(message)
+    return issues
+
+
 def request_batch(ask, common, group, by_number, book, legacy):
     remaining = list(group)
     feedback = {}
+    predecessors = {}
+    earlier = []
+    for request in group:
+        predecessors[request["number"]] = list(earlier)
+        earlier.append(by_number[request["number"]])
     for attempt in range(2):
         task = {
             **common,
@@ -389,9 +427,16 @@ def request_batch(ask, common, group, by_number, book, legacy):
                     fields = proposed_inputs(
                         op, request, row, book, common["stock"]
                     )
+                previous_sizes_for_step = previous_sizes(
+                    predecessors[number], common.get("previous", [])
+                )
+                chain_issues = check_diameter_chain(
+                    fields, previous_sizes_for_step
+                )
                 issues = turning_feedback(
                     request, fields, common.get("stock") or {}
                 )
+                issues = list(dict.fromkeys(chain_issues + issues))
                 result = calculate_operation(fields)
             except (ValueError, KeyError, TypeError, AttributeError) as error:
                 feedback[number] = (
@@ -407,9 +452,14 @@ def request_batch(ask, common, group, by_number, book, legacy):
                 or not steps[item["id"]]
             ]
             previous = op.get("calculation")
-            quality = (len(missing), len(issues), len(result["missing"]))
+            quality = (
+                len(missing),
+                len(chain_issues),
+                len(issues),
+                len(result["missing"]),
+            )
             if not previous or quality < tuple(
-                previous.get("quality", (9999, 9999, 9999))
+                previous.get("quality", (9999,) * len(quality))
             ):
                 result["quality"] = list(quality)
                 op["calculation"] = result
@@ -433,33 +483,52 @@ def request_batch(ask, common, group, by_number, book, legacy):
         )
 
 
-def previous_sizes(operations):
-    sizes = {}
+def previous_sizes(operations, initial=()):
+    sizes = {
+        (entry["surface_id"], entry["drawing_ref"]): entry for entry in initial
+    }
     for operation in operations:
         if operation["kind"] not in CUTTING:
             continue
         fields = operation.get("calculation", {}).get("fields", {})
-        for identity in operation.get("surface_ids", []):
-            sizes.pop(identity, None)
+        affected = set(operation.get("surface_ids", []))
+        covered = {
+            zone.get("surface_id")
+            for setup in fields.get("setups", [])
+            for step in setup["transitions"]
+            for zone in step.get("zones") or [step]
+            if zone.get("drawing_ref")
+        }
+        for key in list(sizes):
+            if key[0] in affected and (
+                operation.get("hold") or key[0] not in covered
+            ):
+                sizes.pop(key)
         if operation.get("hold"):
             continue
         for setup in fields.get("setups", []):
             for step in setup["transitions"]:
                 for zone in step.get("zones") or [step]:
                     identity = zone.get("surface_id")
-                    sizes.pop(identity, None)
+                    ref = zone.get("drawing_ref")
+                    key = (identity, ref)
+                    sizes.pop(key, None)
                     if (
                         identity
+                        and operation["kind"] in {"turning", "grinding"}
+                        and not step.get("internal")
                         and not step.get("issues")
                         and step.get("mode_reference")
                         and positive(step.get("before"))
                         and positive(step.get("after"))
+                        and positive(step["before"]) > positive(step["after"])
                     ):
-                        sizes[identity] = [
-                            operation["number"],
-                            identity,
-                            step["after"],
-                        ]
+                        sizes[key] = {
+                            "operation": operation["number"],
+                            "surface_id": identity,
+                            "drawing_ref": ref,
+                            "after": positive(step["after"]),
+                        }
     return list(sizes.values())
 
 
