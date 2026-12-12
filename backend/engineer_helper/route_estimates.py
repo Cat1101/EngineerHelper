@@ -31,8 +31,7 @@ DIAMETER = re.compile(r"[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)")
 def requests_for(operation, labels):
     work = operation.get("work")
     if not work:
-        identity = next(iter(operation.get("surface_ids", [])), "")
-        work = [[{"surface_id": identity}]]
+        work = [[{"surface_id": ""}]]
     for i, group in enumerate(work, 1):
         for j, item in enumerate(group, 1):
             yield {
@@ -40,7 +39,7 @@ def requests_for(operation, labels):
                 "surface_id": item["surface_id"],
                 "labels": labels.get(item["surface_id"], {}),
                 "drawing_ref": item.get("drawing_ref"),
-                "count": item.get("count"),
+                "count": item.get("count") or 1,
             }
 
 
@@ -71,6 +70,19 @@ def validate_geometry(step, request):
         step["count"] = request["count"]
     if method not in CUTTING:
         return issues
+    note = step["mode_reference"].casefold()
+    if method in {"splines", "grinding"}:
+        if re.search(r"мм\s*/\s*(ход|об|зуб)", note):
+            step["feed"] = None
+            issues.append("Требуется продольная подача в мм/мин")
+        if re.search(r"(?<!м)м\s*/\s*с\b", note):
+            step["speed"] = None
+            issues.append("Скорость нужна в м/мин, проверьте перевод из м/с")
+    if method == "drilling" and positive(step.get("after")) != positive(
+        step.get("diameter")
+    ):
+        step["after"] = None
+        issues.append("Диаметр сверла не соответствует отверстию")
     thread = next(
         (
             text
@@ -261,7 +273,6 @@ def estimate_route(
         "blank": blank,
         "stock": stock,
         "production": "Мелкосерийное",
-        "batch_size": 10,
         "sequence": [
             [op["number"], op["kind"], op.get("surface_ids", [])]
             for op in operations

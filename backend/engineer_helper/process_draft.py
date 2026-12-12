@@ -27,6 +27,7 @@ from .process_changes import scoped_changes
 from .qwen import QwenClient, parse_response
 from .route_estimates import estimate_route
 from .route_plan import plan_work, stock_review
+from .route_totals import finalize
 from .surfaces import (
     REFERENCE_FIELDS,
     add_surface_evidence,
@@ -35,6 +36,7 @@ from .surfaces import (
     surface_map,
 )
 from .thread_labels import normalize_thread_text, thread_callout
+from .time_coverage import CUTTING, input_steps
 from .vision import encode_image
 
 MAX_OPERATIONS = 18
@@ -1143,6 +1145,18 @@ def build_process_draft(
         stock=stock,
         book=(norms or {}).get("handbook"),
     )
+    for operation in operations:
+        if operation["kind"] not in CUTTING or not operation.get(
+            "calculation"
+        ):
+            continue
+        operation["tools"] = list(
+            dict.fromkeys(
+                item["resource"]["tool_id"]
+                for _, item, _ in input_steps(operation["calculation"])
+                if item.get("resource", {}).get("tool_id")
+            )
+        )
     if not surfaces:
         checks.append(
             "Qwen не вернула карту с привязками. Полнота маршрута не подтверждена."
@@ -1160,26 +1174,30 @@ def build_process_draft(
     refs.update(bound_refs)
     refs.update(updates)
     refs.update(stock["drawing_refs"])
-    return {
-        "status": "draft",
-        "preliminary": preliminary,
-        "stock": stock,
-        "blank": blank,
-        "operation_kinds": {key: title for key, (title, _) in KINDS.items()},
-        "history": [],
-        "corrections": len(set(removed) | set(updates)),
-        "model": client.model,
-        "variant": variant_info,
-        "surfaces": surfaces,
-        "audit_status": audit_status,
-        "findings": findings,
-        "decisions": decisions,
-        "operations": operations,
-        "bound_refs": bound_refs,
-        "evidence": {
-            key: item for key, item in evidence.items() if key in refs
-        },
-        "checks": checks,
-        "warning": warning,
-        "sources_loaded": sources_loaded,
-    }
+    return finalize(
+        {
+            "status": "draft",
+            "preliminary": preliminary,
+            "stock": stock,
+            "blank": blank,
+            "operation_kinds": {
+                key: title for key, (title, _) in KINDS.items()
+            },
+            "history": [],
+            "corrections": len(set(removed) | set(updates)),
+            "model": client.model,
+            "variant": variant_info,
+            "surfaces": surfaces,
+            "audit_status": audit_status,
+            "findings": findings,
+            "decisions": decisions,
+            "operations": operations,
+            "bound_refs": bound_refs,
+            "evidence": {
+                key: item for key, item in evidence.items() if key in refs
+            },
+            "checks": checks,
+            "warning": warning,
+            "sources_loaded": sources_loaded,
+        }
+    )

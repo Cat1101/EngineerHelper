@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from .plant_resources import check_text
 from .process_audit import route_gaps
 from .process_draft import KINDS, NITRIDING_STEP, SURFACE_REMOVAL
+from .route_totals import finalize
 
 
 def required(value, label, limit=500):
@@ -207,12 +208,18 @@ def revise_route(payload):
             )
         if affected:
             operation.pop("calculation", None)
+            operation.pop("work", None)
             operation.pop("feasibility", None)
             operation["needs_review"] = True
         remap_sources(operation)
         operations.append(operation)
     if not affected and len(operations) == len(originals):
         raise ValueError("Маршрут не изменился.")
+    if blank != draft.get("blank", ""):
+        draft["stock"] = {
+            "status": "incomplete",
+            "missing": ["Перепроверить изменённую заготовку"],
+        }
     draft.update(
         operations=operations, blank=blank, status="draft", edited=True
     )
@@ -223,4 +230,4 @@ def revise_route(payload):
         "operations": [editable_operation(op) for op in operations],
     }
     draft.setdefault("history", []).append(event)
-    return draft
+    return finalize(draft)

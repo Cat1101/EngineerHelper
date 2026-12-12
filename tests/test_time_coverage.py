@@ -1,6 +1,7 @@
 import unittest
 
 from engineer_helper.machining_time import calculate_operation
+from engineer_helper.route_totals import summarize, update_time
 from engineer_helper.time_coverage import route_coverage
 
 
@@ -54,6 +55,31 @@ def sample_route():
 
 
 class CoverageTests(unittest.TestCase):
+    def test_tolerance_breaks_whole_operation(self):
+        draft = sample_route()
+        draft["surfaces"][0]["dimension_refs"] = ["a"]
+        draft["evidence"] = {"a": {"label": "⌀50k6(+0,018/+0,002)"}}
+        result = summarize(draft)
+        self.assertIn(
+            "поля допуска", str(result["coverage"]["allowances"]["gaps"])
+        )
+        self.assertEqual(result["excluded"], ["010"])
+        self.assertIsNone(result["totals"]["piece"])
+
+    def test_missing_time_removes_previous_total(self):
+        draft = sample_route()
+        draft.update(approval={"author": "Технолог"}, audit_status="reviewed")
+        previous = summarize(draft)
+        self.assertIsNotNone(previous["totals"]["batch"])
+        fields = draft["operations"][0]["calculation"]["fields"]
+        fields["auxiliary"] = None
+        revised = update_time(
+            {"draft": draft, "number": "010", "fields": fields}
+        )
+        self.assertNotIn("approval", revised)
+        self.assertTrue(revised["standard"]["partial"])
+        self.assertIsNone(revised["standard"]["totals"]["batch"])
+
     def test_removed_transition_is_still_in_denominator(self):
         draft = sample_route()
         self.assertEqual(route_coverage(draft)["times"]["complete"], 1)

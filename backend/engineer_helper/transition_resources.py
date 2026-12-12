@@ -15,6 +15,10 @@ def incompatibility(item, callout, method, step):
     name = item["name"].casefold()
     if method == "threading" and callout:
         thread = item.get("thread", {})
+        if not callout["pitch_mm"] and thread.get("pitch_mm") != positive(
+            step.get("feed")
+        ):
+            return "Проверить шаг инструмента по принятой подаче"
         for key in ("diameter_mm", "pitch_mm"):
             if callout[key] and callout[key] != thread.get(key):
                 return "Диаметр или шаг метчика не совпадает с выноской"
@@ -70,8 +74,6 @@ def tool_review(operation, step, raw, label):
         if tool
         else ("cooperation" if raw.get("cooperation") is True else "purchase"),
     }
-    if tool and tool not in operation["tools"]:
-        operation["tools"].append(tool)
 
 
 def apply_machine(operation, row, fields, book):
@@ -91,7 +93,7 @@ def apply_machine(operation, row, fields, book):
     for key, pattern in (
         ("rpm_limit", r"об\s*/\s*мин|мин[-−]1"),
         ("feed_limit", r"мм\s*/\s*мин"),
-        ("capacity", r"мм"),
+        ("capacity", r"(?:высота центров|диаметр сверления).*мм"),
     ):
         value = positive(row.get(key))
         quote = check_text(row.get(key + "_quote"), 250)
@@ -99,7 +101,7 @@ def apply_machine(operation, row, fields, book):
             value
             and quote
             and quote in text
-            and re.search(pattern, quote)
+            and re.search(pattern, quote, re.IGNORECASE)
             and includes_number(quote, value)
         ):
             bounds[key] = value

@@ -34,6 +34,7 @@ from .plant_resources import check_text, lookup_resources
 from .process_draft import ProcessUnavailable, build_process_draft
 from .qwen import MODEL, validate
 from .route_revision import revise_route
+from .route_totals import update_time
 from .rules import machine_hints, round_stock_check
 from .vision import TASK_SIZES
 
@@ -377,6 +378,8 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.process_action(revise_route)
         elif route == "/api/process-time":
             self.process_action(calculate_operation)
+        elif route == "/api/route-time":
+            self.process_action(update_time)
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
