@@ -1,0 +1,76 @@
+import unittest
+
+from engineer_helper.machining_time import calculate_operation
+from engineer_helper.time_coverage import route_coverage
+
+
+def sample_route():
+    steps = [
+        {
+            "surface_id": identity,
+            "method": "turning",
+            "before": 54,
+            "after": 50,
+            "diameter": 54,
+            "speed": 120,
+            "passes": 2,
+            "length": 45,
+            "feed": 0.25,
+            "count": 1,
+            "mode_reference": "Карта",
+        }
+        for identity in ("S01", "S02")
+    ]
+    fields = {
+        "batch_size": 10,
+        "batch_reference": "Заказ",
+        "auxiliary": 1,
+        "rest": 0.2,
+        "service": 0.4,
+        "piece_reference": "Карта",
+        "setups": [
+            {
+                "prepare": 12,
+                "finish": 3,
+                "setup_reference": "Карта",
+                "transitions": steps,
+            }
+        ],
+    }
+    return {
+        "surfaces": [{"id": "S01"}, {"id": "S02"}],
+        "operations": [
+            {
+                "kind": "turning",
+                "number": "010",
+                "surface_ids": ["S01", "S02"],
+                "setups": [
+                    {"transitions": ["Точить первую", "Точить вторую"]}
+                ],
+                "calculation": calculate_operation(fields),
+            }
+        ],
+    }
+
+
+class CoverageTests(unittest.TestCase):
+    def test_removed_transition_is_still_in_denominator(self):
+        draft = sample_route()
+        self.assertEqual(route_coverage(draft)["times"]["complete"], 1)
+        operation = draft["operations"][0]
+        fields = operation["calculation"]["fields"]
+        fields["setups"][0]["transitions"].pop()
+        operation["calculation"] = calculate_operation(fields)
+        operation["setups"][0]["transitions"].pop()
+        coverage = route_coverage(draft)
+        self.assertEqual(coverage["times"]["complete"], 0)
+        self.assertEqual(coverage["allowances"]["complete"], 1)
+        self.assertEqual(coverage["modes"]["total"], 2)
+        self.assertIn("S02", str(coverage["times"]["gaps"]["010"]))
+
+    def test_unassigned_surfaces_require_explicit_exclusion(self):
+        draft = sample_route()
+        draft["surfaces"].append({"id": "S03"})
+        self.assertIn("S03", route_coverage(draft)["allowances"]["gaps"])
+        draft["surfaces"][-1]["exclusion"] = "Литая поверхность по чертежу"
+        self.assertEqual(route_coverage(draft)["allowances"]["total"], 2)
