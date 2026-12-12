@@ -55,6 +55,35 @@ def sample_route():
 
 
 class CoverageTests(unittest.TestCase):
+    def test_spline_tip_diameter_is_not_a_root_diameter(self):
+        draft = sample_route()
+        operation = draft["operations"][0]
+        operation["kind"] = "splines"
+        draft["surfaces"][0]["dimension_refs"] = ["a"]
+        draft["evidence"] = {"a": {"label": "50×h8×2×9g"}}
+        fields = operation["calculation"]["fields"]
+        step = fields["setups"][0]["transitions"][0]
+        step.update(method="splines", drawing_ref="a")
+        operation["calculation"] = calculate_operation(fields)
+        summary = summarize(draft)
+        self.assertIn("впадин", str(summary["coverage"]["modes"]["gaps"]))
+        self.assertIn("S01", summary["coverage"]["allowances"]["gaps"])
+        self.assertIsNone(summary["totals"]["piece"])
+        step.update(before=50, after=47)
+        operation["calculation"] = calculate_operation(fields)
+        self.assertNotIn("S01", route_coverage(draft)["allowances"]["gaps"])
+
+    def test_workpiece_limit_is_independent_of_cutting_diameter(self):
+        draft = sample_route()
+        op = draft["operations"][0]
+        fields = op["calculation"]["fields"]
+        fields["limits"] = {"swing_mm": 52}
+        fields["setups"][0]["transitions"][0]["diameter"] = 50
+        op["calculation"] = calculate_operation(fields)
+        self.assertIn(
+            "предел станка", str(route_coverage(draft)["times"]["gaps"])
+        )
+
     def test_tolerance_breaks_whole_operation(self):
         draft = sample_route()
         draft["surfaces"][0]["dimension_refs"] = ["a"]

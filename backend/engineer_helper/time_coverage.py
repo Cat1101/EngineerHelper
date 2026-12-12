@@ -3,6 +3,8 @@
 import math
 import re
 
+from .pdf_dimensions import spline_signatures
+
 CUTTING = {
     "turning",
     "boring",
@@ -41,7 +43,26 @@ def metric(step, name):
     )
 
 
-def inspect_operation(operation, chains, modes, mode_gaps):
+def geometry_issue(step, evidence, limits):
+    method = step.get("method")
+    if method == "splines":
+        label = evidence.get(step.get("drawing_ref"), {}).get("label", "")
+        after = decimal(step.get("after") or 0)
+        if after and any(
+            after >= float(row[0]) for row in spline_signatures(label)
+        ):
+            return "Для глубины шлицев нужен диаметр впадин меньше диаметра вершин"
+        maximum = limits.get("workpiece_mm")
+    elif method == "turning":
+        maximum = limits.get("swing_mm")
+    else:
+        return None
+    if maximum and decimal(step.get("before") or 0) > maximum:
+        return f"Диаметр до обработки превышает предел станка {maximum:g} мм"
+    return None
+
+
+def inspect_operation(operation, chains, modes, mode_gaps, evidence):
     number = operation["number"]
     calculation = operation.get("calculation", {})
     reasons = list(calculation.get("missing", []))
@@ -85,6 +106,13 @@ def inspect_operation(operation, chains, modes, mode_gaps):
         else:
             linked.add(identity)
             chains.setdefault(identity, []).append((key, step, result))
+        issue = geometry_issue(
+            step, evidence, calculation["fields"].get("limits", {})
+        )
+        if issue:
+            reasons.append(f"{key} · {issue}")
+            mode_gaps[key] = issue
+            continue
         if (
             metric(result, "Глубина за проход") is None
             or metric(result, "Минутная подача") is None
@@ -196,6 +224,10 @@ def chain_review(entries, draft, surface):
                 issues.append("Нужна привязка конечного диаметра")
             elif not limit[0] <= previous <= limit[1]:
                 issues.append("Конечный размер вне поля допуска выноски")
+        for step in steps:
+            issue = geometry_issue(step, evidence, {})
+            if issue:
+                issues.append(issue)
     return {
         "steps": steps,
         "labels": labels,
@@ -229,7 +261,9 @@ def route_coverage(draft):
     for operation in draft["operations"]:
         number = operation["number"]
         numbers.add(number)
-        reasons = inspect_operation(operation, chains, modes, mode_gaps)
+        reasons = inspect_operation(
+            operation, chains, modes, mode_gaps, draft.get("evidence", {})
+        )
         if reasons:
             time_gaps[number] = reasons
     surface_gaps = {}
