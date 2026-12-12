@@ -312,6 +312,23 @@ def operation_details(op, row):
     )
 
 
+MODE_LABELS = {"sources": "Только источники", "assistant": "Помощник"}
+MEASURE_LABELS = {
+    "piece": "Тшт",
+    "setup": "Тпз",
+    "batch": "Партия",
+    "unit": "Тшт-к",
+}
+
+
+def summary_value(row, key):
+    value = row[key]
+    status = row.get("states", {}).get(key)
+    if not status or value is None:
+        return value
+    return f"{text(value)} · {STATUS[status]}"
+
+
 def summary_rows(standard):
     for row in standard["rows"]:
         yield [
@@ -319,13 +336,32 @@ def summary_rows(standard):
             row["title"],
             ", ".join(row["machines"]),
             ", ".join(row["tools"]),
-            row["piece"],
-            row["setup"],
-            row["batch_size"],
-            row["batch"],
-            row["unit"],
+            *(
+                summary_value(row, key)
+                for key in ("piece", "setup", "batch_size", "batch", "unit")
+            ),
             STATUS[row["status"]],
         ]
+    if standard.get("modes"):
+        for mode, title in MODE_LABELS.items():
+            data = standard["modes"][mode]
+            values = {
+                key: f"{text(data['totals'][key])} · {count} из {len(standard['rows'])}"
+                for key, count in data["coverage"].items()
+            }
+            yield [
+                "Σ",
+                title,
+                "",
+                "",
+                values["piece"],
+                values["setup"],
+                standard["batch_size"] if data["coverage"]["batch"] else None,
+                values["batch"],
+                values["unit"],
+                "Частичная сумма" if data["partial"] else "Итого",
+            ]
+        return
     totals = standard["totals"]
     yield [
         "Σ",
@@ -410,7 +446,20 @@ def route(trial, index):
         ],
         summary_rows(standard),
     )
-    body += f'<p class="flag">Исключены из суммы · {text(", ".join(standard["excluded"]))}</p>'
+    if standard.get("modes"):
+        for mode, title in MODE_LABELS.items():
+            excluded = standard["modes"][mode]["excluded"]
+            lines = [
+                f"{MEASURE_LABELS[key]} · {', '.join(numbers)}"
+                for key, numbers in excluded.items()
+                if numbers
+            ]
+            if lines:
+                body += details(
+                    title + " · исключены по показателям", listing(lines)
+                )
+    else:
+        body += f'<p class="flag">Исключены из суммы · {text(", ".join(standard["excluded"]))}</p>'
     body += listing(standard["issues"])
     body += "<h3>Независимая сверка</h3>" + listing(
         trial["evaluation"]["open"]

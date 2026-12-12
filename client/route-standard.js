@@ -3,6 +3,8 @@ import { button, element } from "./process-editor.js";
 const format = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 5 });
 const statusNames = { calculated: "По источникам", incomplete: "Не подтверждено", estimate: "Оценка" };
 const measures = ["piece", "setup", "batch_size", "batch", "unit"];
+const modeTitles = { sources: "Только источники", assistant: "Помощник" };
+const labels = { piece: "Тшт", setup: "Тпз", batch: "Партия", unit: "Тшт-к" };
 const captions = ["Операция", "Станок", "Инструмент", "Тшт", "Тпз", "N", "Партия", "Тшт-к", "Статус"];
 
 function number(value) {
@@ -114,7 +116,25 @@ function resourceLabel(items) {
   return items.map(value => value.match(/Модель: ([^·]+)/)?.[1]?.trim() || value).join(", ") || "—";
 }
 
-function summaryTable(standard, print) {
+function appendModeTotals(grid, standard, mode) {
+  const data = standard.modes[mode];
+  const row = grid.createTFoot().insertRow();
+  const heading = row.insertCell();
+  heading.colSpan = 3;
+  heading.textContent = modeTitles[mode];
+  for (const key of measures) {
+    const cell = row.insertCell();
+    if (key === "batch_size") {
+      cell.textContent = data.coverage.batch ? number(standard.batch_size) : "—";
+    } else {
+      cell.textContent = number(data.totals[key]);
+      cell.append(element("small", data.coverage[key] + " из " + standard.rows.length));
+    }
+  }
+  row.insertCell().textContent = data.partial ? "Частичная сумма" : "Итого";
+}
+
+function summaryTable(standard, print, mode = "assistant") {
   const grid = element("table", "", "standard-table");
   grid.createCaption().textContent = "Время в минутах · N в штуках · прочерк означает отсутствие данных";
   const header = grid.createTHead().insertRow();
@@ -130,9 +150,26 @@ function summaryTable(standard, print) {
       cell.textContent = resourceLabel(list);
       cell.title = list.join("\n");
     }
-    for (const key of measures) row.insertCell().textContent = number(item[key]);
-    row.insertCell().textContent = statusNames[item.status];
+    for (const key of measures) {
+      const state = item.states?.[key];
+      const cell = row.insertCell();
+      const allowed = mode === "assistant" || state === "calculated";
+      cell.textContent = allowed ? number(item[key]) : "—";
+      if (state && item[key] != null) {
+        cell.dataset.status = state;
+        cell.append(element("small", allowed ? statusNames[state] : "Исключено"));
+      }
+    }
+    row.insertCell().textContent = mode === "sources" && item.status === "estimate"
+      ? "Есть допущения" : statusNames[item.status];
     row.dataset.status = item.status;
+  }
+  const wrap = element("div", "", "standard-scroll");
+  wrap.append(grid);
+  if (standard.modes) {
+    appendModeTotals(grid, standard, "sources");
+    if (mode === "assistant") appendModeTotals(grid, standard, "assistant");
+    return wrap;
   }
   const total = grid.createTFoot().insertRow();
   const heading = total.insertCell();
@@ -142,15 +179,13 @@ function summaryTable(standard, print) {
     total.insertCell().textContent = number(key === "batch_size" ? standard.batch_size : standard.totals[key]);
   }
   total.insertCell().textContent = standard.estimate ? "Оценка" : standard.partial ? "Неполно" : "По источникам";
-  const wrap = element("div", "", "standard-scroll");
-  wrap.append(grid);
   return wrap;
 }
 
-function showTable(data) {
+function showTable(data, mode) {
   const dialog = element("dialog", "", "standard-dialog");
   const close = button("Закрыть", () => dialog.close());
-  const grid = summaryTable(data, false);
+  const grid = summaryTable(data, false, mode);
   grid.addEventListener("click", event => {
     if (event.target.closest("button")) dialog.close();
   }, true);
@@ -158,6 +193,34 @@ function showTable(data) {
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   document.body.append(dialog);
   dialog.showModal();
+}
+
+function comparison(data, print) {
+  const content = element("div");
+  const result = element("div");
+  function show(mode) {
+    result.replaceChildren();
+    if (!print) result.append(button("Открыть таблицу на весь экран", () => showTable(data, mode)));
+    result.append(summaryTable(data, print, mode));
+    for (const key of mode === "sources" ? ["sources"] : ["sources", "assistant"]) {
+      const lines = Object.entries(data.modes[key].excluded)
+        .filter(([, numbers]) => numbers.length)
+        .map(([name, numbers]) => labels[name] + " · " + numbers.join(", "));
+      if (lines.length) result.append(section(modeTitles[key] + " · исключены по показателям", lines, print));
+    }
+  }
+  if (!print) {
+    const label = element("label", "Режим расчёта ");
+    const selector = element("select");
+    for (const [value, title] of Object.entries(modeTitles)) selector.add(new Option(title, value));
+    selector.value = "assistant";
+    selector.addEventListener("change", () => show(selector.value));
+    label.append(selector);
+    content.append(label);
+  }
+  content.append(element("p", "Под суммой указан охват операций. Помощник включает подтверждённые значения и оценки."), result);
+  show("assistant");
+  return content;
 }
 
 export function standardPanel(draft, print = false) {
@@ -177,6 +240,8 @@ export function standardPanel(draft, print = false) {
   body.append(counters, element("p", "По источникам · " + data.source_count + " операций. Остальные строки требуют проверки исходных данных."));
   if (draft.status === "stale" || draft.decisions_pending) {
     body.append(element("strong", "Устаревший расчёт · пересоберите маршрут"));
+  } else if (data.modes) {
+    body.append(comparison(data, print));
   } else {
     if (!print) {
       const description = data.partial ? "Частичная сумма" : "Итого по детали";
@@ -187,7 +252,7 @@ export function standardPanel(draft, print = false) {
     }
     body.append(summaryTable(data, print));
   }
-  if (data.excluded.length) body.append(element("p", "Исключены из суммы · " + data.excluded.join(", "), "scenario-note"));
+  if (!data.modes && data.excluded.length) body.append(element("p", "Исключены из суммы · " + data.excluded.join(", "), "scenario-note"));
   const limits = [...data.issues];
   for (const row of data.rows) {
     for (const text of [...row.missing, ...row.warnings]) limits.push(row.number + " · " + text);

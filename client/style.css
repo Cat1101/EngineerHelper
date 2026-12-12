@@ -365,6 +365,10 @@ button.record:hover { background: #f0f7f3; }
 .standard-table tbody td:nth-child(-n+3) { min-width: 120px; max-width: 190px; }
 .standard-table td:not(:nth-child(-n+3)) { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .standard-table .button { white-space: normal; text-align: left; }
+.standard-table small { display: block; font-size: .85em; font-weight: 500; }
+.standard-table td[data-status="estimate"] small { color: #88500c; }
+.standard-table td[data-status="calculated"] small { color: var(--green); }
+.standard-body select { padding: .4em; border: 1px solid var(--border); border-radius: 6px; background: white; }
 .standard-table [data-status="incomplete"] td:last-child { color: #97420e; }
 @media screen {
   .standard-table :is(th, td):first-child { position: sticky; left: 0; background: #f3f8f6; }

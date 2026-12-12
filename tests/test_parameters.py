@@ -7,6 +7,7 @@ from engineer_helper.parameters import (
     parameter,
 )
 from engineer_helper.route_totals import summarize
+from engineer_helper.time_report import summary_rows
 
 
 def inspection(
@@ -101,6 +102,9 @@ class ParameterTests(unittest.TestCase):
         self.assertAlmostEqual(assistant["totals"]["piece"], 6.6)
         self.assertEqual(source["excluded"]["setup"], ["010"])
         self.assertEqual(assistant["coverage"]["setup"], 2)
+        rows = list(summary_rows(result))
+        self.assertEqual(rows[-2][4], "3,3 · 1 из 2")
+        self.assertEqual(rows[-1][4], "6,6 · 2 из 2")
         self.assertEqual(
             second["calculation"]["parameters"]["unit"]["status"], "estimate"
         )
