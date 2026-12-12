@@ -134,11 +134,17 @@ function auditPanel(draft, controls) {
   const panel = node("details", "", "audit-section audit-findings");
   const names = { conflict: "Противоречие", coverage: "Полнота маршрута", requirement: "Требование" };
   const issues = [...draft.findings].sort((a, b) => Number(b.kind === "conflict") - Number(a.kind === "conflict"));
-  panel.append(node("summary", "Замечания · " + issues.length));
+  const resolved = new Set(draft.decisions.map(item => item.issue));
+  const conflicts = issues.filter(item => item.kind === "conflict" && !resolved.has(item.title));
+  const message = conflicts.length ? " · Противоречия " + conflicts.length : "";
+  panel.append(node("summary", "Замечания · " + issues.length + message));
+  panel.open = conflicts.length > 0;
   for (const issue of issues) {
     const entry = node("details", "", "audit-entry");
     entry.dataset.kind = issue.kind;
+    entry.open = conflicts[0] === issue;
     const heading = node("summary", issue.title);
+    if (resolved.has(issue.title)) heading.append(node("span", "Есть решение", "process-operation-meta"));
     const body = node("div", "", "audit-body");
     body.append(node("strong", names[issue.kind]), node("p", issue.impact),
       evidenceLinks(issue.drawing_refs, draft, controls),

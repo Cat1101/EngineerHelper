@@ -2,6 +2,7 @@ import unittest
 
 from engineer_helper.process_audit import (
     drawing_findings,
+    group_conflicts,
     resource_assessment,
     review_decisions,
     route_gaps,
@@ -81,6 +82,44 @@ class ProcessAuditTest(unittest.TestCase):
         self.assertEqual(rows[0]["surface_ids"], ["S01"])
         conflict["drawing_refs"] = ["a", "missing"]
         self.assertTrue(audit()[1])
+
+    def test_group_discrepancy_keeps_single_callout_and_wrapped_note(self):
+        labels = [
+            "4 сферы Ø17,2H7",
+            "Сфера Ø17,2H7",
+            "Азотировать 5 сфер",
+            "⌀17.2Н7 до обработки.",
+            "Проверить 6 сфер ⌀17,2h7",
+        ]
+        evidence = {
+            f"text{i}": {
+                "label": label,
+                "section": "annotation",
+                "status": "extracted",
+                "box": [0, i * 10, 100, i * 10 + 10],
+            }
+            for i, label in enumerate(labels)
+        }
+        surface = {
+            "id": "S02",
+            "dimension_refs": ["text0"],
+            "operation_numbers": ["015"],
+        }
+        [issue] = group_conflicts(evidence, [surface])
+        self.assertIn("отдельная", issue["title"])
+        self.assertEqual(
+            issue["drawing_refs"], ["text0", "text1", "text2", "text3"]
+        )
+        self.assertEqual(issue["operation_numbers"], ["015"])
+        evidence["text2"]["label"] = "Азотировать 4 сферы"
+        self.assertFalse(list(group_conflicts(evidence, [surface])))
+
+    def test_distinct_hole_groups_are_not_a_total(self):
+        evidence = {
+            "a": {"status": "extracted", "label": "3 отв. ⌀12"},
+            "b": {"status": "extracted", "label": "2 отв. ⌀12"},
+        }
+        self.assertFalse(list(group_conflicts(evidence, [])))
 
     def test_decisions_are_scoped_to_variant(self):
         decision = {"issue": "Количество", "note": "Считать отдельной группой"}

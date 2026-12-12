@@ -1,5 +1,9 @@
 """Keep route findings traceable to the current drawing and process run."""
 
+import re
+from collections import defaultdict
+
+from .pdf_dimensions import NUMBER
 from .plant_resources import check_text
 from .surfaces import known_ids
 
@@ -13,6 +17,93 @@ MACHINING = {
     "grinding",
     "fitting",
 }
+
+GROUP = re.compile(
+    r"(?<![\d.,])(?:(?P<count>\d{1,4})(?:-ми)?\s*)?"
+    r"(?P<kind>сфер[аы]?|отв\.?|отверсти[еяй])\s*"
+    rf"(?P<spec>[⌀Ø∅]\s*{NUMBER}(?:\s*[a-zа-я]{{1,2}}\d{{1,2}})?)",
+    re.IGNORECASE,
+)
+
+
+def group_mentions(evidence):
+    """Compare explicit groups with requirements, never sum separate leaders."""
+    for key, item in evidence.items():
+        if item["status"] == "zone":
+            continue
+        text = item["label"]
+        refs = [key]
+        if (
+            item.get("section") == "annotation"
+            and re.fullmatch(r"text\d+", key)
+            and re.search(
+                r"\d+(?:-ми)?\s*(?:сфер[аы]?|отв\.?|отверсти[еяй])\s*$",
+                text,
+                re.IGNORECASE,
+            )
+        ):
+            next_key = f"text{int(key[4:]) + 1}"
+            following = evidence.get(next_key)
+            if following and following.get("box") and item.get("box"):
+                left, top, _, bottom = item["box"]
+                x, y = following["box"][:2]
+                height = bottom - top
+                if abs(x - left) <= height and top < y <= bottom + height:
+                    text += " " + following["label"]
+                    refs.append(next_key)
+        for match in GROUP.finditer(text):
+            kind = (
+                "сфер"
+                if match["kind"].casefold().startswith("сфер")
+                else "отверстий"
+            )
+            spec = re.sub(r"\s+", "", match["spec"]).translate(
+                str.maketrans("Ø∅НнКк.", "⌀⌀HhKk,")
+            )
+            note = item.get("section") == "requirements" or bool(
+                text[: match.start()].strip()
+                or re.search(r"[а-я]", text[match.end() :], re.IGNORECASE)
+            )
+            yield (kind, spec), match["count"], note, refs
+
+
+def group_conflicts(evidence, surfaces):
+    groups = defaultdict(list)
+    for group, count, note, refs in group_mentions(evidence):
+        groups[group].append((count, note, refs))
+    for (kind, spec), rows in groups.items():
+        drawing = {count for count, note, _ in rows if count and not note}
+        required = {count for count, note, _ in rows if count and note}
+        if not drawing or not required or len(drawing | required) < 2:
+            continue
+        refs = list(dict.fromkeys(key for _, _, keys in rows for key in keys))
+        related = [
+            surface
+            for surface in surfaces
+            if set(refs).intersection(surface["dimension_refs"])
+        ]
+        title = (
+            f"Уточнить количество {kind} {spec}. "
+            f"На виде — {', '.join(sorted(drawing))}, "
+            f"в требованиях — {', '.join(sorted(required))}."
+        )
+        if any(not count and not note for count, note, _ in rows):
+            title += " Есть отдельная выноска."
+        yield {
+            "kind": "conflict",
+            "title": title,
+            "impact": "Уточните состав группы до обработки и контроля. Сверьте применимость требований к каждой выноске.",
+            "drawing_refs": refs,
+            "surface_ids": [surface["id"] for surface in related],
+            "operation_numbers": sorted(
+                {
+                    number
+                    for surface in related
+                    for number in surface["operation_numbers"]
+                }
+            ),
+            "source": "drawing",
+        }
 
 
 def resource_assessment(operation, proposal, *, equipment, inventory):

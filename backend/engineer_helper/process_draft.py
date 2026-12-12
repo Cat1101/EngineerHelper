@@ -18,6 +18,7 @@ from .pdf_dimensions import (
 from .plant_resources import MODEL_ERRORS, check_text, find_sources
 from .process_audit import (
     drawing_findings,
+    group_conflicts,
     resource_assessment,
     review_decisions,
     route_gaps,
@@ -904,6 +905,7 @@ def build_process_draft(
     )
 
     findings = route_gaps(surfaces, operations)
+    findings.extend(group_conflicts(evidence, surfaces))
     audit_status = "unavailable"
     try:
         audit_task = {
