@@ -571,9 +571,23 @@ function activeProcess(drawing) {
   return { draft: drawing.process_draft, review: drawing.process_review, stale: drawing.process_stale };
 }
 
+function invalidateProcess(draft) {
+  if (!draft) return draft;
+  const { approval, ...previousDraft } = draft;
+  const history = [...(draft.history || [])];
+  if (approval) history.push({
+    action: "Согласование снято", author: "Технолог",
+    note: "Изменилась карточка детали. Требуется пересборка.",
+    at: new Date().toISOString(),
+  });
+  return { ...previousDraft, status: "stale", history };
+}
+
 function staleProcessRuns(runs) {
   if (!runs) return runs;
-  return Object.fromEntries(Object.entries(runs).map(([id, run]) => [id, { ...run, review: {}, stale: true }]));
+  return Object.fromEntries(Object.entries(runs).map(([id, run]) => [
+    id, { ...run, draft: invalidateProcess(run.draft), review: {}, stale: true },
+  ]));
 }
 
 function renderProcess(drawing) {
@@ -890,6 +904,7 @@ async function saveEdit(remove = false) {
       operation_stale: Boolean(current.operation),
       plant_lookup_stale: Boolean(current.plant_lookup),
       process_stale: Boolean(current.process_draft),
+      process_draft: invalidateProcess(current.process_draft),
       process_review: {},
       process_runs: staleProcessRuns(current.process_runs),
       review_state: { ...current.review_state, checked: false },
@@ -921,6 +936,7 @@ async function undoEdit() {
     ...current, ...previous, operation_stale: Boolean(current.operation),
     plant_lookup_stale: Boolean(current.plant_lookup),
     process_stale: Boolean(current.process_draft),
+    process_draft: invalidateProcess(current.process_draft),
     process_review: {},
     process_runs: staleProcessRuns(current.process_runs),
     review_state: { ...current.review_state, checked: false },

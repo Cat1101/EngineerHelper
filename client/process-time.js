@@ -104,7 +104,10 @@ function transitionForm(step, title, surfaces) {
 }
 
 export function calculationLabel(result) {
-  if (result.fields.scenario) return "Сценарий Qwen · один ход, допущения требуют проверки";
+  if (result.fields.scenario) {
+    const state = result.missing.length ? "Неполный сценарий Qwen" : "Сценарий Qwen";
+    return state + " · одна поверхность, допущения требуют проверки";
+  }
   return result.missing.length ? "Неполный расчёт" : "Расчёт по данным технолога";
 }
 
@@ -173,6 +176,7 @@ export function calculationPanel(op, draft, controls) {
     section.append(details);
     if (result.missing.length) {
       const missing = element("details");
+      missing.open = true;
       missing.append(element("summary", "Недостающие данные · " + result.missing.length));
       for (const item of result.missing) missing.append(element("p", item));
       section.append(missing);
@@ -200,6 +204,7 @@ export function timeOverview(draft) {
     if (op.calculation) {
       const result = op.calculation;
       body.append(element("small", calculationLabel(result)), table(result.summary.slice(1, 4)));
+      if (result.missing.length) body.append(element("small", result.missing.join(" · "), "route-error"));
     }
   }
   panel.append(body);
