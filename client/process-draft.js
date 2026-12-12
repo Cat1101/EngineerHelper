@@ -140,6 +140,30 @@ export function processPanel(draft, review, controls) {
     panel.append(dimensions);
   }
 
+  if (draft.bound_refs?.length) {
+    const anchors = node("details", "", "process-sheet-checks process-bound-annotations");
+    anchors.append(node("summary", `Размерные линии и выноски · ${draft.bound_refs.length}`));
+    const items = node("ul");
+    const leaderNumbers = new Map();
+    for (const key of draft.bound_refs) {
+      const { label, binding } = draft.evidence[key];
+      let category = binding.kind === "diameter" ? "диаметр" : "линейный размер";
+      if (binding.kind === "thread_leader") {
+        const number = (leaderNumbers.get(label) || 0) + 1;
+        leaderNumbers.set(label, number);
+        category = `выноска ${number}`;
+      }
+      const item = node("li");
+      const link = button(`${label} · ${category}`, () => controls.openEvidence(key));
+      link.dataset.region = key;
+      link.setAttribute("aria-pressed", "false");
+      item.append(link);
+      items.append(item);
+    }
+    anchors.append(items);
+    panel.append(anchors);
+  }
+
   const missing = [];
   if (!draft.sources_loaded.equipment) missing.push("PDF оборудования");
   if (!draft.sources_loaded.inventory) missing.push("складской Excel");

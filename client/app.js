@@ -905,19 +905,30 @@ function selectRegion(region, scroll = true) {
     entry.setAttribute("aria-pressed", String(entry.dataset.region === region));
   }
   const processEvidence = current ? activeProcess(current).draft?.evidence[region] : undefined;
-  const selectedBox = processEvidence?.box || current?.regions[region]?.box;
+  const nativeEvidence = current?.regions[region];
+  const binding = processEvidence?.binding || nativeEvidence?.binding;
+  const selectedBox = binding?.box || processEvidence?.box || nativeEvidence?.box;
   if (!selectedBox) {
     ui.selection.hidden = true;
     ui.caption.textContent = "Выберите запись в карточке, чтобы увидеть её на листе.";
     return;
   }
   paintSelection(selectedBox);
+  if (binding) paintBinding(binding.path);
   const value = ui.details.querySelector('[aria-pressed="true"] .record-value');
   const label = value?.textContent || processEvidence?.label;
   ui.caption.textContent = label ? `Выделено на чертеже · ${label}` : "Выделена область на чертеже.";
   if (scroll) {
     const a = ui.viewport.getBoundingClientRect();
-    const b = ui.selection.getBoundingClientRect();
+    const sheet = ui.sheet.getBoundingClientRect();
+    const [width, height] = current.size;
+    const [left, top, right, bottom] = selectedBox;
+    const b = {
+      left: sheet.left + left * sheet.width / width,
+      right: sheet.left + right * sheet.width / width,
+      top: sheet.top + top * sheet.height / height,
+      bottom: sheet.top + bottom * sheet.height / height,
+    };
     if (b.left < a.left || b.right > a.right || b.top < a.top || b.bottom > a.bottom) {
       ui.viewport.scrollBy({
         left: b.left + b.width / 2 - a.left - a.width / 2,
@@ -935,7 +946,35 @@ function paintSelection(box) {
     left: percent(left, width), top: percent(top, height),
     width: percent(right - left, width), height: percent(bottom - top, height),
   });
+  ui.selection.replaceChildren();
+  ui.selection.classList.remove("selection-vector");
   ui.selection.hidden = false;
+}
+
+function paintBinding(path) {
+  const [canvasWidth, canvasHeight] = current.size;
+  ui.selection.classList.add("selection-vector");
+  Object.assign(ui.selection.style, { left: "0", top: "0", width: "100%", height: "100%" });
+  for (let index = 1; index < path.length; index += 1) {
+    const [x, y] = path[index - 1];
+    const [endX, endY] = path[index];
+    const dx = endX - x;
+    const dy = endY - y;
+    const stroke = node("span", "selection-line");
+    Object.assign(stroke.style, {
+      left: `${100 * x / canvasWidth}%`,
+      top: `${100 * y / canvasHeight}%`,
+      width: `${100 * Math.hypot(dx, dy) / canvasWidth}%`,
+      transform: `rotate(${Math.atan2(dy, dx)}rad)`,
+    });
+    ui.selection.append(stroke);
+  }
+  for (const [x, y] of [path[0], path[path.length - 1]]) {
+    const point = node("span", "selection-point");
+    point.style.left = `${100 * x / canvasWidth}%`;
+    point.style.top = `${100 * y / canvasHeight}%`;
+    ui.selection.append(point);
+  }
 }
 
 function setZoom(value) {
