@@ -806,20 +806,36 @@ def source_selections(answer, operations):
     return selections
 
 
+def thread_without_diameter(labels):
+    return any(
+        THREAD_SPEC.search(normalize_thread_text(label)) for label in labels
+    ) and not any(DIAMETER_LABEL.search(label) for label in labels)
+
+
 def estimate_operations(client, operations, surfaces, evidence, blank, checks):
-    candidates = [
-        op
-        for op in operations
-        if op["kind"] in {"turning", "boring", "drilling", "milling"}
-        and op["surface_ids"]
-    ]
-    selected = sorted(candidates, key=lambda op: bool(op.get("hold")))[:3]
-    if not selected:
-        return
     labels = {
         row["id"]: [evidence[key]["label"] for key in row["dimension_refs"]]
         for row in surfaces
     }
+    candidates = []
+    for op in operations:
+        if op["kind"] not in {"turning", "boring", "drilling", "milling"}:
+            continue
+        available = [
+            key
+            for key in op["surface_ids"]
+            if not thread_without_diameter(labels[key])
+        ]
+        if available:
+            candidates.append(op)
+        elif op["surface_ids"]:
+            op["checks"].append(
+                "Для расчёта подготовки резьбы укажите диаметр и источник. "
+                "Одного обозначения резьбы недостаточно."
+            )
+    selected = sorted(candidates, key=lambda op: bool(op.get("hold")))[:3]
+    if not selected:
+        return
     task = {
         "stage": "estimate",
         "blank": blank,
@@ -830,7 +846,11 @@ def estimate_operations(client, operations, surfaces, evidence, blank, checks):
                 "kind": op["kind"],
                 "setups": op["setups"],
                 "hold": op.get("hold"),
-                "surfaces": {key: labels[key] for key in op["surface_ids"]},
+                "surfaces": {
+                    key: labels[key]
+                    for key in op["surface_ids"]
+                    if not thread_without_diameter(labels[key])
+                },
                 "resources": [
                     item.get("text") or item.get("name")
                     for item in op["sources"]
@@ -894,6 +914,8 @@ def estimate_fields(row, operation, labels):
     step = row["transition"]
     if step["surface_id"] not in operation["surface_ids"]:
         raise ValueError("Поверхность не относится к операции.")
+    if thread_without_diameter(labels[step["surface_id"]]):
+        raise ValueError("Нет независимого источника диаметра под резьбу.")
     callouts = [thread_callout(label) for label in labels[step["surface_id"]]]
     counts = [item["count"] for item in callouts if item and item["count"]]
     if counts and float(step.get("count") or 0) > max(counts):

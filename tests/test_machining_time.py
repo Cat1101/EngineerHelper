@@ -7,7 +7,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from engineer_helper.machining_time import calculate_operation
-from engineer_helper.process_draft import estimate_operations
+from engineer_helper.process_draft import estimate_fields, estimate_operations
 from engineer_helper.server import AnalysisServer
 
 
@@ -62,6 +62,16 @@ class CalculationTest(unittest.TestCase):
             self.assertAlmostEqual(item["value"], expected)
             self.assertTrue(item["formula"])
             self.assertTrue(item["unit"])
+
+    def test_thread_nominal_does_not_authorize_preparation_diameter(self):
+        op = {"surface_ids": ["S01"], "kind": "turning"}
+        proposal = {"transition": {"surface_id": "S01", "after": 39}}
+        for label in ("М42×2-6g", "7 отв. M5-6Н"):
+            with self.assertRaisesRegex(ValueError, "диаметра"):
+                estimate_fields(proposal, op, {"S01": [label]})
+        proposal["transition"]["count"] = 14
+        with self.assertRaisesRegex(ValueError, "суммируйте"):
+            estimate_fields(proposal, op, {"S01": ["7 отв. M5-6Н", "⌀4,2"]})
 
     def test_multiple_setups_and_transitions(self):
         timed = {
