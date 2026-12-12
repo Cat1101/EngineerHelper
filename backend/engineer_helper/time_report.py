@@ -519,6 +519,30 @@ def route(trial, index):
     if "draft" not in trial:
         return body + listing([trial["meta"].get("error") or "Нет результата"])
     draft, standard = trial["draft"], trial["standard"]
+    if versions := draft.get("versions"):
+        body += details(
+            "Версии входов и расчёта · SHA-256",
+            table(
+                ["Компонент", "Контрольная сумма"],
+                (
+                    [label, value]
+                    for key, label in (
+                        ("drawing", "Чертёж"),
+                        ("plant_documents", "Документы предприятия"),
+                        ("instructions", "Инструкции Qwen"),
+                        ("formulas", "Расчётные модули"),
+                        ("norms", "Встроенные источники"),
+                    )
+                    for value in (
+                        versions.get(key, [])
+                        if key == "plant_documents"
+                        else [versions.get(key)]
+                    )
+                ),
+            ),
+        )
+    if trial.get("replay", {}).get("same_formulas") is False:
+        body += '<p class="flag">Изменилась версия расчётных модулей.</p>'
     for event in draft.get("time_history", []):
         body += details(
             f"Версия {event['version']} · {event['number']} · {event['author']} · {event['at']}",

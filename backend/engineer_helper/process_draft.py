@@ -8,6 +8,7 @@ import pdfplumber
 from PIL import Image
 
 from .axial_profile import axial_profile
+from .calculation_versions import calculation_versions
 from .drawing_variants import REFERENCE_SIZE, mask_image, overlaps, project_box
 from .pdf_dimensions import (
     DEVIATION,
@@ -1240,6 +1241,7 @@ def build_process_draft(
         {
             "status": "draft",
             "parameter_version": 1,
+            "versions": calculation_versions(process_skill(), norms),
             "axial_profile": inputs.get("axial_profile", {}),
             "preliminary": preliminary,
             "stock": stock,

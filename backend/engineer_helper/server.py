@@ -324,6 +324,11 @@ class AnalysisServer(ThreadingHTTPServer):
                 changes=changes,
                 retrieval=retrieval,
             )
+            versions = result.setdefault("versions", {})
+            versions["drawing"] = sha256(data).hexdigest()
+            versions["plant_documents"] = sorted(
+                getattr(self.plant_documents, "paths", {})
+            )
             return {**result, "source": source}
 
 

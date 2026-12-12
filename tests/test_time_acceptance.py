@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from engineer_helper.acceptance_coverage import independent_coverage
+from engineer_helper.calculation_versions import calculation_versions
 from engineer_helper.time_acceptance import (
     compare,
     evaluate,
@@ -12,6 +13,21 @@ from engineer_helper.time_acceptance import (
 
 
 class AcceptanceTest(unittest.TestCase):
+    def test_instruction_and_formula_revisions_are_independent(self):
+        first = calculation_versions("Этап 1", {})
+        second = calculation_versions("Этап 2", {})
+        self.assertNotEqual(first["instructions"], second["instructions"])
+        self.assertEqual(first["formulas"], second["formulas"])
+        draft = {"versions": first, "operations": []}
+        record = {"draft": draft, "standard": {}}
+        with patch(
+            "engineer_helper.time_acceptance.formula_version",
+            return_value="future",
+        ):
+            recheck_route(record)
+        self.assertFalse(record["replay"]["same_formulas"])
+        self.assertEqual(record["draft"]["versions"], first)
+
     def test_partial_sources_do_not_imply_complete_setup_or_mode(self):
         fields = {
             "norms": [{"unit": "%"}, {"unit": "мин"}],

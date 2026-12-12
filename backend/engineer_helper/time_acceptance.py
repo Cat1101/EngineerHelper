@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from copy import deepcopy
 from pathlib import Path
 
+from .calculation_versions import formula_version
 from .machining_time import calculate_operation
 from .route_totals import summarize
 from .thread_labels import normalize_thread_text
@@ -298,6 +299,11 @@ def recheck_route(record):
         "changed": differences,
         "failed": failures,
     }
+    recorded_version = archived.get("versions", {}).get("formulas")
+    if recorded_version:
+        record["replay"]["same_formulas"] = (
+            recorded_version == formula_version()
+        )
     if updated != record["standard"]:
         record["recorded_standard"] = record["standard"]
         record["standard"] = updated
