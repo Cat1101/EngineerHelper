@@ -376,7 +376,11 @@ class DrawingHandler(BaseHTTPRequestHandler):
         elif route == "/api/process-draft":
             self.analyze_drawing(process=True)
         elif route == "/api/process-revision":
-            self.process_action(revise_route)
+            self.process_action(
+                lambda payload: revise_route(
+                    payload, book=self.server.norms.get("handbook")
+                )
+            )
         elif route == "/api/process-time":
             self.process_action(calculate_operation)
         elif route == "/api/route-time":
