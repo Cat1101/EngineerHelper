@@ -260,7 +260,9 @@ class AnalysisServer(ThreadingHTTPServer):
                 "source": source,
             }
 
-    def process_draft(self, data, page, identity=None, changes=None):
+    def process_draft(
+        self, data, page, identity=None, changes=None, *, client=None
+    ):
         if not os.getenv("QWEN_API_KEY", "").strip():
             raise AnalysisUnavailable(
                 "Настройте подключение к Qwen для техпроцесса."
@@ -287,6 +289,7 @@ class AnalysisServer(ThreadingHTTPServer):
                 page,
                 self.plant_documents,
                 self.catalog,
+                client=client,
                 variant=variant,
                 changes=changes,
             )
