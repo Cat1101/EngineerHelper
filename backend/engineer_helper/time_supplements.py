@@ -12,7 +12,7 @@ def chain_inputs(operations, stock):
         if operation["kind"] not in CUTTING:
             continue
         result = operation.get("calculation")
-        if not result:
+        if not result or operation.get("hold"):
             for identity in operation.get("surface_ids", []):
                 touched.add(identity)
                 previous.pop(identity, None)

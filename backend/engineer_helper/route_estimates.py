@@ -245,7 +245,9 @@ def batches(operations):
     size = 0
     for operation in operations:
         count = len(operation["steps"])
-        if operation["kind"] == "turning" and count > 2:
+        if operation["kind"] == "turning" and (
+            count > 2 or any(step.get("zones") for step in operation["steps"])
+        ):
             if group:
                 yield group
                 group = []
@@ -415,6 +417,36 @@ def request_batch(ask, common, group, by_number, book, legacy):
         )
 
 
+def previous_sizes(operations):
+    sizes = {}
+    for operation in operations:
+        if operation["kind"] not in CUTTING:
+            continue
+        fields = operation.get("calculation", {}).get("fields", {})
+        for identity in operation.get("surface_ids", []):
+            sizes.pop(identity, None)
+        if operation.get("hold"):
+            continue
+        for setup in fields.get("setups", []):
+            for step in setup["transitions"]:
+                for zone in step.get("zones") or [step]:
+                    identity = zone.get("surface_id")
+                    sizes.pop(identity, None)
+                    if (
+                        identity
+                        and not step.get("issues")
+                        and step.get("mode_reference")
+                        and positive(step.get("before"))
+                        and positive(step.get("after"))
+                    ):
+                        sizes[identity] = [
+                            operation["number"],
+                            identity,
+                            step["after"],
+                        ]
+    return list(sizes.values())
+
+
 def estimate_route(
     ask,
     operations,
@@ -454,18 +486,11 @@ def estimate_route(
             for op in operations
         ],
     }
+    processed = []
     for group in batches(requests):
         request_batch(ask, common, group, by_number, book, legacy)
-        common["previous"] = [
-            [op["number"], zone.get("surface_id"), step.get("after")]
-            for op in operations
-            for setup in op.get("calculation", {})
-            .get("fields", {})
-            .get("setups", [])
-            for step in setup["transitions"]
-            for zone in step.get("zones") or [step]
-            if step.get("after") is not None
-        ]
+        processed.extend(by_number[request["number"]] for request in group)
+        common["previous"] = previous_sizes(processed)
     chain_inputs(operations, stock or {})
     apply_catalog_modes(operations, stock or {})
     if retrieve:

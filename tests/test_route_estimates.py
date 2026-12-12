@@ -7,6 +7,7 @@ from engineer_helper.axial_lengths import (
 )
 from engineer_helper.route_estimates import (
     estimate_route,
+    previous_sizes,
     read_step,
     turning_feedback,
 )
@@ -40,6 +41,33 @@ def proposal(request):
 
 
 class EstimateTests(unittest.TestCase):
+    def test_bad_common_pass_invalidates_prior_diameters_in_following_prompts(
+        self,
+    ):
+        step = {
+            "zones": [{"surface_id": "left"}, {"surface_id": "right"}],
+            "before": 120,
+            "after": 110,
+            "mode_reference": "Черновой проход",
+        }
+
+        def turning(number, row):
+            fields = {"setups": [{"transitions": [row]}]}
+            return {
+                "number": number,
+                "kind": "turning",
+                "surface_ids": ["left", "right"],
+                "calculation": {"fields": fields},
+            }
+
+        first = turning("005", step)
+        self.assertEqual(len(previous_sizes([first])), 2)
+        second = turning(
+            "010", {**step, "after": 105, "issues": ["Ниже допуска"]}
+        )
+        self.assertEqual(previous_sizes([first, second]), [])
+        self.assertEqual(previous_sizes([{**first, "hold": "Проверка"}]), [])
+
     def test_opposite_datums_need_overall_and_matching_arrowheads(self):
         dims = {
             "overall": {"mm": 100, "axis": "horizontal", "ends": [100, 1100]},
