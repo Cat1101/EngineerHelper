@@ -10,6 +10,7 @@ from PIL import Image
 from .drawing_variants import REFERENCE_SIZE, mask_image, overlaps, project_box
 from .pdf_dimensions import page_labels, spline_signatures
 from .plant_resources import MODEL_ERRORS, check_text, find_sources
+from .process_changes import scoped_changes
 from .qwen import QwenClient, parse_response
 from .thread_labels import normalize_thread_text, thread_callout
 from .vision import encode_image
@@ -81,10 +82,10 @@ def process_skill():
     return path.read_text(encoding="utf-8")
 
 
-def sheet_text(path, page, variant=None):
+def sheet_text(path, page, variant=None, *, suppressed=(), size=None):
     with pdfplumber.open(path) as document:
         sheet = document.pages[page - 1]
-        if variant:
+        if variant or suppressed:
             scale = (
                 sheet.width / REFERENCE_SIZE[0],
                 sheet.height / REFERENCE_SIZE[1],
@@ -93,8 +94,15 @@ def sheet_text(path, page, variant=None):
                 tuple(
                     edge * scale[index % 2] for index, edge in enumerate(box)
                 )
-                for box in variant.masks
+                for box in (variant.masks if variant else ())
             ]
+            for box in suppressed:
+                masks.append(
+                    tuple(
+                        edge * (sheet.width, sheet.height)[i % 2] / size[i % 2]
+                        for i, edge in enumerate(box)
+                    )
+                )
 
             def retained(item):
                 if item["object_type"] != "char":
@@ -114,7 +122,7 @@ def sheet_text(path, page, variant=None):
     return compact
 
 
-def sheet_inputs(raster, native, page, variant=None):
+def sheet_inputs(raster, native, page, variant=None, changes=None):
     with Image.open(raster) as original:
         size = original.size
         masks = (
@@ -122,14 +130,17 @@ def sheet_inputs(raster, native, page, variant=None):
             if variant
             else []
         )
-        image = mask_image(original, masks) if variant else original.copy()
-    evidence = {}
+        suppressed, updates = scoped_changes(changes, native, size, masks)
+        image = mask_image(original, [*masks, *suppressed.values()])
+    evidence = dict(updates)
     candidates = native["card"]["dimensions"]
     ordered = sorted(
         candidates, key=lambda item: item["text_status"] != "extracted"
     )
-    for item in ordered[:180]:
+    for item in ordered:
         key = item["region"]
+        if key in suppressed:
+            continue
         box = native["regions"][key]["box"]
         if any(overlaps(box, mask) for mask in masks):
             continue
@@ -190,8 +201,14 @@ def sheet_inputs(raster, native, page, variant=None):
             "stage": "plan",
             "page": page,
             "sheet_text": sheet_text(
-                raster.with_suffix(".pdf"), page, variant
+                raster.with_suffix(".pdf"),
+                page,
+                variant,
+                suppressed=list(suppressed.values()),
+                size=size,
             ),
+            "engineer_records": updates,
+            "removed_regions": list(suppressed),
             "drawing_evidence": evidence,
             "allowed_operations": {
                 key: title for key, (title, _) in KINDS.items()
@@ -207,7 +224,9 @@ def variant_preview(variant, evidence, raster):
     lengths = [
         {"id": key, "label": item["label"]}
         for key, item in evidence.items()
-        if item["status"] != "zone" and overlaps(item["box"], length_box)
+        if item["status"] != "zone"
+        and item["box"]
+        and overlaps(item["box"], length_box)
     ]
     return {**variant.public(), "lengths": lengths}
 
@@ -246,6 +265,7 @@ def validate_variant_plan(
         thread = (
             thread_callout(spec["label"])
             if spec["status"] == "extracted"
+            and spec.get("section", "dimensions") == "dimensions"
             else None
         )
         if thread and thread["count"]:
@@ -376,7 +396,10 @@ def thread_references(action, evidence):
     )
     verified = {}
     for key, item in evidence.items():
-        if item["status"] != "extracted":
+        if (
+            item["status"] != "extracted"
+            or item.get("section", "dimensions") != "dimensions"
+        ):
             continue
         thread = thread_callout(item["label"])
         if thread and str(thread["diameter_mm"]) in nominal:
@@ -636,7 +659,15 @@ def source_selections(answer, operations):
 
 
 def build_process_draft(
-    raster, native, page, documents, catalog, *, client=None, variant=None
+    raster,
+    native,
+    page,
+    documents,
+    catalog,
+    *,
+    client=None,
+    variant=None,
+    changes=None,
 ):
     if client is None:
         client = QwenClient()
@@ -645,7 +676,11 @@ def build_process_draft(
             or os.getenv("QWEN_PLANT_MODEL")
             or client.model
         )
-    evidence, inputs, images = sheet_inputs(raster, native, page, variant)
+    evidence, inputs, images = sheet_inputs(
+        raster, native, page, variant, changes
+    )
+    updates = inputs.get("engineer_records", {})
+    removed = inputs.get("removed_regions", [])
     bound_refs = [key for key, item in evidence.items() if item.get("binding")]
     variant_info = (
         variant_preview(variant, evidence, raster) if variant else None
@@ -661,6 +696,8 @@ def build_process_draft(
             "stage": "observe",
             "page": page,
             "sheet_text": inputs["sheet_text"],
+            "engineer_records": updates,
+            "removed_regions": removed,
             "zones": {
                 key: item["label"]
                 for key, item in evidence.items()
@@ -689,8 +726,17 @@ def build_process_draft(
     validate_variant_plan(
         operations, checks, variant, evidence, inputs["sheet_text"]
     )
+    requirements = [
+        item["label"]
+        for item in updates.values()
+        if item["section"] == "requirements"
+    ]
     checks.extend(
-        require_nitrided_layer_review(operations, inputs["sheet_text"], checks)
+        require_nitrided_layer_review(
+            operations,
+            "\n".join([inputs["sheet_text"], *requirements]),
+            checks,
+        )
     )
 
     for operation in operations:
@@ -736,8 +782,10 @@ def build_process_draft(
     if variant_info:
         refs.update(item["id"] for item in variant_info["lengths"])
     refs.update(bound_refs)
+    refs.update(updates)
     return {
         "status": "draft",
+        "corrections": len(set(removed) | set(updates)),
         "model": client.model,
         "variant": variant_info,
         "operations": operations,

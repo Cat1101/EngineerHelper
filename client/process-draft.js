@@ -41,7 +41,8 @@ function operationEntry(operation, draft, review, controls) {
   if (operation.drawing_refs.length) {
     const strip = node("div", "", "actions process-evidence");
     for (const key of operation.drawing_refs) {
-      strip.append(button(draft.evidence[key].label, () => controls.openEvidence(key)));
+      const item = draft.evidence[key];
+      strip.append(item.box ? button(item.label, () => controls.openEvidence(key)) : node("span", item.label));
     }
     body.append(strip);
   }
@@ -121,7 +122,8 @@ export function processPanel(draft, review, controls) {
   const messages = [
     controls.pending ? "Qwen читает лист, строит маршрут и ищет ресурсы…" : "",
     controls.error,
-    controls.stale ? "Карточка изменилась. Сверьте черновик с правками. Пересборка читает исходный PDF." : "",
+    controls.stale ? "Карточка изменилась. Пересоберите маршрут с правками инженера." : "",
+    !controls.stale && draft?.corrections ? `Учтено правок инженера · ${draft.corrections}` : "",
     !controls.available ? controls.unavailableMessage : "",
     draft?.warning,
   ].filter(Boolean);

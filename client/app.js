@@ -1,4 +1,4 @@
-import { applyEdit, dimensionDescription, editorFields, GEAR_FIELDS, RECORD_GROUPS, TITLE_FIELDS } from "./card-editor.js";
+import { applyEdit, dimensionDescription, editorFields, GEAR_FIELDS, processChanges, RECORD_GROUPS, TITLE_FIELDS } from "./card-editor.js";
 import { readDraft, saveDraft } from "./draft.js";
 import { operationForm, operationSummary } from "./operation.js";
 import { plantLookup } from "./plant-resources.js";
@@ -491,11 +491,16 @@ async function buildProcess(drawing) {
   try {
     const query = new URLSearchParams({ page });
     if (variant) query.set("variant", variant);
-    const result = await json(`./api/process-draft?${query}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/pdf" },
-      body: pdfFile,
-    });
+    const changes = processChanges(drawing);
+    const request = { method: "POST", body: pdfFile };
+    if (changes) {
+      request.body = new FormData();
+      request.body.append("pdf", pdfFile);
+      request.body.append("changes", JSON.stringify(changes));
+    } else {
+      request.headers = { "Content-Type": "application/pdf" };
+    }
+    const result = await json(`./api/process-draft?${query}`, request);
     if (drawing !== current) return;
     if (result.source.sha256 !== sha256 || result.source.page !== page) {
       throw new Error("Черновик относится к другому листу. Подключите исходный PDF.");
