@@ -37,6 +37,7 @@ from .surfaces import (
 )
 from .thread_labels import normalize_thread_text, thread_callout
 from .time_coverage import CUTTING, input_steps
+from .time_explanation import explain_results
 from .vision import encode_image
 
 MAX_OPERATIONS = 18
@@ -716,10 +717,12 @@ def normalize_plan(answer, evidence):
 def stage_instructions(stage):
     instructions = process_skill()
     common, _, estimates = instructions.partition("## Этап estimate")
-    if stage != "estimate":
+    if stage not in {"estimate", "explain"}:
         return common
     header = common.partition("## Границы исполнения")[0]
-    return header + "## Этап estimate" + estimates
+    inputs, _, explanation = estimates.partition("## Этап explain")
+    section = explanation if stage == "explain" else inputs
+    return header + "## Этап " + stage + section
 
 
 def model_json(client, task, *, images=(), max_tokens):
@@ -1179,7 +1182,7 @@ def build_process_draft(
     refs.update(bound_refs)
     refs.update(updates)
     refs.update(stock["drawing_refs"])
-    return finalize(
+    draft = finalize(
         {
             "status": "draft",
             "preliminary": preliminary,
@@ -1206,3 +1209,9 @@ def build_process_draft(
             "sources_loaded": sources_loaded,
         }
     )
+
+    def explain(task):
+        return model_json(client, task, max_tokens=3500)
+
+    explain_results(explain, draft)
+    return draft

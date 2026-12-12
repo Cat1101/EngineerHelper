@@ -137,6 +137,8 @@ def summarize(draft):
 
 
 def finalize(draft):
+    for operation in draft["operations"]:
+        operation.pop("explanation", None)
     draft["standard"] = summarize(draft)
     return draft
 

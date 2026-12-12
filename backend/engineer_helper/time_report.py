@@ -198,6 +198,8 @@ def operation_details(op, row):
         [op["action"], *op["checks"], *row["missing"], *row["warnings"]]
     )
     body += sources(op)
+    if op.get("explanation"):
+        body += listing(["Комментарий Qwen · " + op["explanation"]])
     feasibility = op.get("feasibility", {})
     body += listing(
         feasibility.get(key) for key in ("shop", "tooling", "limits")
@@ -557,6 +559,7 @@ def labor_rows(parts, criteria):
                 if "estimate" in times
                 else None,
                 times.get("audit"),
+                times.get("explain"),
                 trial["meta"].get("seconds"),
             ]
 
@@ -682,6 +685,7 @@ def write_reports(root, parts, criteria, baseline=(), additional=()):
             "Маршрут",
             "Нормирование",
             "Аудит",
+            "Пояснение",
             "Всего",
         ],
         labor_rows(parts, criteria),

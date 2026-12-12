@@ -25,6 +25,7 @@ export function evidenceLines(op) {
   const sources = op.sources.filter(item => op.machines.includes(item.id) || toolIds.has(item.id));
   const result = sources.map(item => [item.id, item.name || item.text, location(item.source || item)].join(" · "));
   const fields = op.calculation?.fields;
+  if (op.explanation) result.push("Комментарий Qwen · " + op.explanation);
   const profile = fields?.machine_table;
   if (profile) result.push(profile.model + " · " + location(profile) + " · " + profile.limits.rpm_min +
     "…" + profile.limits.rpm_limit + " об/мин");
