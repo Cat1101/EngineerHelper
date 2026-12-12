@@ -268,13 +268,34 @@ def transition(row, batch=None):
 def setup_time(row, batch=None):
     missing = []
     reference = source(row, "setup_reference", "Источник Тпз", missing)
-    prepare = number(row, "prepare", "Подготовка, мин", missing, zero=True)
-    finish = number(row, "finish", "Завершение, мин", missing, zero=True)
+    package = number(
+        row, "setup_total", "Комплекс Тпз, мин", missing, optional=True
+    )
+    prepare = number(
+        row,
+        "prepare",
+        "Подготовка, мин",
+        missing,
+        zero=True,
+        optional=bool(package),
+    )
+    finish = number(
+        row,
+        "finish",
+        "Завершение, мин",
+        missing,
+        zero=True,
+        optional=bool(package),
+    )
+    if package and (prepare is not None or finish is not None):
+        raise ValueError(
+            "Укажите Тпз за весь комплекс или отдельные составляющие."
+        )
     if 0 in (prepare, finish):
         source(
             row, "zero_reason", "Обоснование нулевого времени наладки", missing
         )
-    setup_minutes = (
+    setup_minutes = package or (
         None if prepare is None or finish is None else prepare + finish
     )
     transitions = row["transitions"]
@@ -300,13 +321,18 @@ def setup_totals(rows, setups, missing):
     durations = []
     for index, (row, setup) in enumerate(zip(rows, setups), 1):
         identity = source(row, "setup_id", "Наладка", []) or index
+        values = (
+            row.get("prepare"),
+            row.get("finish"),
+            row.get("setup_total"),
+        )
         if identity in seen:
-            if seen[identity] != (row.get("prepare"), row.get("finish")):
+            if seen[identity] != values:
                 missing.append(f"Разное время одной наладки {identity}")
                 return None
             setup["shared"] = True
             continue
-        seen[identity] = (row.get("prepare"), row.get("finish"))
+        seen[identity] = values
         durations.append(setup["minutes"])
     return total(durations)
 
@@ -394,12 +420,28 @@ def calculate_operation(fields):
             "Тпз",
             preparation,
             "мин/партию",
-            "Тпз = Σ (подготовка + завершение)",
+            "Тпз = Σ комплексных и раздельных наладок"
+            if any(row.get("setup_total") for row in rows)
+            else "Тпз = Σ (подготовка + завершение)",
         ),
         measure("Партия", batch_time, "мин", "Тпарт = Тшт × N + Тпз"),
         measure("Тшт-к", per_part, "мин/шт.", "Тшт-к = Тпарт / N"),
     ]
-    if percent:
+    basis = fields.get("time_basis", {})
+    if (
+        percent == 8
+        and basis.get("service_percent") == basis.get("rest_percent") == 4
+    ):
+        for label in ("Обслуживание", "Отдых"):
+            summary.append(
+                measure(
+                    label,
+                    extra / 2 if extra is not None else None,
+                    "мин/шт.",
+                    "(То + Тв) × 4 / 100",
+                )
+            )
+    elif percent:
         summary.append(
             measure(
                 "Обслуживание и отдых",

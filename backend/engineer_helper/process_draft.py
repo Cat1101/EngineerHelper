@@ -25,7 +25,7 @@ from .process_audit import (
 )
 from .process_changes import scoped_changes
 from .qwen import QwenClient, TruncatedResponse, parse_response
-from .route_estimates import estimate_route
+from .route_estimates import estimate_route, proposed_inputs
 from .route_plan import plan_work, stock_review
 from .route_totals import finalize
 from .surfaces import (
@@ -716,12 +716,10 @@ def normalize_plan(answer, evidence):
 def stage_instructions(stage):
     instructions = process_skill()
     common, _, estimates = instructions.partition("## Этап estimate")
-    if stage not in {"estimate", "supplement"}:
+    if stage != "estimate":
         return common
     header = common.partition("## Границы исполнения")[0]
-    estimate, _, supplement = estimates.partition("## Этап supplement")
-    section = estimate if stage == "estimate" else supplement
-    return header + "## Этап " + stage + section
+    return header + "## Этап estimate" + estimates
 
 
 def model_json(client, task, *, images=(), max_tokens):
@@ -888,40 +886,20 @@ def estimate_fields(row, operation, labels):
         raise ValueError(
             "Не суммируйте группы. Выберите одну выноску и проверьте count."
         )
-    transition = {
-        key: step.get(key)
-        for key in (
-            "before",
-            "after",
-            "diameter",
-            "speed",
-            "feed",
-            "passes",
-            "count",
-            "length",
-            "teeth",
-            "surface_id",
-        )
-    }
-    transition["method"] = operation["kind"]
-    transition["mode_reference"] = check_text(step.get("mode_reference"), 600)
-    return {
-        "scenario": True,
-        "batch_size": row.get("batch_size"),
-        "batch_reference": check_text(row.get("batch_reference"), 600),
-        "piece_reference": check_text(row.get("piece_reference"), 600),
-        "auxiliary": row.get("auxiliary"),
-        "service": row.get("service"),
-        "rest": row.get("rest"),
-        "setups": [
+    request = {
+        "steps": [
             {
-                "prepare": row.get("prepare"),
-                "finish": row.get("finish"),
-                "setup_reference": check_text(row.get("setup_reference"), 600),
-                "transitions": [transition],
+                "id": "1.1",
+                "surface_id": step["surface_id"],
+                "drawing_ref": None,
+                "labels": dict(enumerate(labels[step["surface_id"]])),
+                "count": step.get("count") or 1,
             }
-        ],
+        ]
     }
+    return proposed_inputs(
+        operation, request, {"steps": {"1.1": step}}, None, None
+    )
 
 
 def build_process_draft(

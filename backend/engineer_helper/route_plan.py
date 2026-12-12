@@ -1,5 +1,6 @@
 """Bind preliminary operations to individual drawing locations and stock."""
 
+import math
 import re
 from copy import deepcopy
 
@@ -15,6 +16,27 @@ def positive(value):
     if re.fullmatch(r"\d{1,7}(?:\.\d{1,8})?", text) and float(text) > 0:
         return float(text)
     return None
+
+
+def round_stock_mass(stock, evidence):
+    diameter = stock["diameter"]
+    length = stock["length"]
+    if not diameter or not length:
+        return None
+    labels = [evidence[key]["label"] for key in stock["drawing_refs"]]
+    grade = re.compile(r"(?<!\w)38Х2МЮА(?!\w)", re.IGNORECASE)
+    if not grade.search(stock["material"]) or not any(
+        grade.search(text) for text in labels
+    ):
+        return None
+    density = 7710
+    return {
+        "kg": math.pi * diameter**2 * length * density / 4e9,
+        "density": density,
+        "source": "https://specsplav.ru/marochnik-stalej/stal-38h2myua/",
+        "reference": "СпецСплав, 38Х2МЮА · физические свойства при 20 °C",
+        "formula": "π × D² × L × ρ / (4 × 10⁹), мм и кг/м³",
+    }
 
 
 def stock_review(plan, evidence, sources):
@@ -65,6 +87,16 @@ def stock_review(plan, evidence, sources):
             gaps.append("Подтвердить сплав у литейного участка")
     elif stock["form"] == "round":
         diameter, length = stock["diameter"], stock["length"]
+        if mass := round_stock_mass(stock, evidence):
+            stock["round_mass"] = mass
+            stock["mass_kg"] = mass["kg"]
+            stock["mass_basis"] = (
+                f"Сценарий сплошного прутка · {mass['formula']}. "
+                f"{mass['reference']}, ρ = {mass['density']} кг/м³. {mass['source']}"
+            )
+            if stock["finished_kg"] and mass["kg"] <= stock["finished_kg"]:
+                gaps.append("Масса проката не учитывает удаляемый металл")
+                stock.pop("round_mass")
         if not diameter or not length:
             gaps.append("Уточнить исходные диаметр и длину проката")
         elif limit:

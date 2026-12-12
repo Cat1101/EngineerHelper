@@ -7,23 +7,20 @@ from .plant_resources import MODEL_ERRORS, check_text
 from .route_plan import positive
 from .thread_labels import normalize_thread_text, thread_callout
 from .time_coverage import CUTTING
-from .time_supplements import supplement_times
+from .time_supplements import chain_inputs
 from .transition_resources import apply_machine, tool_review
+from .turning_norms import apply_turning_tables
 
 NUMERIC = (
     "before",
     "after",
     "passes",
-    "speed",
-    "feed",
     "diameter",
     "teeth",
     "length",
     "approach",
     "overrun",
-    "minutes",
     "count",
-    "cycle",
     "load",
 )
 DIAMETER = re.compile(r"[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)")
@@ -119,6 +116,7 @@ def read_step(operation, request, raw):
         "surface_id": request["surface_id"],
         "drawing_ref": request["drawing_ref"],
         "mode_reference": check_text(raw.get("mode_reference"), 600),
+        "turning_class": check_text(raw.get("turning_class"), 40),
         "internal": raw.get("internal") is True,
     }
     for key in NUMERIC:
@@ -162,34 +160,21 @@ def proposed_inputs(operation, request, row, book, stock):
         "scenario": True,
         "batch_size": 10,
         "batch_reference": "Допущение для сравнения · N = 10, заменить размером заказа",
-        "piece_reference": check_text(row.get("piece_reference"), 600),
+        "piece_reference": "",
+        "conditions": check_text(row.get("conditions"), 450),
         "setups": [],
     }
-    for key in ("auxiliary", "service", "rest"):
-        fields[key] = positive(row.get(key))
-    raw_setups = row.get("setups")
-    if not isinstance(raw_setups, list):
-        raw_setups = []
     for item in request["steps"]:
         index = int(item["id"].split(".")[0]) - 1
         if index == len(fields["setups"]):
-            setup = raw_setups[index] if index < len(raw_setups) else {}
-            if not isinstance(setup, dict):
-                setup = {}
-            fields["setups"].append(
-                {
-                    "prepare": positive(setup.get("prepare")),
-                    "finish": positive(setup.get("finish")),
-                    "setup_reference": check_text(
-                        setup.get("setup_reference"), 600
-                    ),
-                    "transitions": [],
-                }
-            )
+            fields["setups"].append({"setup_reference": "", "transitions": []})
         raw = raw_steps.get(item["id"])
         step = read_step(operation, item, raw)
         fields["setups"][index]["transitions"].append(step)
     apply_machine(operation, row, fields, book, stock)
+    if operation["kind"] == "turning":
+        initial_stock = stock if request.get("first_cut") else None
+        apply_turning_tables(fields, row, initial_stock)
     return fields
 
 
@@ -249,8 +234,15 @@ def request_batch(ask, common, group, by_number, book, legacy):
                 previous["missing"]
             ):
                 op["calculation"] = result
-            if result["missing"]:
-                feedback[number] = result["missing"]
+            steps = row.get("steps", {})
+            missing = [
+                item["id"]
+                for item in request["steps"]
+                if not isinstance(steps.get(item["id"]), dict)
+                or not steps[item["id"]]
+            ]
+            if missing and "transition" not in row:
+                feedback[number] = {"missing_steps": missing}
         remaining = [req for req in remaining if req["number"] in feedback]
         if not remaining:
             break
@@ -273,6 +265,10 @@ def estimate_route(
     }
     by_number = {op["number"]: op for op in operations}
     requests = [estimate_request(op, labels) for op in operations]
+    for request in requests:
+        if request["kind"] in CUTTING:
+            request["first_cut"] = True
+            break
     common = {
         "stage": "estimate",
         "blank": blank,
@@ -294,4 +290,4 @@ def estimate_route(
             for step in setup["transitions"]
             if step.get("after") is not None
         ]
-    supplement_times(operations, stock, ask)
+    chain_inputs(operations, stock or {})

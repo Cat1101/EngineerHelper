@@ -7,6 +7,7 @@ from .plant_resources import check_text
 from .route_plan import positive
 from .thread_labels import thread_callout
 from .time_coverage import CUTTING
+from .turning_norms import model_profile
 
 
 def incompatibility(item, callout, method, step):
@@ -108,7 +109,7 @@ def apply_machine(operation, row, fields, book, stock=None):
         ):
             bounds[key] = value
     fields["machine_id"] = machine["id"]
-    profile = machine_table(text, book)
+    profile = machine_table(text, book) or model_profile(text)
     if profile:
         fields["machine_table"] = profile
         bounds.update(profile["limits"])
@@ -136,6 +137,12 @@ def apply_machine(operation, row, fields, book, stock=None):
             if operation["kind"] == "turning" and "swing_mm" in bounds:
                 step["diameter_limit"] = bounds["swing_mm"]
     if not book:
+        return
+    if (
+        operation["kind"] == "turning"
+        and profile
+        and profile["model"] in {"16К20", "1К625"}
+    ):
         return
     fixture = check_text(row.get("fixture"), 40)
     tools = positive(row.get("tool_count"))

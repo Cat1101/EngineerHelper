@@ -45,6 +45,8 @@ def reset_resource_inputs(fields):
             "machine_id",
             "machine_table",
             "supplement",
+            "time_basis",
+            "conditions",
             "zero_reason",
         ),
     )
@@ -80,6 +82,7 @@ def reset_resource_inputs(fields):
                     "passes",
                     "mode_reference",
                     "parallel",
+                    "turning_class",
                 ),
             )
             if step["method"] in CUTTING:
@@ -116,6 +119,9 @@ def recalculate_revision(previous, operation, *, new_chain, book, stock):
             not operation.get("machine_note")
             and len(operation["machines"]) == 1
         ):
+            fields["piece_reference"] = ""
+            for setup in fields["setups"]:
+                setup["setup_reference"] = ""
             apply_machine(operation, {}, fields, book, stock)
     operation["calculation"] = calculate_operation(fields)
 

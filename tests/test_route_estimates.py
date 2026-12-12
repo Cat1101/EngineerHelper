@@ -31,7 +31,7 @@ def proposal(request):
 
 
 class EstimateTests(unittest.TestCase):
-    def test_recover_only_missing_time_and_chain_same_callout(self):
+    def test_ignore_model_times_and_chain_only_same_callout(self):
         operations = [
             {
                 "number": number,
@@ -45,16 +45,11 @@ class EstimateTests(unittest.TestCase):
         ]
 
         def ask(task):
-            if task["stage"] == "supplement":
-                self.assertEqual(task["operations"][0]["fields"], ["rest"])
-                return {
-                    "005": {"rest": 0.3, "service": 10, "reason": "Допущение"},
-                    "010": {"rest": 0.2},
-                }
+            self.assertEqual(task["stage"], "estimate")
             answers = {}
             for row, size in zip(task["operations"], [54, 50, 48]):
                 answer = proposal(row)
-                answer["rest"] = None
+                answer.update(auxiliary=15, service=10, rest=5)
                 answer["steps"]["1.1"].update(before=None, after=size)
                 answers[row["number"]] = answer
             return {"estimates": answers}
@@ -70,10 +65,14 @@ class EstimateTests(unittest.TestCase):
             None,
         )
         inputs = [op["calculation"]["fields"] for op in operations]
-        self.assertEqual(inputs[0]["rest"], 0.3)
-        self.assertEqual(inputs[0]["service"], 0.2)
-        self.assertEqual(inputs[0]["supplement"]["fields"], ["rest"])
-        self.assertIsNone(inputs[1]["rest"])
+        for data in inputs:
+            for field in ("auxiliary", "service", "rest", "supplement"):
+                self.assertIsNone(data.get(field))
+            setup = data["setups"][0]
+            self.assertIsNone(setup.get("prepare"))
+            self.assertIsNone(setup.get("finish"))
+            for key in ("speed", "feed"):
+                self.assertIsNone(setup["transitions"][0].get(key))
         sizes = [
             data["setups"][0]["transitions"][0].get("before")
             for data in inputs
@@ -144,7 +143,7 @@ class EstimateTests(unittest.TestCase):
         self.assertNotIn("calculation", operations[4])
         self.assertIn("calculation", operations[0])
         last = operations[-1]["calculation"]
-        self.assertEqual(last["status"], "calculated")
+        self.assertEqual(last["status"], "incomplete")
         steps = last["fields"]["setups"][0]["transitions"]
         self.assertEqual([step["count"] for step in steps], [4, 6])
         self.assertEqual(steps[0]["resource"]["status"], "purchase")

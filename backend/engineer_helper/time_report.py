@@ -231,10 +231,27 @@ def operation_details(op, row):
                     )
                 ]
             )
+            if profile.get("url"):
+                body += listing([profile["url"]])
+        if data.get("conditions"):
+            body += listing([data["conditions"]])
+        if basis := data.get("time_basis"):
+            body += listing(
+                [
+                    basis["method"],
+                    basis["document"],
+                    basis["url"],
+                    *basis["references"],
+                ]
+            )
         if row["status"] != "incomplete":
             body += metrics(calc["summary"])
         body += listing(
-            [calc["method"], data["batch_reference"], data["piece_reference"]]
+            [
+                calc["method"],
+                data["batch_reference"],
+                data.get("piece_reference"),
+            ]
         )
         if extra := data.get("supplement"):
             body += listing(
@@ -262,7 +279,10 @@ def operation_details(op, row):
         for i, setup in enumerate(data["setups"]):
             title = op["setups"][i]
             body += f"<h4>Установ {i + 1} · {text(title['name'])}</h4>"
-            body += f"<p>Подготовка {text(setup['prepare'])} мин · завершение {text(setup['finish'])} мин · {text(setup['setup_reference'])}</p>"
+            if setup.get("setup_total"):
+                body += f"<p>Комплекс Тпз {text(setup['setup_total'])} мин/партию · {text(setup.get('setup_reference'))}</p>"
+            else:
+                body += f"<p>Подготовка {text(setup.get('prepare'))} мин · завершение {text(setup.get('finish'))} мин · {text(setup.get('setup_reference'))}</p>"
             for j, step in enumerate(setup["transitions"]):
                 body += f"<strong>{i + 1}.{j + 1} · {text(title['transitions'][j])}</strong>"
                 body += transition_details(

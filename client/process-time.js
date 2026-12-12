@@ -45,7 +45,9 @@ export function timeInputs(data) {
   data.setups.forEach((setup, i) => {
     if (setup.setup_id) lines.push("Наладка · " + setup.setup_id);
     if (setup.zero_reason) lines.push(setup.zero_reason);
-    lines.push("Установ " + (i + 1) + " · подготовка " + value(setup.prepare) + " мин, завершение " + value(setup.finish) + " мин");
+    const timing = setup.setup_total ? "комплекс Тпз " + value(setup.setup_total) + " мин/партию" :
+      "подготовка " + value(setup.prepare) + " мин, завершение " + value(setup.finish) + " мин";
+    lines.push("Установ " + (i + 1) + " · " + timing);
     setup.transitions.forEach((step, j) => {
       const inputs = ["Переход " + (j + 1), step.surface_id, methods[step.method], "k = " + value(step.count)];
       if (step.parallel) inputs.push("Группа перекрытия " + step.parallel);
@@ -177,7 +179,7 @@ function editTime(op, draft, controls) {
   function render() {
     content.replaceChildren(element("p", "Мелкосерийное производство · загрузка 0,75. Размер партии меняется во всём маршруте. Одинаковый ID наладки в пределах операции учитывается один раз. Пустое поле означает отсутствие данных."));
     if (inputs.scenario) {
-      content.append(element("p", "Условные значения Qwen. При редактировании сценарий остаётся оценкой.", "scenario-note"),
+      content.append(element("p", "Условия обработки предложены Qwen. При редактировании сценарий остаётся оценкой.", "scenario-note"),
         button("Очистить допущения и ввести свои данные", () => {
           inputs = freshFields(op);
           render();
@@ -195,7 +197,8 @@ function editTime(op, draft, controls) {
       const section = element("fieldset", "", "setup-editor");
       section.append(element("legend", (index + 1) + " · " + setup.name),
         field("ID общей наладки", row, "setup_id"), reference("Основание нулевого времени", row, "zero_reason"),
-        numbers(row, { prepare: "Подготовка, мин/партию", finish: "Завершение, мин/партию" }),
+        numbers(row, { setup_total: "Комплекс Тпз вместо двух составляющих, мин/партию",
+          prepare: "Подготовка, мин/партию", finish: "Завершение, мин/партию" }),
         reference("Источник Тпз", row, "setup_reference"));
       setup.transitions.forEach((text, position) => {
         section.append(transitionForm(row.transitions[position], (position + 1) + ". " + text, surfaces));

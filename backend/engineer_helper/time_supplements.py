@@ -1,9 +1,6 @@
-"""Recover only missing components. Existing numeric fields remain immutable."""
-
-from copy import deepcopy
+"""Link missing input diameters only within the same surface and callout."""
 
 from .machining_time import calculate_operation
-from .plant_resources import MODEL_ERRORS, check_text
 from .route_plan import positive
 from .time_coverage import CUTTING, input_steps
 
@@ -73,72 +70,3 @@ def chain_inputs(operations, stock):
                 )
         if changed:
             operation["calculation"] = calculate_operation(fields)
-
-
-def missing_components(operation):
-    result = operation.get("calculation")
-    if not result or not result["missing"]:
-        return None
-    data = result["fields"]
-    keys = ["auxiliary"]
-    if not data.get("service_rest_percent"):
-        keys.extend(["service", "rest"])
-    fields = [key for key in keys if data.get(key) is None]
-    for i, setup in enumerate(data["setups"], 1):
-        for key in ("prepare", "finish"):
-            if setup.get(key) is None:
-                fields.append(f"{key}_{i}")
-    if not fields:
-        return None
-    return {
-        "number": operation["number"],
-        "kind": operation["kind"],
-        "action": operation.get("action"),
-        "fields": fields,
-        "main_minutes": result["summary"][0]["value"],
-        "auxiliary_minutes": data.get("auxiliary"),
-        "setups": [row["name"] for row in operation.get("setups", [])],
-        "basis": data.get("piece_reference"),
-    }
-
-
-def apply_supplement(operation, request, row):
-    if not isinstance(row, dict):
-        return
-    reason = check_text(row.get("reason"), 350)
-    if not reason:
-        return
-    data = deepcopy(operation["calculation"]["fields"])
-    applied = []
-    for field in request["fields"]:
-        value = positive(row.get(field))
-        if not value:
-            continue
-        name, _, suffix = field.partition("_")
-        target = data["setups"][int(suffix) - 1] if suffix else data
-        if target.get(name) is not None:
-            continue
-        target[name] = value
-        applied.append(field)
-    if applied:
-        data["supplement"] = {"fields": applied, "reason": reason}
-        data["scenario"] = True
-        operation["calculation"] = calculate_operation(data)
-
-
-def supplement_times(operations, stock, ask):
-    chain_inputs(operations, stock or {})
-    by_number = {op["number"]: op for op in operations}
-    pending = [row for op in operations if (row := missing_components(op))]
-    for start in range(0, len(pending), 8):
-        group = pending[start : start + 8]
-        task = {"stage": "supplement", "operations": group}
-        try:
-            answer = ask(task)
-        except MODEL_ERRORS:
-            continue
-        if not isinstance(answer, dict):
-            continue
-        for request in group:
-            number = request["number"]
-            apply_supplement(by_number[number], request, answer.get(number))

@@ -99,6 +99,7 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
                 "Сверить метод, поверхность, выноску и повторения с маршрутом"
             )
             reasons.append(f"{key} · {mode_gaps[key]}")
+            linked.add(planned["surface_id"])
             chains.setdefault(planned["surface_id"], []).append((key, {}, {}))
             continue
         if identity not in operation.get("surface_ids", []):
