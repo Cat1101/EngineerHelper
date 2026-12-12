@@ -16,7 +16,13 @@ function location(source) {
 }
 
 export function evidenceLines(op) {
-  const sources = op.sources.filter(item => op.machines.includes(item.id) || op.tools.includes(item.id));
+  const toolIds = new Set(op.tools);
+  for (const setup of op.calculation?.fields.setups || []) {
+    for (const step of setup.transitions) {
+      if (step.resource?.tool_id) toolIds.add(step.resource.tool_id);
+    }
+  }
+  const sources = op.sources.filter(item => op.machines.includes(item.id) || toolIds.has(item.id));
   const result = sources.map(item => [item.id, item.name || item.text, location(item.source || item)].join(" · "));
   const fields = op.calculation?.fields;
   const profile = fields?.machine_table;

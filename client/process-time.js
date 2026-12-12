@@ -33,6 +33,15 @@ export function timeInputs(data) {
   ];
   if (data.service_rest_percent) lines.push("Обслуживание и отдых · " + value(data.service_rest_percent) + "% от оперативного времени");
   if (data.zero_reason) lines.push(data.zero_reason);
+  if (data.supplement) {
+    const labels = { auxiliary: "Тв", service: "обслуживание", rest: "отдых",
+      prepare: "подготовка", finish: "завершение" };
+    const fields = data.supplement.fields.map(field => {
+      const [key, setup] = field.split("_");
+      return (labels[key] || key) + (setup ? " на установе " + setup : "");
+    });
+    lines.push("Допущения по времени · " + fields.join(", ") + " · " + data.supplement.reason);
+  }
   data.setups.forEach((setup, i) => {
     if (setup.setup_id) lines.push("Наладка · " + setup.setup_id);
     if (setup.zero_reason) lines.push(setup.zero_reason);
@@ -79,6 +88,7 @@ function freshFields(op) {
       transitions: setup.transitions.map((_, j) => ({
         method, surface_id: op.work?.[i]?.[j]?.surface_id || (op.surface_ids?.length === 1 ? op.surface_ids[0] : ""),
         drawing_ref: op.work?.[i]?.[j]?.drawing_ref,
+        count: op.work?.[i]?.[j]?.count,
       })),
     })),
   };
@@ -132,11 +142,17 @@ function transitionForm(step, title, surfaces) {
     }
   }
   const header = element("div", "", "route-grid");
-  header.append(field("Метод", step, "method", { choices: methods, change: refresh }));
+  const basis = reference("Основание размера, режима и рабочего хода", step, "mode_reference");
+  header.append(field("Метод", step, "method", { choices: methods, change: () => {
+    const { method, surface_id, drawing_ref, count, parallel } = step;
+    for (const key of Object.keys(step)) delete step[key];
+    Object.assign(step, { method, surface_id, drawing_ref, count, parallel });
+    basis.querySelector("textarea").value = "";
+    refresh();
+  } }));
   if (Object.keys(surfaces).length > 1) header.append(field("Поверхность", step, "surface_id", { choices: surfaces }));
   refresh();
-  panel.append(element("strong", title), header, parameters, field("Группа одновременных действий", step, "parallel"),
-    reference("Основание размера, режима и рабочего хода", step, "mode_reference"));
+  panel.append(element("strong", title), header, parameters, field("Группа одновременных действий", step, "parallel"), basis);
   return panel;
 }
 
@@ -204,9 +220,6 @@ export function calculationPanel(op, draft, controls) {
       element("p", "Мелкосерийное производство · загрузка 0,75 · партия " + (data.batch_size || "—") + " шт."),
       element("p", "Партия · " + (data.batch_reference || "Источник не указан")),
       element("p", "Составляющие Тшт · " + (data.piece_reference || "Источник не указан")));
-    if (data.supplement) {
-      details.append(element("p", "Допущения по " + data.supplement.fields.join(", ") + " · " + data.supplement.reason));
-    }
     for (const text of timeInputs(data)) details.append(element("p", text, "audit-muted"));
     result.setups.forEach((setup, i) => {
       details.append(element("strong", op.setups[i].name), element("p", "Наладка · " + (setup.reference || "Источник не указан")));
@@ -231,6 +244,9 @@ export function calculationPanel(op, draft, controls) {
 }
 
 export function timeOverview(draft) {
+  if (draft.status === "stale" || draft.decisions_pending) {
+    return element("p", "Прежние итоги сняты. Пересоберите маршрут для нового расчёта.", "scenario-note");
+  }
   if (draft.standard) return standardPanel(draft);
   const panel = element("details", "", "audit-section");
   const selected = draft.operations.filter(op => op.calculation);

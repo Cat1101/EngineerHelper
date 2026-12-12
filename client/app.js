@@ -572,9 +572,19 @@ function activeProcess(drawing) {
   return { draft: drawing.process_draft, review: drawing.process_review, stale: drawing.process_stale };
 }
 
+function withdrawStandard(draft) {
+  if (!draft.standard) return;
+  delete draft.standard;
+  draft.operations = draft.operations.map(op => {
+    const { calculation, ...current } = op;
+    return calculation ? { ...current, previous_calculation: calculation } : op;
+  });
+}
+
 function invalidateProcess(draft) {
   if (!draft) return draft;
   const { approval, ...previousDraft } = draft;
+  withdrawStandard(previousDraft);
   const history = [...(draft.history || [])];
   if (approval) history.push({
     action: "Согласование снято", author: "Технолог",
@@ -686,6 +696,7 @@ function renderProcess(drawing) {
       draft.decisions = draft.decisions.filter(item => item.issue !== issue);
       if (note) draft.decisions.push({ issue, note });
       draft.decisions_pending = true;
+      withdrawStandard(draft);
       run.review = {};
       if (!variant) drawing.process_review = {};
       drawing.review_state.checked = false;
@@ -1029,7 +1040,7 @@ function buildPrintReport() {
     const state = stale || draft.decisions_pending ? "Требуется пересборка"
       : draft.approval ? "Согласовано" : "Черновик";
     if (draft.blank) printSection(page, "Заготовка маршрута", [draft.blank]);
-    if (draft.standard) page.append(standardPanel(draft, true));
+    if (draft.standard && !stale && !draft.decisions_pending) page.append(standardPanel(draft, true));
     printSection(page, "История согласования", draft.history?.map(event => [
       new Date(event.at).toLocaleString("ru-RU"), event.action, event.author, event.note,
     ].join(" · ")));
@@ -1052,7 +1063,7 @@ function buildPrintReport() {
     ].filter(Boolean).join(" · ")));
     for (const op of draft.operations) {
       const result = op.calculation;
-      if (!result) continue;
+      if (!result || stale || draft.decisions_pending) continue;
       const lines = [
         result.method, "Загрузка 0,75 · партия " + (result.fields.batch_size || "—") + " шт.",
         result.fields.batch_reference, result.fields.piece_reference, ...timeInputs(result.fields),
