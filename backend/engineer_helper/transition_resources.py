@@ -141,17 +141,33 @@ def apply_machine(operation, row, fields, book, stock=None):
     tools = positive(row.get("tool_count"))
     if "steel_drill_mm" in bounds and steel:
         bounds["capacity"] = bounds["steel_drill_mm"]
-    if fixture == "spline_centres" and not re.search(
-        "шлиц|5350А", text, re.IGNORECASE
+    kind = operation["kind"]
+    if kind == "splines" and not re.search(
+        r"шлице[\s-]*фрез|5350А", text, re.IGNORECASE
     ):
         return
+    if kind == "drilling" and not re.search(
+        r"(?:вертикально|радиально)[\s-]*сверл|2Н135", text, re.IGNORECASE
+    ):
+        return
+    mechanical_feed = (
+        row.get("mechanical_feed") is True
+        or fixture == "radial_two_bolts"
+        and row.get("mechanical_feed") is not False
+    )
+    capacity = bounds.get("capacity")
+    if kind == "drilling" and "steel_drill_mm" in bounds:
+        # This is the machine class in tables 6.1 and 6.4, not a limit for cast iron.
+        capacity = bounds["steel_drill_mm"]
     cells = table_values(
-        operation["kind"], fixture, bounds.get("capacity"), tools
+        kind, fixture, capacity, tools, mechanical_feed=mechanical_feed
     )
     if not cells:
         return
     fields["norms"] = []
     for page, table, value, unit in cells:
+        if unit == "мин" and len(fields["setups"]) != 1:
+            continue
         reference = f"{book['document']}, с. {page}, табл. {table}"
         fields["norms"].append(
             {
@@ -162,7 +178,10 @@ def apply_machine(operation, row, fields, book, stock=None):
                 "value": value,
                 "fixture": fixture,
                 "tool_count": tools,
-                "capacity": bounds.get("capacity"),
+                "capacity": capacity,
+                "mechanical_feed": mechanical_feed
+                if kind == "drilling"
+                else None,
             }
         )
         if unit == "%":
@@ -174,7 +193,7 @@ def apply_machine(operation, row, fields, book, stock=None):
                     reference + " · " + fields["piece_reference"]
                 )[:600],
             )
-        elif len(fields["setups"]) == 1:
+        else:
             setup = fields["setups"][0]
             setup.update(
                 prepare=value,

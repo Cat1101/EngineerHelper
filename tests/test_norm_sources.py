@@ -70,5 +70,42 @@ class NormTests(unittest.TestCase):
         )
         self.assertFalse(table_values("turning", "chuck", 301, 4))
         self.assertFalse(table_values("drilling", "chuck", 51, 5))
-        self.assertFalse(table_values("turning", "centres", 130, 3))
+        self.assertEqual(
+            table_values("turning", "centres", 130, 3),
+            [(214, "6.1", 6.5, "%")],
+        )
         self.assertFalse(table_values("grinding", "centres", 201, 2))
+
+    def test_setup_and_service_have_independent_evidence(self):
+        self.assertEqual(
+            table_values("splines", "", None, None), [(215, "6.1", 7.6, "%")]
+        )
+        self.assertEqual(
+            table_values("drilling", "manual_vise", 35, 7),
+            [(216, "6.4", 7, "мин")],
+        )
+        self.assertEqual(
+            table_values("drilling", "", 35, None, mechanical_feed=True),
+            [(214, "6.1", 6, "%")],
+        )
+        self.assertFalse(table_values("drilling", "manual_vise", 10, 7))
+        self.assertFalse(table_values("drilling", "manual_vise", 35, 1.5))
+
+    def test_machine_class_does_not_transfer_steel_limit_to_cast_iron(self):
+        book = {"sha256": EDITION, "document": "Справочник"}
+        op = {
+            "machines": ["A"],
+            "kind": "drilling",
+            "sources": [{"id": "A", "text": "Модель: 2Н135"}],
+        }
+        step = {"method": "drilling"}
+        fields = {
+            "setups": [{"transitions": [step]}],
+            "piece_reference": "Карта",
+        }
+        apply_machine(
+            op, {"mechanical_feed": True}, fields, book, {"material": "ВЧ45"}
+        )
+        self.assertNotIn("diameter_limit", step)
+        self.assertEqual(fields["service_rest_percent"], 6)
+        self.assertNotIn("prepare", fields["setups"][0])

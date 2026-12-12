@@ -103,31 +103,55 @@ def column(value, limits):
     return next((i for i, limit in enumerate(limits) if value <= limit), None)
 
 
-def table_values(kind, fixture, capacity, tools):
-    """Only matching machine classes, fixture types and supported columns."""
+DRILLING = {
+    "table_unclamped": ((3, 4, 5), (None, 5, 6), (None, 7, 8)),
+    "radial_two_bolts": ((4, 5, 6), (None, 7, 8), (None, 8, 10)),
+    "manual_vise": ((5, 6, 7), (None, 7, 8)),
+}
+
+
+def setup_cell(kind, fixture, capacity, tools):
     if kind == "splines" and fixture == "spline_centres":
-        return [(218, "6.6", 20, "мин"), (215, "6.1", 7.6, "%")]
+        return 218, "6.6", 20, "мин"
     if kind == "grinding" and fixture in GRINDING:
         index = column(capacity, [150, 200])
         if index is not None:
-            return [(220, "6.8", GRINDING[fixture][index], "мин")]
+            return 220, "6.8", GRINDING[fixture][index], "мин"
     if kind == "turning" and fixture in TURNING:
         index = column(capacity, [125, 200, 300])
         values = TURNING[fixture].get(tools)
         if index is not None and values:
             page = 215 if fixture == "centres" else 216
-            return [
-                (page, "6.3", values[index], "мин"),
-                (214, "6.1", (6, 6.5, 7)[index], "%"),
-            ]
-    if kind == "drilling" and fixture == "radial_two_bolts":
+            return page, "6.3", values[index], "мин"
+    if kind == "drilling" and fixture in DRILLING:
         index = column(capacity, [12, 50, 75])
-        if index is not None and tools and 1 <= tools <= 5:
-            return [
-                (216, "6.4", (4, 5, 6)[index], "мин"),
-                (214, "6.1", (5.5, 6, 6.5)[index], "%"),
-            ]
-    return []
+        if index is None or not tools or tools < 1 or int(tools) != tools:
+            return None
+        row = 0 if tools <= 5 else 1 if tools <= 10 else 2
+        rows = DRILLING[fixture]
+        if row < len(rows) and rows[row][index] is not None:
+            return 216, "6.4", rows[row][index], "мин"
+    return None
+
+
+def service_cell(kind, capacity, mechanical_feed):
+    if kind == "splines":
+        return 215, "6.1", 7.6, "%"
+    if kind == "turning":
+        index = column(capacity, [125, 200, 300])
+        if index is not None:
+            return 214, "6.1", (6, 6.5, 7)[index], "%"
+    if kind == "drilling" and mechanical_feed:
+        index = column(capacity, [12, 50, 75])
+        if index is not None:
+            return 214, "6.1", (5.5, 6, 6.5)[index], "%"
+    return None
+
+
+def table_values(kind, fixture, capacity, tools, *, mechanical_feed=False):
+    setup = setup_cell(kind, fixture, capacity, tools)
+    service = service_cell(kind, capacity, mechanical_feed)
+    return [cell for cell in (setup, service) if cell]
 
 
 def handbook(path):

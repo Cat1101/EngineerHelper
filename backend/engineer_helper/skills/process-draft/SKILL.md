@@ -325,10 +325,14 @@ grinding и splines — продольная подача в мм/мин, учт
 fixture выбирай только для применимой схемы: centres (в центрах),
 chuck (самоцентрирующий патрон), chuck_centre (с поджатием),
 spline_centres (шлицефрезерный в центрах), radial_two_bolts (сверлильный с
-механической подачей и креплением двумя болтами). tool_count — число инструментов.
+механической подачей и креплением двумя болтами с планками),
+manual_vise (сверление в приспособлении или тисках при ручной установке),
+table_unclamped (на столе без крепления). tool_count — число инструментов.
+Для сверления укажи mechanical_feed=true только при механической подаче,
+false для ручной, null при отсутствии данных. Укажи основание в piece_reference.
 
 ```json
-{"estimates":{"005":{"machine_id":"","fixture":"","tool_count":null,
+{"estimates":{"005":{"machine_id":"","fixture":"","tool_count":null,"mechanical_feed":null,
 "auxiliary":null,"service":null,"rest":null,"piece_reference":"",
 "setups":[{"prepare":null,"finish":null,"setup_reference":""}],
 "steps":{"1.1":{"before":null,"after":null,"diameter":null,
