@@ -15,6 +15,41 @@ MACHINING = {
 }
 
 
+def resource_assessment(operation, proposal, *, equipment, inventory):
+    """Keep candidate and alternative citations within this operation."""
+    selected = set(operation["machines"] + operation["tools"])
+    remaining = {
+        row["id"] for row in operation["sources"] if row["id"] not in selected
+    }
+    alternatives = known_ids(proposal.get("alternatives"), remaining, 4)
+    shop = check_text(proposal.get("shop"), 350)
+    tooling = check_text(proposal.get("tooling"), 350)
+    limits = check_text(proposal.get("limits"), 450)
+    actions = []
+    if not equipment:
+        actions.append("Подключить перечень оборудования.")
+    if not inventory:
+        actions.append("Подключить складскую ведомость.")
+    if proposal.get("purchase") is True and inventory:
+        actions.append("Оценить закупку инструмента или оснастки.")
+    if proposal.get("cooperation") is True and equipment:
+        actions.append("Проверить возможность кооперации.")
+    if not operation["machines"] and operation["kind"] in MACHINING:
+        actions.append("Подобрать станок и согласовать участок.")
+    if not operation["tools"] and operation["kind"] in MACHINING:
+        actions.append("Уточнить наличие подходящего инструмента.")
+    return {
+        "status": "candidate" if selected else "needs_review",
+        "shop": shop
+        if operation["machines"] and shop
+        else "Участок не подтверждён.",
+        "tooling": tooling or "Проверить оснастку и базирование.",
+        "limits": limits or "Сверить ограничения по паспорту оборудования.",
+        "alternatives": alternatives,
+        "actions": actions,
+    }
+
+
 def review_decisions(changes, variant):
     if not changes or not changes.get("decisions"):
         return []

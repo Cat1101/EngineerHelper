@@ -2,6 +2,7 @@ import unittest
 
 from engineer_helper.process_audit import (
     drawing_findings,
+    resource_assessment,
     review_decisions,
     route_gaps,
 )
@@ -88,3 +89,34 @@ class ProcessAuditTest(unittest.TestCase):
             review_decisions(changes, None)
         changes["variant"] = ""
         self.assertEqual(review_decisions(changes, None), [decision])
+
+    def test_equipment_alternatives_and_missing_sources(self):
+        operation = {
+            "kind": "milling",
+            "machines": ["005/S1"],
+            "tools": [],
+            "sources": [{"id": "005/S1"}, {"id": "005/S2"}],
+        }
+        proposal = {
+            "shop": "Фрезерный участок",
+            "tooling": "Сверить оправку",
+            "limits": "Проверить ход стола",
+            "alternatives": ["005/S1", "005/S2", "010/S3"],
+            "purchase": True,
+            "cooperation": True,
+        }
+        result = resource_assessment(
+            operation, proposal, equipment=True, inventory=True
+        )
+        self.assertEqual(result["alternatives"], ["005/S2"])
+        self.assertEqual(result["limits"], proposal["limits"])
+        self.assertIn("закупку", " ".join(result["actions"]))
+        self.assertIn("кооперации", " ".join(result["actions"]))
+        operation.update(machines=[], sources=[])
+        result = resource_assessment(
+            operation, proposal, equipment=False, inventory=False
+        )
+        self.assertEqual(result["status"], "needs_review")
+        self.assertNotIn("закупку", " ".join(result["actions"]))
+        self.assertNotIn("кооперации", " ".join(result["actions"]))
+        self.assertNotEqual(result["shop"], proposal["shop"])

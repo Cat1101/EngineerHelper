@@ -16,7 +16,12 @@ from .pdf_dimensions import (
     spline_signatures,
 )
 from .plant_resources import MODEL_ERRORS, check_text, find_sources
-from .process_audit import drawing_findings, review_decisions, route_gaps
+from .process_audit import (
+    drawing_findings,
+    resource_assessment,
+    review_decisions,
+    route_gaps,
+)
 from .process_changes import scoped_changes
 from .qwen import QwenClient, parse_response
 from .surfaces import (
@@ -796,6 +801,7 @@ def source_selections(answer, operations):
                 if item["kind"] == kind
             }
             operation[field] = known_ids(proposal.get(field), allowed, limit=3)
+    return selections
 
 
 def build_process_draft(
@@ -946,10 +952,27 @@ def build_process_draft(
         )
 
     warning = None
+    selections = {}
+    sources_loaded = {
+        "equipment": documents is not None,
+        "inventory": catalog.inventory is not None,
+    }
     if any(operation["sources"] for operation in operations):
         try:
             task = {
                 "stage": "select",
+                "sources_loaded": sources_loaded,
+                "surfaces": [
+                    {
+                        "id": surface["id"],
+                        "name": surface["name"],
+                        "dimensions": [
+                            evidence[key]["label"]
+                            for key in surface["dimension_refs"]
+                        ],
+                    }
+                    for surface in surfaces
+                ],
                 "operations": [
                     {
                         key: operation[key]
@@ -957,19 +980,27 @@ def build_process_draft(
                             "number",
                             "title",
                             "action",
+                            "surface_ids",
                             "checks",
                             "sources",
                         )
                     }
                     for operation in operations
-                    if operation["sources"]
                 ],
             }
-            source_selections(
-                model_json(client, task, max_tokens=5200), operations
+            selections = source_selections(
+                model_json(client, task, max_tokens=8500), operations
             )
         except MODEL_ERRORS:
             warning = "Qwen не выбрала ресурсы. По каждой операции доступна выдача поиска."
+
+    for operation in operations:
+        proposal = selections.get(operation["number"])
+        operation["feasibility"] = resource_assessment(
+            operation,
+            proposal if isinstance(proposal, dict) else {},
+            **sources_loaded,
+        )
 
     if not surfaces:
         checks.append(
@@ -1003,8 +1034,5 @@ def build_process_draft(
         },
         "checks": checks,
         "warning": warning,
-        "sources_loaded": {
-            "equipment": documents is not None,
-            "inventory": catalog.inventory is not None,
-        },
+        "sources_loaded": sources_loaded,
     }
