@@ -217,6 +217,9 @@ def operation_details(op, row):
     body += sources(op)
     if search := op.get("retrieval"):
         lines = [search["stop"]]
+        lines.extend(
+            check["message"] for check in search.get("visual_checks", [])
+        )
         if "requests" in search:
             lines.append(
                 f"Запросов {search['requests']} · токенов {search['tokens']} · "

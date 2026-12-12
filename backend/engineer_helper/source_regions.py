@@ -138,6 +138,7 @@ def open_source_region(store, key, *, offered=None, preview=False):
         "sheet": item.get("sheet"),
         "page": item.get("page"),
         "notes": item.get("notes", []),
+        "review_required": bool(item.get("review_required")),
         "images": [],
         "rows": [],
     }
@@ -151,19 +152,35 @@ def open_source_region(store, key, *, offered=None, preview=False):
             data, [item, *related], crop=store.external
         )
     elif meta["format"] == "djvu":
-        for source in [item, *related]:
-            if source.get("page_png"):
-                image = Image.open(
-                    BytesIO(
-                        base64.b64decode(source["page_png"], validate=True)
-                    )
-                )
-                box = source["region"]
-                ImageDraw.Draw(image).rectangle(box, outline="orange", width=3)
-                view = image.crop(box) if store.external else image
-                result["images"].append(
-                    {"page": source["page"], "image": picture(view)}
-                )
-        if not result["images"]:
-            raise ValueError("Нужен оригинальный растр страницы DjVu")
+        result["images"] = djvu_regions([item, *related], crop=store.external)
     return result
+
+
+def djvu_regions(items, *, crop):
+    rasters = {}
+    for source in items:
+        page = source["page"]
+        encoded = source.get("page_png")
+        if encoded and rasters.setdefault(page, encoded) != encoded:
+            raise ValueError("Расхождение растров одной страницы")
+    views = []
+    for source in items:
+        page = source["page"]
+        if page not in rasters:
+            raise ValueError("Нужен оригинальный растр страницы DjVu")
+        data = base64.b64decode(rasters[page], validate=True)
+        with Image.open(BytesIO(data), formats=["PNG"]) as image:
+            left, top, right, bottom = source["region"]
+            if not (
+                0 <= left < right <= image.width
+                and 0 <= top < bottom <= image.height
+            ):
+                raise ValueError("Область OCR вне страницы DjVu")
+            box = (left, top, right, bottom)
+            if crop:
+                view = image.crop(box)
+            else:
+                view = image.convert("RGB")
+                ImageDraw.Draw(view).rectangle(box, outline="orange", width=3)
+            views.append({"page": page, "image": picture(view)})
+    return views

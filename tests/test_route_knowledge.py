@@ -1,13 +1,17 @@
+import base64
 import unittest
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from engineer_helper.knowledge_import import import_document
 from engineer_helper.knowledge_store import KnowledgeStore
 from engineer_helper.machining_time import calculate_operation
 from engineer_helper.route_knowledge import RouteSearch, SearchLimits
 from engineer_helper.route_totals import summarize
 from engineer_helper.time_decisions import decide_time, revise_inputs
+from PIL import Image, ImageDraw
 
 USAGE = {"cost_rub": 0.1, "total_tokens": 200}
 LOOKUP = {
@@ -138,6 +142,102 @@ class RouteSearchTests(unittest.TestCase):
                 }
             ]
         }, USAGE
+
+    def test_ocr_disagreement_never_supplies_a_norm(self):
+        image = Image.new("RGB", (240, 100), "white")
+        pen = ImageDraw.Draw(image)
+        pen.text((10, 10), "Time, min", fill="black")
+        pen.text((10, 50), "0,75", fill="black")
+        stream = BytesIO()
+        image.save(stream, format="PNG")
+        meta = {
+            "document_id": "scan",
+            "kind": "plant_card",
+            "format": "djvu",
+            "access": "general",
+            "external": True,
+            "rights": "Тест",
+            "edition": "1",
+            "title": "Скан",
+        }
+        source = {
+            "key": "row",
+            "row": 1,
+            "page": 1,
+            "text": "Вспомогательное время 0,25",
+            "region": [0, 40, 120, 80],
+            "page_png": base64.b64encode(stream.getvalue()).decode(),
+            "cells": [
+                {
+                    "type": "number",
+                    "raw": "0,25",
+                    "value": 0.25,
+                    "region": [5, 45, 50, 70],
+                }
+            ],
+        }
+        header = {
+            "key": "head",
+            "page": 1,
+            "text": "Time, min",
+            "region": [0, 0, 120, 40],
+        }
+        table = {
+            "source": "ocr.row",
+            "column": 1,
+            "table": "1",
+            "headers": ["ocr.head"],
+            "unit": "мин/шт.",
+            "parameter": "auxiliary",
+            "reason": "Проверка",
+            "conditions": {"process": "inspection"},
+        }
+        edition = import_document(
+            self.store,
+            meta,
+            b"scan",
+            options={"ocr": [source, header], "tables": [table]},
+        )
+        self.store.activate(edition, "Автор")
+
+        def consult(task, images, limit):
+            if not task["results"]:
+                return {"calls": [LOOKUP]}, USAGE
+            result = task["results"][0]["result"]
+            if "rejected" in result:
+                key = result["rejected"][0]["id"]
+                return {
+                    "calls": [{"tool": "open_source_region", "id": key}]
+                }, USAGE
+            self.assertEqual(result["image_numbers"], [1, 2, 3])
+            self.assertEqual(len(images), 3)
+            for view in images:
+                raw = base64.b64decode(view["image_url"]["url"].split(",")[1])
+                with Image.open(BytesIO(raw)) as crop:
+                    self.assertLess(crop.width, image.width)
+            key = result["id"]
+            return {
+                "visual_checks": [
+                    {"id": key, "reading": "0,75", "headers_match": True}
+                ],
+                "calls": [
+                    {
+                        "tool": "check_candidate",
+                        "parameter": "auxiliary",
+                        "evidence_id": key,
+                    }
+                ],
+            }, USAGE
+
+        RouteSearch(self.store).run(consult, self.operation, {})
+        log = self.operation["retrieval"]
+        self.assertEqual(log["requests"], 3)
+        self.assertEqual(log["visuals"], 1)
+        self.assertIn("Расхождение", log["visual_checks"][0]["message"])
+        self.assertTrue(log["remaining"])
+        self.assertIsNone(
+            self.operation["calculation"]["fields"].get("auxiliary")
+        )
 
     def test_retrieve_select_and_propagate(self):
         key = self.stage()

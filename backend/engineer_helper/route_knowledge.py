@@ -58,6 +58,48 @@ def outgoing_links(results):
                 yield hit["id"]
 
 
+def review_images(store, results, reply):
+    """Compare transcriptions only against crops sent in this same round."""
+    answers = reply.get("visual_checks") if isinstance(reply, dict) else None
+    if not isinstance(answers, list):
+        answers = []
+    for event in results:
+        output = event["result"]
+        if not output.get("review_required") or not output.get(
+            "image_numbers"
+        ):
+            continue
+        key = output["id"]
+        try:
+            item = store.fragment(key)
+        except (PermissionError, sqlite3.Error):
+            yield {
+                "id": key,
+                "message": "OCR · редакция недоступна для сверки",
+            }
+            continue
+        expected = item.get("raw") or item["text"]
+        matches = [
+            row
+            for row in answers
+            if isinstance(row, dict) and row.get("id") == key
+        ]
+        answer = matches[0] if len(matches) == 1 else {}
+        reading = check_text(answer.get("reading"), 600)
+        if not reading or answer.get("headers_match") is not True:
+            reason = "Не подтверждены значение и заголовки"
+        elif reading.strip() != str(expected).strip():
+            reason = "Расхождение с оригиналом"
+        else:
+            reason = "Запись совпала, требуется проверка технолога"
+        yield {
+            "id": key,
+            "reading": reading,
+            "expected": expected,
+            "message": f"OCR · {item['key']} · {reason}",
+        }
+
+
 def questions(calculation):
     grouped = defaultdict(list)
     for reason in calculation.get("missing", []):
@@ -200,12 +242,16 @@ class RouteSearch:
             if log["visuals"] >= self.limits.visuals:
                 raise ValueError("Лимит визуальных сверок")
             key = command["id"]
+            if key not in log["sent"]:
+                raise ValueError("Ссылка вне отправленной выдачи")
             region = open_source_region(self.store, key, offered=offered)
             log["visuals"] += 1
+            start = len(images) + 1
             for view in region.pop("images"):
                 images.append(
                     {"type": "image_url", "image_url": {"url": view["image"]}}
                 )
+            region["image_numbers"] = list(range(start, len(images) + 1))
             return region
         target = command.get("parameter")
         if tool in {
@@ -280,6 +326,7 @@ class RouteSearch:
             "events": [],
             "sent": [],
             "visuals": 0,
+            "visual_checks": [],
             "stop": "Лимит раундов",
         }
         operation["retrieval"] = log
@@ -319,6 +366,9 @@ class RouteSearch:
                     task, images, min(1200, self.limits.tokens - self.tokens)
                 )
                 self.account(usage)
+                log["visual_checks"].extend(
+                    review_images(self.store, results, reply)
+                )
             except MODEL_ERRORS:
                 self.unpriced = True
                 log["stop"] = "Ошибка API, сохранены локальные основания"

@@ -40,6 +40,7 @@ export function searchLines(op) {
   const search = op.retrieval;
   if (!search) return [];
   const lines = ["Поиск · " + search.stop];
+  for (const check of search.visual_checks || []) lines.push(check.message);
   if (search.requests != null) {
     lines.push([search.requests + " запросов", search.tokens + " токенов",
       search.cost_rub == null ? "Стоимость неизвестна" : number(search.cost_rub) + " ₽",
