@@ -58,10 +58,14 @@ def table_passages(table):
         yield " · ".join(cell for cell in cells if cell)
 
 
-def page_passages(page):
+SHOP_HEADING = re.compile(
+    r"(?:[А-ЯЁ][а-яё-]+ участок(?:\s*№\s*\d+)?|"
+    r"Служба ремонта и технического обслуживания)\.?"
+)
+
+
+def page_passages(page, shop=""):
     tables = page.find_tables()
-    for table in tables:
-        yield from table_passages(table)
 
     def outside_tables(obj):
         if obj["object_type"] != "char":
@@ -73,11 +77,24 @@ def page_passages(page):
             for left, top, right, bottom in (table.bbox for table in tables)
         )
 
-    text = page.filter(outside_tables).extract_text() or ""
-    lines = [clean(line) for line in text.splitlines() if clean(line)]
+    rows = page.filter(outside_tables).extract_text_lines(return_chars=False)
+    headings = [
+        (row["top"], clean(row["text"]))
+        for row in rows
+        if SHOP_HEADING.fullmatch(clean(row["text"]))
+    ]
+    passages = []
+    for table in tables:
+        sections = [text for top, text in headings if top < table.bbox[1]]
+        section = sections[-1] if sections else shop
+        for passage in table_passages(table):
+            passages.append(f"{section} · {passage}" if section else passage)
+
+    lines = [clean(row["text"]) for row in rows]
     lines = [line for line in lines if line != str(page.page_number)]
     for start in range(0, len(lines), 4):
-        yield " ".join(lines[start : start + 5])
+        passages.append(" ".join(lines[start : start + 5]))
+    return passages, headings[-1][1] if headings else shop
 
 
 def search_text(text):
@@ -93,11 +110,28 @@ def fts_query(text):
     return " AND ".join(parts)
 
 
+def alternative_query(text):
+    normalized = search_text(text)
+    replacements = (
+        (r"\bшлиц[а-я]*(?:[- ](?:фрез|нарез)[а-я]*)?\b", "шлиц"),
+        (r"\b(?:токарные|токарный|точение|обточка)\b", "токарн"),
+        (r"\b(?:шлифование|шлифовка)\b", "шлифов"),
+        (r"\bсверление\b", "сверлил"),
+        (r"\bрастачивание\b", "расточн"),
+        (r"\bазотирование\b", "азотир"),
+    )
+    for pattern, stem in replacements:
+        normalized = re.sub(pattern, stem, normalized)
+    return re.sub(r"\b(?:станок|станки|обработка|для)\b", " ", normalized)
+
+
 def pdf_passages(path, data):
     try:
         with pdfplumber.open(BytesIO(data)) as pdf:
+            shop = ""
             for page in pdf.pages:
-                for passage in dict.fromkeys(page_passages(page)):
+                passages, shop = page_passages(page, shop)
+                for passage in dict.fromkeys(passages):
                     if len(passage) > 8:
                         yield page.page_number, passage
                 page.close()
@@ -153,12 +187,15 @@ class PlantDocuments:
         if not expression:
             return []
         with closing(sqlite3.connect(self.database)) as db:
-            rows = db.execute(
-                """SELECT text, source_id, document, page FROM plant_passages
+            sql = """SELECT text, source_id, document, page FROM plant_passages
                 WHERE plant_passages MATCH ?
-                ORDER BY (instr(text, 'Модель: ') > 0) DESC, rank, rowid LIMIT ?""",
-                (expression, limit),
-            ).fetchall()
+                ORDER BY (instr(text, 'Служба ремонта') > 0),
+                         (instr(text, 'Модель: ') > 0) DESC, rank, rowid LIMIT ?"""
+            rows = db.execute(sql, (expression, limit)).fetchall()
+            if not rows:
+                alternative = fts_query(alternative_query(query))
+                if alternative and alternative != expression:
+                    rows = db.execute(sql, (alternative, limit)).fetchall()
         return [
             {
                 "text": text,

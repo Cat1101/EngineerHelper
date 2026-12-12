@@ -22,7 +22,7 @@ KINDS = {
     "drilling": ("Сверлильная", "вертикально сверлил"),
     "boring": ("Расточная", "расточн"),
     "threading": ("Резьбонарезная", "сверлильн"),
-    "splines": ("Обработка шлицев", "шлицев"),
+    "splines": ("Обработка шлицев", "шлиц"),
     "fitting": ("Доводочная", "доводочн"),
     "heat_treatment": ("Термическая", "термическ"),
     "grinding": ("Шлифовальная", "круглошлифовальн"),
@@ -439,6 +439,10 @@ def searches_for(operation, kind, evidence):
     default = ("search_equipment", KINDS[kind][1], None)
     if default[1] and default not in searches:
         searches.append(default)
+    if kind == "splines":
+        fallback = ("search_warehouse", "фреза шлицевая", None)
+        if fallback not in searches:
+            searches.append(fallback)
     if kind == "threading":
         for key in known_ids(operation.get("drawing_refs"), evidence):
             label = evidence[key]

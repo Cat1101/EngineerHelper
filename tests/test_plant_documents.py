@@ -9,6 +9,51 @@ from engineer_helper.thread_labels import thread_callout
 
 
 class PlantDocumentsTest(unittest.TestCase):
+    def test_spline_aliases_keep_model_numbers_and_shop_context(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            source = root / "machines.pdf"
+            source.write_bytes(b"fixture")
+            with patch(
+                "engineer_helper.plant_documents.pdf_passages",
+                return_value=[
+                    (1, "Служба ремонта · Шлицефрезерный 5350А"),
+                    (2, "Механический участок · Шлице-фрезерный МГ 53-00"),
+                ],
+            ):
+                index = PlantDocuments(root / "test.sqlite3", [source])
+            self.assertEqual(
+                [x["page"] for x in index.search("шлицев")], [2, 1]
+            )
+            self.assertEqual(
+                index.search("станок шлице-нарезной МГ 53-00")[0]["page"], 2
+            )
+            self.assertFalse(index.search("шлицев 5351А"))
+
+    def test_tool_variants_preserve_typed_constraints(self):
+        catalog = Catalog(
+            inventory=tuple(
+                {"name": name, "quantity": 1, "source": {"row": i}}
+                for i, name in enumerate(
+                    [
+                        "МЕТЧИК М18х1,5, шт",
+                        "МЕТЧИК М18х2,5, шт",
+                        "ФРЕЗА ЧЕРВ. ШЛИЦ.",
+                    ]
+                )
+            )
+        )
+        self.assertEqual(len(catalog.find_inventory("шлицевая фреза")), 1)
+        matches = catalog.find_inventory(
+            "метчик М18", thread=thread_callout("M18×1,5")
+        )
+        self.assertEqual([x["source"]["row"] for x in matches], [0])
+        self.assertFalse(
+            catalog.find_inventory(
+                "метчик М18×2,5", thread=thread_callout("M18×1,5")
+            )
+        )
+
     def test_exact_model_and_russian_prefix_search_keep_page_and_source(self):
         with TemporaryDirectory() as work:
             root = Path(work)
