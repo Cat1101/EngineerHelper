@@ -38,7 +38,7 @@ def apply_mode(step, limits, allowed):
             "переходов и условия резания. Время не начислено."
         )
         return
-    step["mode_table"] = mode
+    step["mode_table"] = {**mode, "trace_version": 2}
     step["passes"] = count
     step["diameter"] = step["before"]
     step["speed"] = mode["speed_range"][1]

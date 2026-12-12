@@ -327,7 +327,15 @@ export function calculationPanel(op, draft, controls) {
         const line = element("div");
         line.dataset.status = item.state;
         const value = item.id ? button(item.value, () => showSource(item.id)) : element("strong", item.value);
-        line.append(element("span", item.title), value, element("small", item.note));
+        const note = element("small", item.note);
+        for (const url of item.links) {
+          const link = element("a", new URL(url).hostname);
+          link.href = url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          note.append(" · ", link);
+        }
+        line.append(element("span", item.title), value, note);
         inputs.append(line);
       }
       details.append(inputs);

@@ -4,6 +4,8 @@ from .nii_links import link_dependencies
 from .parameters import derive, parameter, status_of
 from .route_plan import positive
 from .time_coverage import CUTTING, input_steps
+from .turning_norms import PASSPORT, model_profile
+from .turning_schedule import CATALOG, SETTINGS, verified_passes
 
 UNITS = {
     "batch_size": "шт.",
@@ -144,6 +146,67 @@ def inputs(graph, row, scope, units, reference, scenario, proposal, evidence):
     return keys
 
 
+def trace_turning_mode(graph, step, scope):
+    """Attribute verified P3 choices while preserving the original proposals."""
+    mode = step.get("mode_table") or {}
+    if mode.get("trace_version") != 2:
+        return
+    if not verified_passes(step):
+        for field in ("speed", "feed", "passes", "diameter"):
+            item = graph[f"{scope}.{field}"]
+            item["status"] = "incomplete"
+            item["issues"].append("Не воспроизведён подбор режима")
+        return
+    profile = model_profile("1К625")
+    for field, column in (
+        ("rpm_min", "rpm_min"),
+        ("rpm_limit", "rpm_limit"),
+        ("diameter_limit", "swing_mm"),
+    ):
+        key = f"{scope}.{field}"
+        item = graph.get(key)
+        if not item or item["value"] != profile["limits"][column]:
+            continue
+        item.update(
+            origin="document",
+            reason=f"{profile['document']} · {profile['table']} · {column}",
+            evidence_ids=[PASSPORT],
+            verify="Подтвердить модель и исполнение станка",
+            status="incomplete" if item["issues"] else "estimate",
+        )
+    diameter = graph[scope + ".diameter"]
+    diameter.update(
+        origin="derived",
+        depends=[scope + ".before"],
+        reason="Для наружного точения принят диаметр до прохода",
+        status=status_of([diameter, graph[scope + ".before"]]),
+    )
+    graph[scope + ".before"]["affects"].append(scope + ".diameter")
+    for field, reason in (
+        ("speed", "Верхняя граница диапазона скорости пластины"),
+        ("passes", "Разбивка съёма по глубине и доступным оборотам"),
+        ("feed", "Первая допустимая ступень продольной подачи"),
+    ):
+        key = f"{scope}.{field}"
+        item = graph[key]
+        dependencies = [
+            f"{scope}.{name}"
+            for name in ("before", "after", "rpm_min", "rpm_limit")
+        ]
+        item.update(
+            origin="derived",
+            reason=f"{reason} · {mode['insert']} · {mode['reference']}",
+            depends=dependencies,
+            evidence_ids=[CATALOG, SETTINGS],
+            status="incomplete" if item["issues"] else "estimate",
+        )
+        for dependency in dependencies:
+            graph[dependency]["affects"].append(key)
+        item["status"] = status_of(
+            [item, *(graph[name] for name in dependencies)]
+        )
+
+
 def step_graph(graph, operation, evidence):
     calculation = operation["calculation"]
     fields = calculation["fields"]
@@ -164,6 +227,7 @@ def step_graph(graph, operation, evidence):
             raw.get(index, {}),
             evidence,
         )
+        trace_turning_mode(graph, step, scope)
         if positive(step.get("load")) or step["method"] == "heat_treatment":
             dependencies.append("order.batch_size")
         key = scope + ".main"

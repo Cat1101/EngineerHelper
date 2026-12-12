@@ -29,9 +29,13 @@ export function parameterLines(op) {
     const value = item.status === "incomplete" ? "—" : number(item.value) + " " + item.unit;
     const reference = item.source ? [item.source.metadata.title, item.source.table,
       item.source.sheet || "с. " + item.source.page, item.source.row + "/" + item.source.column].join(" · ") : null;
-    const note = [statusNames[item.status], origins[item.origin], reference, item.reason, item.verify,
+    const proposed = typeof item.proposal === "number" && item.proposal !== item.value ?
+      "Предложение Qwen · " + number(item.proposal) + " " + item.unit : "";
+    const links = (item.evidence_ids || []).filter(id =>
+      /^https:\/\/(www\.kennametal\.com|www\.tallk\.ru|ru\.djvu\.online)\//.test(id));
+    const note = [statusNames[item.status], origins[item.origin], reference, proposed, item.reason, item.verify,
       item.alternative, ...item.issues].filter(Boolean).join(" · ");
-    rows.push({ title, value, note, state: item.status, id: item.source?.id });
+    rows.push({ title, value, note, state: item.status, id: item.source?.id, links });
   }
   return rows;
 }

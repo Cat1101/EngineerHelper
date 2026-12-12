@@ -5,6 +5,7 @@ from copy import deepcopy
 from engineer_helper.machining_time import calculate_operation
 from engineer_helper.route_estimates import proposed_inputs
 from engineer_helper.route_totals import check_table_edits
+from engineer_helper.time_parameters import trace_operation
 from engineer_helper.turning_modes import apply_catalog_modes
 from engineer_helper.turning_norms import (
     handling_minutes,
@@ -167,6 +168,18 @@ class TurningTests(unittest.TestCase):
         fields = json.loads(json.dumps(op["calculation"]["fields"]))
         step = fields["setups"][0]["transitions"][0]
         self.assertEqual(step["passes"], 4)
+        op["proposal"] = self.proposal
+        graph = trace_operation(op, {}, [])
+        count = graph["step.1.1.passes"]
+        self.assertEqual(count["origin"], "derived")
+        self.assertEqual(count["proposal"], 1)
+        self.assertEqual(count["value"], 4)
+        self.assertEqual(count["status"], "estimate")
+        self.assertEqual(len(count["evidence_ids"]), 2)
+        self.assertIn("step.1.1.before", count["depends"])
+        self.assertEqual(graph["step.1.1.rpm_limit"]["origin"], "document")
+        self.assertEqual(graph["step.1.1.feed"]["origin"], "derived")
+        self.assertEqual(graph["step.1.1.before"]["origin"], "model")
         passes = step["mode_table"]["passes"]
         self.assertEqual(
             [item["rpm"] for item in passes], [630, 630, 800, 800]

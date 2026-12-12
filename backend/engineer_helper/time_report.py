@@ -271,6 +271,7 @@ def operation_details(op, row):
                         "Ед.",
                         "Статус",
                         "Происхождение",
+                        "Предложение Qwen",
                         "Основание",
                         "Проверка",
                         "Источник",
@@ -284,6 +285,10 @@ def operation_details(op, row):
                             item["unit"],
                             STATUS[item["status"]],
                             item["origin"],
+                            item["proposal"]
+                            if isinstance(item.get("proposal"), (int, float))
+                            and item["proposal"] != item["value"]
+                            else None,
                             item["reason"],
                             " · ".join(
                                 [item["verify"], *item["issues"]]
