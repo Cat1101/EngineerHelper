@@ -298,6 +298,7 @@ class AnalysisServer(ThreadingHTTPServer):
                     "Для маршрута нужен PDF с пригодным текстовым слоем."
                 )
             variant = select_variant(source, identity, layout)
+            native["profile_lines"] = layout.get("profile_lines", [])
             retrieval = None
             if self.knowledge:
                 retrieval = RouteSearch(

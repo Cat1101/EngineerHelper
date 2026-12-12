@@ -7,6 +7,7 @@ from pathlib import Path
 import pdfplumber
 from PIL import Image
 
+from .axial_profile import axial_profile
 from .drawing_variants import REFERENCE_SIZE, mask_image, overlaps, project_box
 from .pdf_dimensions import (
     DEVIATION,
@@ -251,10 +252,19 @@ def sheet_inputs(raster, native, page, variant=None, changes=None):
                 ]
             )
 
+    lines = [
+        line
+        for line in native.get("profile_lines", [])
+        if not any(
+            overlaps(line[:4], mask) for mask in [*masks, *suppressed.values()]
+        )
+    ]
+    profile = axial_profile(evidence, lines) if lines else {}
     return (
         evidence,
         {
             "stage": "plan",
+            "axial_profile": profile,
             "page": page,
             "sheet_text": sheet_text(
                 raster.with_suffix(".pdf"),
@@ -991,6 +1001,7 @@ def build_process_draft(
                 if item["status"] == "zone"
             },
             "bound_annotations": {key: evidence[key] for key in bound_refs},
+            "axial_profile": inputs.get("axial_profile"),
             "labels": {
                 key: [item["label"], item.get("box")]
                 for key, item in evidence.items()
@@ -1017,6 +1028,9 @@ def build_process_draft(
             for item in observations
             if not variant or not variant.conflicts(item["text"])
         ]
+        if inputs.get("axial_profile"):
+            for key, zone in inputs["axial_profile"]["zones"].items():
+                evidence[key]["profile_candidates"] = zone["candidates"]
         plan = model_json(client, inputs, max_tokens=10000)
         operations, checks = normalize_plan(plan, evidence)
         link_operations(surfaces, operations, plan)
@@ -1221,6 +1235,7 @@ def build_process_draft(
         {
             "status": "draft",
             "parameter_version": 1,
+            "axial_profile": inputs.get("axial_profile", {}),
             "preliminary": preliminary,
             "stock": stock,
             "blank": blank,

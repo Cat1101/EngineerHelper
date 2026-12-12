@@ -182,6 +182,8 @@ def read_step(operation, request, raw):
                 )
     if "axial_dimensions" in request and step.get("cut"):
         check_length(step, raw, request["axial_dimensions"], issues)
+        if request.get("profile_candidates") and not request.get("zones"):
+            verify_profile(step, request["profile_candidates"], issues)
     tool_review(operation, step, raw, label)
     try:
         transition(step)
@@ -204,6 +206,20 @@ def read_step(operation, request, raw):
             step["before"] = None
     step["issues"] = issues
     return step
+
+
+def verify_profile(step, candidates, issues):
+    source = step.get("length_source", {})
+    if not source:
+        return
+    for candidate in candidates:
+        for span in candidate["spans"]:
+            if set(span["refs"]) == set(source["refs"]):
+                source["contour"] = candidate["run"]
+                return
+    issues.append(
+        "Размерные границы не совпали с парой линий контура. Сверить profile_candidates"
+    )
 
 
 def proposed_inputs(operation, request, row, book, stock):
@@ -472,6 +488,15 @@ def estimate_route(
         for request in requests:
             if request["kind"] == "turning":
                 request["axial_dimensions"] = dimensions
+                for item in request["steps"]:
+                    label = evidence.get(item["drawing_ref"], {})
+                    if label.get("profile_candidates") and not item["zones"]:
+                        item["profile_candidates"] = label[
+                            "profile_candidates"
+                        ]
+                    target = final_interval(label.get("label", ""))
+                    if target:
+                        item["target_interval_mm"] = target
     for request in requests:
         if request["kind"] in CUTTING:
             request["first_cut"] = True
