@@ -219,11 +219,16 @@ class AnalysisServer(ThreadingHTTPServer):
     def pdf_card(self, path, source, preview):
         if source is None:
             return None
+        layout = {"raster": path}
         native = build_pdf_card(
-            path.with_suffix(".pdf"), source["page"], preview["size"]
+            path.with_suffix(".pdf"),
+            source["page"],
+            preview["size"],
+            layout=layout,
         )
-        variants = drawing_variants(source)
         if native:
+            variants = drawing_variants(source, layout)
+            native["layout_issue"] = layout["issue"] if not variants else ""
             native["process_variants"] = [
                 variant.public() for variant in variants
             ]
@@ -252,9 +257,6 @@ class AnalysisServer(ThreadingHTTPServer):
             }
 
     def process_draft(self, data, page, identity=None, changes=None):
-        variant = select_variant(
-            {"sha256": sha256(data).hexdigest(), "page": page}, identity
-        )
         if not os.getenv("QWEN_API_KEY", "").strip():
             raise AnalysisUnavailable(
                 "Настройте подключение к Qwen для техпроцесса."
@@ -266,11 +268,15 @@ class AnalysisServer(ThreadingHTTPServer):
             source = render_pdf(data, path, page=page)
             with Image.open(path) as image:
                 size = image.size
-            native = build_pdf_card(path.with_suffix(".pdf"), page, size)
+            layout = {"raster": path}
+            native = build_pdf_card(
+                path.with_suffix(".pdf"), page, size, layout=layout
+            )
             if not native:
                 raise ValueError(
                     "Для маршрута нужен PDF с пригодным текстовым слоем."
                 )
+            variant = select_variant(source, identity, layout)
             result = build_process_draft(
                 path,
                 native,

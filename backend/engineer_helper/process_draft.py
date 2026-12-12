@@ -219,6 +219,8 @@ def sheet_inputs(raster, native, page, variant=None, changes=None):
 
 
 def variant_preview(variant, evidence, raster):
+    if not variant.length_box:
+        return {**variant.public(), "lengths": []}
     with Image.open(raster) as image:
         length_box = project_box(variant.length_box, image.size)
     lengths = [
@@ -687,10 +689,6 @@ def build_process_draft(
     )
     if variant_info:
         inputs["drawing_variant"] = variant_info
-    elif re.search(r"вал\s+1[-–‑]01", inputs["sheet_text"], re.IGNORECASE):
-        raise ValueError(
-            "Для этой редакции листа с исполнениями нужен проверенный профиль видов."
-        )
     try:
         visual_input = {
             "stage": "observe",
@@ -726,6 +724,10 @@ def build_process_draft(
     validate_variant_plan(
         operations, checks, variant, evidence, inputs["sheet_text"]
     )
+    if variant and not variant.length_box:
+        checks.append(
+            "Сверьте общие поверхности, сечения и применимость технических требований к выбранному исполнению."
+        )
     requirements = [
         item["label"]
         for item in updates.values()

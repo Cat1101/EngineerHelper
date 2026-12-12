@@ -1,5 +1,5 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PIL import ImageDraw
 
@@ -20,15 +20,17 @@ class DrawingVariant:
     description: str
     masks: tuple[Box, ...]
     zones: tuple[tuple[str, Box], ...]
-    length_box: Box
+    length_box: Box | None
     excluded_tokens: tuple[str, ...]
     extra_text: str = ""
+    view_box: Box | None = None
 
     def public(self):
         return {
             "id": self.id,
             "name": self.name,
             "description": self.description,
+            "view_box": self.view_box,
         }
 
     def conflicts(self, text):
@@ -93,14 +95,25 @@ SHAFT_VARIANTS = (
 )
 
 
-def drawing_variants(source):
-    if source.get("sha256") == SHAFT_REVISION and source.get("page") == 1:
-        return SHAFT_VARIANTS
-    return ()
+def drawing_variants(source, layout=None):
+    known = source.get("sha256") == SHAFT_REVISION and source.get("page") == 1
+    if layout is None:
+        return SHAFT_VARIANTS if known else ()
+    variants = layout["variants"]
+    if known:
+        # Retain verified shared surfaces and existing review IDs for this revision.
+        boxes = {item.name: item.view_box for item in variants}
+        return tuple(
+            replace(item, view_box=boxes.get(item.name))
+            for item in SHAFT_VARIANTS
+        )
+    return variants
 
 
-def select_variant(source, identity):
-    available = drawing_variants(source)
+def select_variant(source, identity, layout=None):
+    available = drawing_variants(source, layout)
+    if not available and layout and layout["issue"]:
+        raise ValueError(layout["issue"])
     if not available and identity is None:
         return None
     for variant in available:

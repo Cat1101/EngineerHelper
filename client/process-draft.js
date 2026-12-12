@@ -117,6 +117,7 @@ export function processPanel(draft, review, controls) {
     field.append(select);
     panel.append(field);
     if (controls.variant) panel.append(node("p", controls.variant.description, "operation-message process-variant-description"));
+    if (controls.variant?.view_box) panel.append(button("Показать вид", controls.showView));
   }
 
   const messages = [

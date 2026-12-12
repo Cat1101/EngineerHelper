@@ -431,6 +431,17 @@ async function attachPdf(file) {
       reviewNotice("Выбран другой PDF. Укажите исходный файл этой карточки.");
       return;
     }
+    if (drawing.layout_issue === undefined) {
+      const preview = await json(`./api/preview?page=${drawing.source.page}`, {
+        method: "POST", headers: { "Content-Type": "application/pdf" }, body: file,
+      });
+      if (current !== drawing) return;
+      drawing.process_variants = preview.process_variants || [];
+      drawing.layout_issue = preview.layout_issue || "";
+      if (!drawing.process_variants.some(item => item.id === drawing.process_variant)) {
+        drawing.process_variant = "";
+      }
+    }
     pdfFile = file;
     ui.pdfPage.value = drawing.source.page;
     ui.pdfPageForm.hidden = false;
@@ -555,21 +566,23 @@ function renderProcess(drawing) {
   const run = activeProcess(drawing);
   const chooseVariant = Boolean(drawing.process_variants?.length && !variant);
   return processPanel(run.draft, run.review || {}, {
-    available: hasText && Boolean(pdfFile) && Boolean(drawing.process_variants) && !chooseVariant,
+    available: hasText && Boolean(pdfFile) && Boolean(drawing.process_variants) && !chooseVariant && !drawing.layout_issue,
     pending: processRequests.has(drawing),
-    error: processErrors.get(drawing),
+    error: processErrors.get(drawing) || drawing.layout_issue,
     stale: Boolean(run.stale),
-    unavailableMessage: chooseVariant ? "Выберите исполнение для построения маршрута."
+    unavailableMessage: drawing.layout_issue ? "" : chooseVariant ? "Выберите исполнение для построения маршрута."
       : hasText && !drawing.process_variants ? "Проверяем исполнения листа."
       : hasText ? "Для пересборки подключите исходный PDF."
       : "Для черновика откройте PDF чертежа с текстовым слоем.",
     variants: drawing.process_variants || [],
     variant,
+    showView: () => highlightView(variant),
     choose: (identity) => {
       drawing.process_variant = identity;
       processErrors.delete(drawing);
       renderDetails();
       selectRegion(null, false);
+      highlightView(drawing.process_variants.find(item => item.id === identity));
       ui.details.querySelector("#process-variant")?.focus();
       persistDraft();
     },
@@ -587,6 +600,14 @@ function renderProcess(drawing) {
       persistDraft();
     },
   });
+}
+
+function highlightView(variant) {
+  if (!variant?.view_box) return;
+  const [width, height] = current.size;
+  const box = variant.view_box.map((edge, index) => edge * (index % 2 ? height / 1698 : width / 2400));
+  paintSelection(box);
+  ui.caption.textContent = `Основной вид · ${variant.name}`;
 }
 
 function renderDetails() {

@@ -332,12 +332,18 @@ def page_labels(page):
     )
 
 
-def extract_sheet(pdf_path, page_number, raster_size):
+def extract_sheet(pdf_path, page_number, raster_size, *, layout=None):
     import pdfplumber
 
     with pdfplumber.open(pdf_path) as document:
         page = document.pages[page_number - 1]
-        labels = list(split_chamfers(page_labels(page)))
+        labels = page_labels(page)
+        if layout is not None:
+            from .pdf_views import detect_variants
+
+            variants, issue = detect_variants(page, labels, layout["raster"])
+            layout.update(variants=variants, issue=issue)
+        labels = list(split_chamfers(labels))
         if any(
             on_title_block(label, page)
             and re.search(r"Масса|Масштаб", label.text, re.IGNORECASE)
