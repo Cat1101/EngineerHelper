@@ -160,6 +160,8 @@ def transition_details(step, result):
         for key, title in fields.items()
         if step.get(key) is not None
     ]
+    if length := step.get("length_source"):
+        values.extend([f"Длина |{length['formula']}| мм", length["reason"]])
     if mode := step.get("mode_table"):
         values.extend(
             [

@@ -323,6 +323,19 @@ light_interrupt — лёгкий прерывистый рез. Для торц�
 assume_p3=true и поясни допущение в conditions. Учитывай термообработку.
 Твёрдость готовой детали сама по себе не подтверждает состояние заготовки.
 
+Если переданы axial_dimensions и лист, найди на продольном виде осевой
+участок каждой ступени. В steps для каждого cut передай length_refs —
+один ключ осевого размера либо два ключа расстояний от одной базы,
+разность которых задаёт длину ступени. В length_basis назови границы
+и общую базу. Длину из ссылок вычислит программа. Запрещено подменять
+длину отдельной зоны габаритом детали, диаметром, шероховатостью или
+допуском. Если привязки нет, оставь пустой список и объясни причину.
+Для первой обработки каждой ступени отсчёт веди от исходного проката.
+Размер другой ступени не переносится без предшествующего прохода по обеим.
+При последовательной смене резцов и одном резце в контакте в каждый
+момент single_tool_cut=true. Одновременное резание несколькими резцами
+требует явного описания схемы. Объяснения в conditions до 400 символов.
+
 Для токарной операции single_machine и single_tool_cut обозначают работу
 на одном станке и одним резцом одновременно. change_fixture — требуется ли
 сменить приспособление. complexity — simple, medium либо complex по сложности
@@ -336,7 +349,7 @@ rz20_40_it11 для Rz20–40 и IT11. В остальных случаях ос
 {"estimates":{"005":{"machine_id":"","fixture":"","tool_count":null,"mechanical_feed":null,
 "single_machine":null,"single_tool_cut":null,"change_fixture":null,"complexity":null,
 "clamping":null,"assume_p3":null,"conditions":"","steps":{"1.1":{"cut":null,"before":null,"after":null,
-"diameter":null,"passes":null,"count":null,"length":null,"approach":null,
+"diameter":null,"passes":null,"count":null,"length":null,"length_refs":[],"length_basis":"","approach":null,
 "overrun":null,"tool_id":"","tool_basis":"","mode_reference":"","turning_class":null}}}}}
 ```
 

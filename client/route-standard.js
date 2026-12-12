@@ -41,6 +41,8 @@ export function evidenceLines(op) {
     for (const [j, step] of setup.transitions.entries()) {
       const prefix = [i + 1, j + 1].join(".") + " · ";
       const mode = step.mode_table;
+      const length = step.length_source;
+      if (length) result.push(prefix + "Длина |" + length.formula + "| мм · " + length.reason);
       if (mode) result.push(prefix + mode.insert + " · " + mode.reference, mode.source, mode.settings);
       const resource = step.resource;
       if (resource) {

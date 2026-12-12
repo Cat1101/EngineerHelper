@@ -1,5 +1,6 @@
 import unittest
 
+from engineer_helper.axial_lengths import length_candidates
 from engineer_helper.route_estimates import estimate_route, read_step
 from engineer_helper.transition_resources import incompatibility
 
@@ -31,6 +32,45 @@ def proposal(request):
 
 
 class EstimateTests(unittest.TestCase):
+    def test_turning_length_comes_from_one_or_two_dimension_lines(self):
+        labels = {"a": "66,5", "b": "8,5", "c": "⌀65", "d": "45°", "e": "250"}
+        evidence = {
+            key: {"label": value, "box": [1, 2, 3, 4]}
+            for key, value in labels.items()
+        }
+        dimensions = length_candidates(evidence, {"length": 185})
+        self.assertEqual(set(dimensions), {"a", "b"})
+        request = {
+            "surface_id": "S01",
+            "drawing_ref": "c",
+            "labels": {"c": "⌀65"},
+            "count": 1,
+            "axial_dimensions": dimensions,
+        }
+        raw = {
+            "length": 185,
+            "length_basis": "От одного торца до уступов",
+            "cut": "continuous",
+        }
+        for refs, expected in (
+            (["a"], 66.5),
+            (["b", "a"], 58),
+            (["a", "a"], None),
+            (["c"], None),
+            (["unknown"], None),
+            ([], None),
+        ):
+            step = read_step(
+                {"kind": "turning", "sources": []},
+                request,
+                {**raw, "length_refs": refs},
+            )
+            self.assertEqual(step["length"], expected)
+            if expected:
+                self.assertEqual(step["length_source"]["refs"], refs)
+            else:
+                self.assertTrue(step["issues"])
+
     def test_ignore_model_times_and_chain_only_same_callout(self):
         operations = [
             {

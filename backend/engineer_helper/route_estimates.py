@@ -2,6 +2,7 @@
 
 import re
 
+from .axial_lengths import check_length, length_candidates
 from .machining_time import METHODS, calculate_operation, transition
 from .plant_resources import MODEL_ERRORS, check_text
 from .route_plan import positive
@@ -35,6 +36,7 @@ def requests_for(operation, labels):
         for j, item in enumerate(group, 1):
             yield {
                 "id": f"{i}.{j}",
+                "surface": item.get("label"),
                 "surface_id": item["surface_id"],
                 "labels": labels.get(item["surface_id"], {}),
                 "drawing_ref": item.get("drawing_ref"),
@@ -130,6 +132,8 @@ def read_step(operation, request, raw):
         step.setdefault("overrun", None)
     label = request["labels"].get(request["drawing_ref"], "")
     issues = validate_geometry(step, request)
+    if "axial_dimensions" in request and step.get("cut"):
+        check_length(step, raw, request["axial_dimensions"], issues)
     tool_review(operation, step, raw, label)
     try:
         transition(step)
@@ -171,6 +175,8 @@ def proposed_inputs(operation, request, row, book, stock):
         if index == len(fields["setups"]):
             fields["setups"].append({"setup_reference": "", "transitions": []})
         raw = raw_steps.get(item["id"])
+        if "axial_dimensions" in request:
+            item = {**item, "axial_dimensions": request["axial_dimensions"]}
         step = read_step(operation, item, raw)
         fields["setups"][index]["transitions"].append(step)
     apply_machine(operation, row, fields, book, stock)
@@ -202,7 +208,21 @@ def request_batch(ask, common, group, by_number, book, legacy):
     remaining = list(group)
     feedback = {}
     for attempt in range(2):
-        task = {**common, "operations": remaining}
+        task = {
+            **common,
+            "operations": [
+                {
+                    key: value
+                    for key, value in request.items()
+                    if key != "axial_dimensions"
+                }
+                for request in remaining
+            ],
+        }
+        for request in remaining:
+            if "axial_dimensions" in request:
+                task["axial_dimensions"] = request["axial_dimensions"]
+                break
         if attempt:
             task["corrections"] = feedback
         try:
@@ -232,7 +252,10 @@ def request_batch(ask, common, group, by_number, book, legacy):
                     )
                 result = calculate_operation(fields)
             except (ValueError, KeyError, TypeError, AttributeError) as error:
-                feedback[number] = str(error)
+                feedback[number] = (
+                    "Повтори эту операцию со всеми steps по ключам. "
+                    "Она остаётся в маршруте. " + str(error)
+                )
                 continue
             previous = op.get("calculation")
             if not previous or len(result["missing"]) < len(
@@ -270,6 +293,11 @@ def estimate_route(
     }
     by_number = {op["number"]: op for op in operations}
     requests = [estimate_request(op, labels) for op in operations]
+    if stock and stock.get("form") == "round":
+        dimensions = length_candidates(evidence, stock)
+        for request in requests:
+            if request["kind"] == "turning":
+                request["axial_dimensions"] = dimensions
     for request in requests:
         if request["kind"] in CUTTING:
             request["first_cut"] = True

@@ -162,6 +162,10 @@ def check_table_edits(previous, fields):
                 raise ValueError(message)
         for original, revised in zip(old["transitions"], new["transitions"]):
             protected = set()
+            if original.get("length_source"):
+                protected.update(
+                    ("method", "surface_id", "length", "length_source")
+                )
             if original.get("mode_table"):
                 protected.update(
                     (

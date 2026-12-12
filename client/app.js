@@ -576,8 +576,8 @@ function withdrawStandard(draft) {
   if (!draft.standard) return;
   delete draft.standard;
   draft.operations = draft.operations.map(op => {
-    const { calculation, ...current } = op;
-    return calculation ? { ...current, previous_calculation: calculation } : op;
+    const { calculation, explanation, ...current } = op;
+    return calculation ? { ...current, previous_calculation: calculation } : current;
   });
 }
 

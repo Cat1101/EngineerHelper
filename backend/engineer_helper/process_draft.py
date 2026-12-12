@@ -853,6 +853,7 @@ def estimate_operations(
     *,
     stock=None,
     book=None,
+    images=(),
 ):
     labels = {
         row["id"]: [evidence[key]["label"] for key in row["dimension_refs"]]
@@ -860,7 +861,8 @@ def estimate_operations(
     }
 
     def ask(task):
-        return model_json(client, task, max_tokens=8500)
+        visuals = images[:2] if task.get("axial_dimensions") else ()
+        return model_json(client, task, images=visuals, max_tokens=8500)
 
     def legacy(row, operation):
         return estimate_fields(row, operation, labels)
@@ -1152,6 +1154,7 @@ def build_process_draft(
         checks,
         stock=stock,
         book=(norms or {}).get("handbook"),
+        images=images,
     )
     for operation in operations:
         if operation["kind"] not in CUTTING or not operation.get(
@@ -1182,6 +1185,9 @@ def build_process_draft(
     refs.update(bound_refs)
     refs.update(updates)
     refs.update(stock["drawing_refs"])
+    for operation in operations:
+        for _, step, _ in input_steps(operation.get("calculation", {})):
+            refs.update(step.get("length_source", {}).get("refs", []))
     draft = finalize(
         {
             "status": "draft",
