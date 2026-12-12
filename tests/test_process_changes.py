@@ -56,13 +56,27 @@ class ProcessChangesTest(unittest.TestCase):
             }
             client = Mock(model="fixture")
             answers = [
-                {"observations": [{"text": "Резьба", "drawing_refs": [key]}]},
+                {"get_drawing_region": [key, "unknown"]},
+                {
+                    "observations": [
+                        {"text": "Резьба", "drawing_refs": [key]}
+                    ],
+                    "surfaces": [
+                        {
+                            "name": "Резьба",
+                            "dimension_refs": [key, "missing"],
+                            "requirement_refs": ["engineer2"],
+                        },
+                        {"name": "Отверстие", "dimension_refs": ["missing"]},
+                    ],
+                },
                 {
                     "operations": [
                         {
                             "kind": "threading",
                             "action": "Резьба M12",
                             "drawing_refs": [key],
+                            "surface_ids": ["S01", "S01", "S99"],
                         },
                         {"kind": "inspection", "action": "Проверить M8."},
                     ]
@@ -91,6 +105,14 @@ class ProcessChangesTest(unittest.TestCase):
                     payload["engineer_records"][key]["label"], "M12"
                 )
             first, final = result["operations"]
+            [surface] = result["surfaces"]
+            self.assertEqual(surface["dimension_refs"], [key])
+            self.assertEqual(surface["requirement_refs"], ["engineer2"])
+            self.assertEqual(surface["operation_numbers"], ["005"])
+            self.assertEqual(first["surface_ids"], ["S01"])
+            self.assertEqual(final["surface_ids"], [])
+            second = client.complete.call_args_list[1].args[0][1]["content"]
+            self.assertEqual(json.loads(second[0]["text"])["inspected"], [key])
             self.assertIn("hold", final)
             self.assertEqual(first["queries"][-1]["thread"]["diameter_mm"], 12)
             self.assertEqual(result["corrections"], 3)

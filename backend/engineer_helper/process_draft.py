@@ -18,6 +18,13 @@ from .pdf_dimensions import (
 from .plant_resources import MODEL_ERRORS, check_text, find_sources
 from .process_changes import scoped_changes
 from .qwen import QwenClient, parse_response
+from .surfaces import (
+    REFERENCE_FIELDS,
+    add_surface_evidence,
+    known_ids,
+    link_operations,
+    surface_map,
+)
 from .thread_labels import normalize_thread_text, thread_callout
 from .vision import encode_image
 
@@ -107,7 +114,9 @@ def process_skill():
     return path.read_text(encoding="utf-8")
 
 
-def sheet_text(path, page, variant=None, *, suppressed=(), size=None):
+def sheet_text(
+    path, page, variant=None, *, suppressed=(), size=None, evidence=None
+):
     with pdfplumber.open(path) as document:
         sheet = document.pages[page - 1]
         if variant or suppressed:
@@ -139,6 +148,9 @@ def sheet_text(path, page, variant=None, *, suppressed=(), size=None):
         labels = sorted(
             page_labels(sheet), key=lambda item: (item.box[1], item.box[0])
         )
+        if evidence is not None:
+            scale = size[0] / sheet.width, size[1] / sheet.height
+            add_surface_evidence(evidence, labels, scale)
     compact = "\n".join(item.text for item in labels)
     if len(compact) > 4600:
         compact = compact[:1500] + "\n…\n" + compact[-3000:]
@@ -174,6 +186,8 @@ def sheet_inputs(raster, native, page, variant=None, changes=None):
             "box": box,
             "status": item["text_status"],
         }
+        if item.get("deviations"):
+            evidence[key]["deviations"] = item["deviations"]
         binding = native["regions"][key].get("binding")
         if binding and not any(
             overlaps(binding["box"], mask) for mask in masks
@@ -231,6 +245,7 @@ def sheet_inputs(raster, native, page, variant=None, changes=None):
                 variant,
                 suppressed=list(suppressed.values()),
                 size=size,
+                evidence=evidence,
             ),
             "engineer_records": updates,
             "removed_regions": list(suppressed),
@@ -252,6 +267,7 @@ def variant_preview(variant, evidence, raster):
         {"id": key, "label": item["label"]}
         for key, item in evidence.items()
         if item["status"] != "zone"
+        and item.get("section") != "annotation"
         and item["box"]
         and overlaps(item["box"], length_box)
     ]
@@ -466,18 +482,6 @@ def text_list(value, limit=4):
     )
 
 
-def known_ids(values, allowed, limit=6):
-    if not isinstance(values, list):
-        return []
-    return list(
-        dict.fromkeys(
-            key
-            for key in values[:limit]
-            if isinstance(key, str) and key in allowed
-        )
-    )
-
-
 def thread_references(action, evidence):
     nominal = set(
         re.findall(r"\bm([1-9]\d{0,2})(?!\d)", normalize_thread_text(action))
@@ -652,7 +656,7 @@ def normalize_plan(answer, evidence):
         action = check_text(item.get("action"), 800)
         if not action:
             raise ValueError("В черновике есть операция без перехода.")
-        refs = known_ids(item.get("drawing_refs"), evidence)
+        refs = known_ids(item.get("drawing_refs"), evidence, limit=32)
         checks = text_list(item.get("checks"))
         if not isinstance(kind, str) or kind not in KINDS:
             kind = "other"
@@ -715,6 +719,48 @@ def model_json(client, task, *, images=(), max_tokens):
         json_object=True,
     )
     return parse_response(reply.get("content") or "")
+
+
+def inspect_sheet(
+    client, task, images, evidence, raster, native, variant, changes
+):
+    answer = model_json(client, task, images=images, max_tokens=11000)
+    if not isinstance(answer, dict):
+        raise TypeError("Ожидался ответ по листу.")
+    requested = known_ids(answer.get("get_drawing_region"), evidence)
+    keys = [key for key in requested if evidence[key].get("box")]
+    if not keys:
+        return answer
+
+    with Image.open(raster) as original:
+        masks = (
+            [project_box(box, original.size) for box in variant.masks]
+            if variant
+            else []
+        )
+        suppressed, _ = scoped_changes(changes, native, original.size, masks)
+        image = mask_image(original, [*masks, *suppressed.values()])
+    details = []
+    with image:
+        for key in keys:
+            left, top, right, bottom = evidence[key]["box"]
+            margin = max(60, round(min(image.size) * 0.045))
+            crop = (
+                max(0, left - margin),
+                max(0, top - margin),
+                min(image.width, right + margin),
+                min(image.height, bottom + margin),
+            )
+            details.append({"type": "text", "text": f"Фрагмент {key}"})
+            details.append(
+                encode_image(image.crop(crop), max_side=1800, png=True)
+            )
+    return model_json(
+        client,
+        {**task, "inspected": keys},
+        images=[*images, *details],
+        max_tokens=11000,
+    )
 
 
 def design_observations(answer, evidence):
@@ -793,13 +839,27 @@ def build_process_draft(
                 if item["status"] == "zone"
             },
             "bound_annotations": {key: evidence[key] for key in bound_refs},
+            "labels": {
+                key: [item["label"], item.get("box")]
+                for key, item in evidence.items()
+                if item["status"] != "zone"
+            },
         }
         if variant_info:
             visual_input["drawing_variant"] = variant_info
-        visual = model_json(
-            client, visual_input, images=images, max_tokens=11000
+        visual = inspect_sheet(
+            client,
+            visual_input,
+            images,
+            evidence,
+            raster,
+            native,
+            variant,
+            changes,
         )
         observations = design_observations(visual, evidence)
+        surfaces = surface_map(visual, evidence, variant)
+        inputs["surfaces"] = surfaces
         inputs["visual_observations"] = [
             item
             for item in observations
@@ -807,6 +867,7 @@ def build_process_draft(
         ]
         plan = model_json(client, inputs, max_tokens=10000)
         operations, checks = normalize_plan(plan, evidence)
+        link_operations(surfaces, operations, plan)
     except MODEL_ERRORS as error:
         raise ProcessUnavailable(
             "Qwen не собрала маршрут. Повторите построение."
@@ -869,9 +930,16 @@ def build_process_draft(
         except MODEL_ERRORS:
             warning = "Qwen не выбрала ресурсы. По каждой операции доступна выдача поиска."
 
+    if not surfaces:
+        checks.append(
+            "Qwen не вернула карту с привязками. Полнота маршрута не подтверждена."
+        )
     refs = {
         key for operation in operations for key in operation["drawing_refs"]
     }
+    for surface in surfaces:
+        for field in REFERENCE_FIELDS:
+            refs.update(surface[field])
     if variant_info:
         refs.update(item["id"] for item in variant_info["lengths"])
     refs.update(bound_refs)
@@ -881,6 +949,7 @@ def build_process_draft(
         "corrections": len(set(removed) | set(updates)),
         "model": client.model,
         "variant": variant_info,
+        "surfaces": surfaces,
         "operations": operations,
         "bound_refs": bound_refs,
         "evidence": {
