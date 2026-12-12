@@ -6,7 +6,9 @@ from engineer_helper.axial_lengths import (
     length_candidates,
 )
 from engineer_helper.route_estimates import (
+    check_diameter_chain,
     estimate_route,
+    mark_stock_entries,
     previous_sizes,
     read_step,
     turning_feedback,
@@ -41,6 +43,44 @@ def proposal(request):
 
 
 class EstimateTests(unittest.TestCase):
+    def test_adjacent_zone_does_not_inherit_the_previous_shoulder(self):
+        left = {
+            "surface_id": "left",
+            "drawing_ref": "a",
+            "labels": {"a": "⌀58"},
+        }
+        right = {
+            "surface_id": "right",
+            "drawing_ref": "b",
+            "labels": {"b": "⌀45k6"},
+        }
+        thread = {
+            "surface_id": "end",
+            "drawing_ref": "c",
+            "labels": {"c": "M48х1,5"},
+        }
+        rough = {"kind": "turning", "steps": [left, right, thread]}
+        finish = {"kind": "turning", "steps": [right]}
+        stock = {"form": "round", "diameter": 75}
+        mark_stock_entries([rough, finish], stock)
+        self.assertEqual(len(rough["stock_entries"]), 2)
+        self.assertNotIn("stock_entries", finish)
+        base = {"method": "turning", "cut": "continuous"}
+        steps = [
+            {**base, **left, "before": 75, "after": 59, "issues": []},
+            {**base, **right, "before": 59, "after": 46, "issues": []},
+        ]
+        fields = {"setups": [{"transitions": steps}]}
+        errors = check_diameter_chain(fields, rough["stock_entries"])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Разрыв 16 мм", errors[0])
+        self.assertFalse(steps[0]["issues"])
+        self.assertEqual(steps[1]["issues"], errors)
+        common = {**base, "zones": [left, right], "before": 75, "issues": []}
+        steps[1]["issues"].clear()
+        fields["setups"][0]["transitions"] = [common, steps[1]]
+        self.assertFalse(check_diameter_chain(fields, rough["stock_entries"]))
+
     def test_only_conflicting_diameter_is_retried_with_its_own_callout(self):
         operations = [
             {

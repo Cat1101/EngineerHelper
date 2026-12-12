@@ -333,6 +333,36 @@ def turning_feedback(request, fields, stock):
     return issues
 
 
+def mark_stock_entries(requests, stock):
+    """Only the first cut on each independent zone starts from round stock."""
+    diameter = positive(stock.get("diameter"))
+    if not diameter or stock.get("form") != "round":
+        return
+    seen = set()
+    for request in requests:
+        if request["kind"] not in CUTTING:
+            continue
+        entries = []
+        for item in request["steps"]:
+            for zone in item.get("zones") or [item]:
+                key = (zone.get("surface_id"), zone.get("drawing_ref"))
+                if key in seen or not all(key):
+                    continue
+                seen.add(key)
+                label = zone.get("labels", {}).get(key[1], "")
+                if request["kind"] == "turning" and DIAMETER.search(label):
+                    entries.append(
+                        {
+                            "surface_id": key[0],
+                            "drawing_ref": key[1],
+                            "after": diameter,
+                            "operation": None,
+                        }
+                    )
+        if entries:
+            request["stock_entries"] = entries
+
+
 def check_diameter_chain(fields, previous):
     """Keep the original proposal, ask again only for a conflicting cut."""
     known = {
@@ -350,13 +380,25 @@ def check_diameter_chain(fields, previous):
                 source = known.pop(key, None)
                 if not source or not before or step.get("internal"):
                     continue
+                if source["operation"] is None and step.get("cut") not in {
+                    "continuous",
+                    "skin",
+                    "precision",
+                    "light_interrupt",
+                }:
+                    continue
                 expected = source["after"]
                 if math.isclose(before, expected):
                     continue
                 difference = abs(expected - before)
+                origin = (
+                    f"после операции {source['operation']}"
+                    if source["operation"]
+                    else "прокат"
+                )
                 message = (
-                    f"{i}.{j} · {key[0]} / {key[1]} · после операции "
-                    f"{source['operation']} Ø{expected:g} мм, начало "
+                    f"{i}.{j} · {key[0]} / {key[1]} · {origin} "
+                    f"Ø{expected:g} мм, начало "
                     f"Ø{before:g} мм. Разрыв {difference:g} мм по диаметру. "
                     "Сверьте предшествующий переход и припуск на отделку"
                 )
@@ -429,6 +471,9 @@ def request_batch(ask, common, group, by_number, book, legacy):
                     )
                 previous_sizes_for_step = previous_sizes(
                     predecessors[number], common.get("previous", [])
+                )
+                previous_sizes_for_step.extend(
+                    request.get("stock_entries", [])
                 )
                 chain_issues = check_diameter_chain(
                     fields, previous_sizes_for_step
@@ -552,6 +597,7 @@ def estimate_route(
     }
     by_number = {op["number"]: op for op in operations}
     requests = [estimate_request(op, labels) for op in operations]
+    mark_stock_entries(requests, stock or {})
     if stock and stock.get("form") == "round":
         dimensions = length_candidates(evidence, stock)
         for request in requests:
