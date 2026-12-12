@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from urllib.request import Request, urlopen
 
 from engineer_helper.pdf_dimensions import extract_sheet
+from engineer_helper.process_draft import sheet_text
 from engineer_helper.server import AnalysisServer
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,8 +25,10 @@ def example_pdf(stream=None):
     objects = (
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 180] "
-        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 180] "
+            b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>"
+        ),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
         b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
     )
@@ -47,6 +49,21 @@ def example_pdf(stream=None):
 
 
 class PdfTextTest(unittest.TestCase):
+    def test_route_reads_rotated_splines_in_the_same_order_as_the_card(self):
+        with TemporaryDirectory() as work:
+            path = Path(work) / "rotated.pdf"
+            path.write_bytes(
+                example_pdf(
+                    b"BT /F1 9 Tf 0 1 -1 0 120 30 Tm (40xh8x2x9g) Tj "
+                    b"0 -1 1 0 160 110 Tm (M12) Tj ET"
+                )
+            )
+            _, sizes = extract_sheet(path, 1, (3000, 1800))
+            self.assertCountEqual(
+                sheet_text(path, 1).splitlines(), ["40xh8x2x9g", "M12"]
+            )
+            self.assertIn("40xh8x2x9g", [item["raw"] for item in sizes])
+
     def test_binds_axial_dimension_on_a_new_unprofiled_pdf(self):
         stream = (
             b"BT /F1 9 Tf 1 0 0 1 145 130 Tm (56) Tj ET "

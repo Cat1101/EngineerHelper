@@ -8,6 +8,7 @@ import pdfplumber
 from PIL import Image
 
 from .drawing_variants import REFERENCE_SIZE, mask_image, overlaps, project_box
+from .pdf_dimensions import page_labels, spline_signatures
 from .plant_resources import MODEL_ERRORS, check_text, find_sources
 from .qwen import QwenClient, parse_response
 from .thread_labels import normalize_thread_text, thread_callout
@@ -39,7 +40,10 @@ DIAMETER_FIT = re.compile(
     re.IGNORECASE,
 )
 DIAMETER_LABEL = re.compile(r"[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)", re.IGNORECASE)
-SCALAR_LABEL = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*$")
+MEASUREMENT = re.compile(
+    r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(?:мм|кг)\b", re.IGNORECASE
+)
+THREAD_SPEC = re.compile(r"\bm(\d{1,3})(?:\s*x\s*(\d+(?:\.\d+)?))?(?!\d)")
 FIT_ALIASES = str.maketrans("НнКк", "HhKk")
 THREAD_TOTAL = re.compile(
     r"\b(\d+)\s*(?:резьбов\w*\s+)?(?:отверсти[йя]|отв\.?)\s+[MМ]\s*(\d+)\b",
@@ -99,11 +103,10 @@ def sheet_text(path, page, variant=None):
                 return not any(overlaps(box, mask) for mask in masks)
 
             sheet = sheet.filter(retained)
-        text = sheet.extract_text() or ""
-    lines = dict.fromkeys(
-        line.strip() for line in text.splitlines() if line.strip()
-    )
-    compact = "\n".join(lines).replace("\uf0c7", "⌀").replace("\uf0c6", "⌀")
+        labels = sorted(
+            page_labels(sheet), key=lambda item: (item.box[1], item.box[0])
+        )
+    compact = "\n".join(item.text for item in labels)
     if len(compact) > 4600:
         compact = compact[:1500] + "\n…\n" + compact[-3000:]
     if variant and variant.extra_text:
@@ -220,21 +223,26 @@ def validate_variant_plan(
     operations, checks, variant, evidence=None, sheet_text=""
 ):
     fits = fit_signatures(sheet_text)
+    splines = spline_signatures(sheet_text)
     diameters = {
         value.replace(",", ".") for value in DIAMETER_LABEL.findall(sheet_text)
     }
-    linear_values = set()
+    source_text = "\n".join(
+        [sheet_text, *(item["label"] for item in (evidence or {}).values())]
+    )
+    numbers = {
+        n.replace(",", ".")
+        for n in re.findall(r"\d+(?:[.,]\d+)?", source_text)
+    }
+    threads = set(THREAD_SPEC.findall(normalize_thread_text(source_text)))
     counts = {}
     for spec in (evidence or {}).values():
         label = spec["label"]
+        splines.update(spline_signatures(label))
         fits.update(fit_signatures(label))
         diameters.update(
             value.replace(",", ".") for value in DIAMETER_LABEL.findall(label)
         )
-        if spec.get("binding", {}).get("kind") == "linear" and (
-            scalar := SCALAR_LABEL.fullmatch(label)
-        ):
-            linear_values.add(scalar[1].replace(",", "."))
         thread = (
             thread_callout(spec["label"])
             if spec["status"] == "extracted"
@@ -245,12 +253,26 @@ def validate_variant_plan(
             counts[key] = max(counts.get(key, 0), thread["count"])
 
     def unverified(text):
+        if not source_text.strip():
+            return False
+        if any(
+            n.replace(",", ".") not in numbers
+            for n in MEASUREMENT.findall(text)
+        ):
+            return True
+        for nominal, pitch in THREAD_SPEC.findall(normalize_thread_text(text)):
+            if not any(
+                nominal == n and (not pitch or pitch == p) for n, p in threads
+            ):
+                return True
+        if spline_signatures(text) - splines:
+            return True
         if fit_signatures(text) - fits:
             return True
         claimed = {
             value.replace(",", ".") for value in DIAMETER_LABEL.findall(text)
         }
-        if claimed & (linear_values - diameters):
+        if claimed - diameters:
             return True
         proposed = {}
         for match in THREAD_TOTAL.finditer(text):
@@ -660,10 +682,9 @@ def build_process_draft(
             "Qwen не собрала маршрут. Повторите построение."
         ) from error
 
-    if variant or bound_refs:
-        validate_variant_plan(
-            operations, checks, variant, evidence, inputs["sheet_text"]
-        )
+    validate_variant_plan(
+        operations, checks, variant, evidence, inputs["sheet_text"]
+    )
     checks.extend(
         require_nitrided_layer_review(operations, inputs["sheet_text"], checks)
     )

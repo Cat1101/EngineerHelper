@@ -23,7 +23,19 @@ ANGULAR = re.compile(rf"{ANGLE}(?:\s*±\s*(?:{ANGLE}|\d+['′]))?\*?")
 SCALE = re.compile(rf"\(?{NUMBER}\s*:\s*{NUMBER}\)?")
 SIGNED_ROW = re.compile(rf"(?:\(?{DEVIATION}\)?|0)")
 PRIVATE_USE = re.compile(r"[\ue000-\uf8ff\ufffd]")
-DRAWING_SYMBOLS = {"\uf0c7": "⌀", "\uf0c5": "°"}
+DRAWING_SYMBOLS = {"\uf0c7": "⌀", "\uf0c6": "⌀", "\uf0c5": "°"}
+SPLINE = re.compile(
+    rf"(?<![\d.,])({NUMBER})\s*[xх×]\s*([a-z]\d{{1,2}})"
+    rf"\s*[xх×]\s*({NUMBER})\s*[xх×]\s*(\d{{1,2}}[a-z])\b",
+    re.IGNORECASE,
+)
+
+
+def spline_signatures(text):
+    return {
+        tuple(value.replace(",", ".") for value in match.groups())
+        for match in SPLINE.finditer(text)
+    }
 
 
 @dataclass(frozen=True)
@@ -196,6 +208,8 @@ def classify(label):
     text = label.text
     if SCALE.fullmatch(text) or SIGNED_ROW.fullmatch(text):
         return None
+    if SPLINE.fullmatch(text):
+        return "other"
     if HOLES.fullmatch(text) or thread_callout(text):
         return "hole_diameter"
     if CHAMFER.fullmatch(text) or ANGULAR.fullmatch(text):
@@ -304,24 +318,26 @@ def unknown_neighbor(label, labels):
     )
 
 
+def page_labels(page):
+    characters = page.dedupe_chars(tolerance=0.35).chars
+    symbol_fonts = {
+        char["fontname"]
+        for char in characters
+        if char["text"] in DRAWING_SYMBOLS and char["fontname"] == "CIDFont+F2"
+    }
+    return label_runs(
+        project(char, page.bbox[1], page.height, symbol_fonts)
+        for char in characters
+        if char["text"]
+    )
+
+
 def extract_sheet(pdf_path, page_number, raster_size):
     import pdfplumber
 
     with pdfplumber.open(pdf_path) as document:
         page = document.pages[page_number - 1]
-        characters = page.dedupe_chars(tolerance=0.35).chars
-        # This font encoding is used by the engineering symbols in these exports.
-        symbol_fonts = {
-            char["fontname"]
-            for char in characters
-            if char["text"] == "\uf0c7" and char["fontname"] == "CIDFont+F2"
-        }
-        glyphs = [
-            project(char, page.bbox[1], page.height, symbol_fonts)
-            for char in characters
-            if char["text"]
-        ]
-        labels = list(split_chamfers(label_runs(glyphs)))
+        labels = list(split_chamfers(page_labels(page)))
         if any(
             on_title_block(label, page)
             and re.search(r"Масса|Масштаб", label.text, re.IGNORECASE)
@@ -339,7 +355,12 @@ def extract_sheet(pdf_path, page_number, raster_size):
     for index, (label, region, raw, kind, status) in enumerate(
         sorted(
             transcribe(labels),
-            key=lambda record: (record[1].box[1], record[1].box[0]),
+            # Append new label types to preserve IDs in existing drafts.
+            key=lambda record: (
+                bool(SPLINE.fullmatch(record[2])),
+                record[1].box[1],
+                record[1].box[0],
+            ),
         ),
         1,
     ):
@@ -372,6 +393,8 @@ def extract_sheet(pdf_path, page_number, raster_size):
             "text_status": status,
             "feature": "Привязку к элементу нужно проверить по выноске.",
         }
+        if SPLINE.fullmatch(raw):
+            entry["feature"] = "Обозначение шлицевого соединения"
         if status == "extracted" and (
             stack := re.search(rf"\(({DEVIATION})/({DEVIATION})\)$", raw)
         ):

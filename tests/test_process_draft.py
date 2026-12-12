@@ -9,10 +9,30 @@ from engineer_helper.process_draft import (
     normalize_plan,
     require_nitrided_layer_review,
     source_selections,
+    validate_variant_plan,
 )
 
 
 class ProcessDraftTest(unittest.TestCase):
+    def test_numeric_claims_on_an_unprofiled_page(self):
+        actions = [
+            "Шлицы 40×h8×2×9g.",
+            "Шлицы 4,0×h8×2×9g.",
+            "Нарезать М18×2,5.",
+            "Расточить до Ø92.",
+            "Длина 92 мм.",
+        ]
+        operations = [
+            {"number": str(i), "action": text, "checks": [], "searches": []}
+            for i, text in enumerate(actions)
+        ]
+        validate_variant_plan(
+            operations, [], None, {}, "40xh8x2x9g\nM18х1,5-6Н\n⌀9,2"
+        )
+        self.assertNotIn("hold", operations[0])
+        for item in operations[1:]:
+            self.assertIn("hold", item)
+
     def setUp(self):
         self.evidence = {
             "pdf8": {"label": "M18×1,5-6Н", "status": "extracted"},
