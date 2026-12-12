@@ -1,0 +1,147 @@
+"""Bind preliminary operations to individual drawing locations and stock."""
+
+import re
+from copy import deepcopy
+
+from .plant_resources import check_text
+from .surfaces import known_ids
+from .time_coverage import CUTTING
+
+GROUP = re.compile(r"(\d+)\s*(?:отв|сфер|паз|шт)", re.IGNORECASE)
+
+
+def positive(value):
+    text = str(value).strip().replace(",", ".")
+    if re.fullmatch(r"\d{1,7}(?:\.\d{1,8})?", text) and float(text) > 0:
+        return float(text)
+    return None
+
+
+def stock_review(plan, evidence, sources):
+    raw = plan.get("stock")
+    if not isinstance(raw, dict):
+        raw = {}
+    stock = {
+        key: check_text(raw.get(key), 450)
+        for key in (
+            "material",
+            "form",
+            "dimensions",
+            "tolerance",
+            "basis",
+            "mass_basis",
+        )
+    }
+    for key in ("diameter", "length", "mass_kg", "finished_kg"):
+        stock[key] = positive(raw.get(key))
+    stock["drawing_refs"] = known_ids(raw.get("drawing_refs"), evidence)
+    limit = sources.get(stock["form"], {})
+    stock["capability"] = limit
+    stock["within_limits"] = None
+    gaps = []
+    for field, title in (
+        ("material", "материал"),
+        ("dimensions", "размеры"),
+        ("basis", "основание выбора"),
+        ("tolerance", "допуск заготовки"),
+        ("drawing_refs", "привязка к чертежу"),
+    ):
+        if not stock[field]:
+            gaps.append("Уточнить " + title)
+    if not limit:
+        gaps.append("Нет диапазона участка для этой заготовки")
+    if stock["form"] == "casting":
+        mass = stock["mass_kg"]
+        if not mass or not stock["mass_basis"]:
+            gaps.append("Нужны масса исходной отливки и её основание")
+        elif stock["finished_kg"] and mass <= stock["finished_kg"]:
+            gaps.append("Масса отливки должна учитывать удаляемый металл")
+        elif limit:
+            stock["within_limits"] = limit["min_kg"] <= mass <= limit["max_kg"]
+        material = stock["material"].replace(" ", "").upper()
+        if limit and not any(
+            grade.replace(" ", "") in material for grade in limit["materials"]
+        ):
+            gaps.append("Подтвердить сплав у литейного участка")
+    elif stock["form"] == "round":
+        diameter, length = stock["diameter"], stock["length"]
+        if not diameter or not length:
+            gaps.append("Уточнить исходные диаметр и длину проката")
+        elif limit:
+            stock["within_limits"] = diameter >= limit["min_mm"] and any(
+                diameter <= width and length <= size
+                for width, size in limit["limits_mm"]
+            )
+    if stock["within_limits"] is False:
+        gaps.append("За пределами возможностей участка, проверить кооперацию")
+    stock["missing"] = gaps
+    stock["status"] = "incomplete" if gaps else "estimate"
+    return stock
+
+
+def grouped_refs(surface, evidence):
+    return [
+        key
+        for key in surface["dimension_refs"]
+        if GROUP.search(evidence[key]["label"])
+    ]
+
+
+def work_items(operation, surface, evidence):
+    refs = surface["dimension_refs"]
+    grouped = grouped_refs(surface, evidence)
+    for key in grouped or refs[:1]:
+        match = GROUP.search(evidence[key]["label"])
+        yield {
+            "surface_id": surface["id"],
+            "drawing_ref": key,
+            "count": int(match[1]) if match else None,
+            "requirement_refs": surface["requirement_refs"],
+            "label": surface["name"],
+            "operation": operation["number"],
+        }
+
+
+def plan_work(plan, operations, surfaces, evidence, variant):
+    by_id = {row["id"]: row for row in surfaces}
+    for operation, raw in zip(operations, plan["operations"]):
+        if operation["kind"] not in CUTTING:
+            continue
+        items = []
+        for identity in operation["surface_ids"]:
+            items.extend(work_items(operation, by_id[identity], evidence))
+        if not items:
+            continue
+        requested = raw.get("setups")
+        setups = []
+        if isinstance(requested, list):
+            for row in requested[:19]:
+                if not isinstance(row, dict):
+                    continue
+                name = check_text(row.get("name"), 200)
+                if not name or (variant and variant.conflicts(name)):
+                    continue
+                selected = known_ids(row.get("surface_ids"), by_id, limit=100)
+                group = [
+                    item for item in items if item["surface_id"] in selected
+                ]
+                if group:
+                    setups.append((name, group))
+                    items = [item for item in items if item not in group]
+        if items:
+            setups.append((operation["setups"][0]["name"], items))
+        operation["setups"] = []
+        operation["work"] = []
+        for name, group in setups:
+            for start in range(0, len(group), 40):
+                batch = group[start : start + 40]
+                texts = [
+                    f"{operation['title']} · {item['surface_id']} · "
+                    f"{item['label']} · {evidence[item['drawing_ref']]['label']}"
+                    for item in batch
+                ]
+                operation["setups"].append(
+                    {"name": name, "transitions": texts}
+                )
+                operation["work"].append(batch)
+    return deepcopy(operations)

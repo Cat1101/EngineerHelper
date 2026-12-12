@@ -26,6 +26,7 @@ from .process_audit import (
 )
 from .process_changes import scoped_changes
 from .qwen import QwenClient, parse_response
+from .route_plan import plan_work, stock_review
 from .surfaces import (
     REFERENCE_FIELDS,
     add_surface_evidence,
@@ -1080,6 +1081,8 @@ def build_process_draft(
                 "transitions": [operation["action"]],
             }
         ]
+    preliminary = plan_work(plan, operations, surfaces, evidence, variant)
+    stock = stock_review(plan, evidence, inputs["stock_sources"])
     blank = check_text(plan.get("blank"), 600)
     if variant and variant.conflicts(blank):
         blank = ""
@@ -1211,8 +1214,11 @@ def build_process_draft(
         refs.update(item["id"] for item in variant_info["lengths"])
     refs.update(bound_refs)
     refs.update(updates)
+    refs.update(stock["drawing_refs"])
     return {
         "status": "draft",
+        "preliminary": preliminary,
+        "stock": stock,
         "blank": blank,
         "operation_kinds": {key: title for key, (title, _) in KINDS.items()},
         "history": [],
