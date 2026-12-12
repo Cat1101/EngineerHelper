@@ -186,7 +186,7 @@ def with_cells(records, layout):
         yield bind_cell(by_key[spec["source"]], spec, by_key)
 
 
-def lookup_table(store, parameter, unit, conditions, *, limit=5):
+def lookup_table(store, parameter, unit, conditions, *, limit=5, kinds=()):
     result = {"matches": [], "unknown": [], "rejected": []}
     with store.connect() as db:
         records = db.execute(
@@ -199,6 +199,8 @@ def lookup_table(store, parameter, unit, conditions, *, limit=5):
         keys = [row["id"] for row in records]
     for key in keys:
         item = applicability(store.fragment(key), conditions)
+        if kinds and item["metadata"]["kind"] not in kinds:
+            continue
         if item["unit"] != unit:
             item["rejected"].append("Единица результата не совпадает")
             item["applicable"] = False

@@ -38,6 +38,11 @@ CREATE TABLE IF NOT EXISTS history (
     action INTEGER PRIMARY KEY, document TEXT, previous TEXT, edition TEXT,
     author TEXT, at TEXT
 );
+CREATE TABLE IF NOT EXISTS queries (
+    event INTEGER PRIMARY KEY, cache_key TEXT, request TEXT, result TEXT,
+    elapsed REAL, cached INTEGER, at TEXT
+);
+CREATE INDEX IF NOT EXISTS query_key ON queries(cache_key);
 """
 
 
