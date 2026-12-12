@@ -100,3 +100,14 @@ class CoverageTests(unittest.TestCase):
         self.assertIn("S03", route_coverage(draft)["allowances"]["gaps"])
         draft["surfaces"][-1]["exclusion"] = "Литая поверхность по чертежу"
         self.assertEqual(route_coverage(draft)["allowances"]["total"], 2)
+
+    def test_count_or_callout_change_requires_review(self):
+        draft = sample_route()
+        operation = draft["operations"][0]
+        operation["work"] = [
+            [{"surface_id": "S01", "count": 4}, {"surface_id": "S02"}]
+        ]
+        result = route_coverage(draft)
+        self.assertIn("повторения", result["modes"]["gaps"]["010/1/1"])
+        self.assertEqual(result["times"]["complete"], 0)
+        self.assertEqual(result["allowances"]["complete"], 1)

@@ -51,6 +51,12 @@ def inspect_operation(operation, chains, modes, mode_gaps):
         reasons.append(str(operation["hold"]))
     cutting = operation["kind"] in CUTTING
     expected = set(planned_steps(operation))
+    work = {
+        (i, j): item
+        for i, group in enumerate(operation.get("work", []))
+        for j, item in enumerate(group)
+    }
+    expected.update(work)
     seen = set()
     linked = set()
     for position, step, result in input_steps(calculation):
@@ -61,6 +67,19 @@ def inspect_operation(operation, chains, modes, mode_gaps):
             continue
         modes.add(key)
         identity = step.get("surface_id")
+        planned = work.get(position)
+        if planned and (
+            step.get("method") != operation["kind"]
+            or identity != planned["surface_id"]
+            or step.get("drawing_ref") != planned.get("drawing_ref")
+            or decimal(step.get("count") or 0) != (planned.get("count") or 1)
+        ):
+            mode_gaps[key] = (
+                "Сверить метод, поверхность, выноску и повторения с маршрутом"
+            )
+            reasons.append(f"{key} · {mode_gaps[key]}")
+            chains.setdefault(planned["surface_id"], []).append((key, {}, {}))
+            continue
         if identity not in operation.get("surface_ids", []):
             reasons.append(f"{key} · нет привязки к поверхности")
         else:
