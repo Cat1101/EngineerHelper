@@ -2,10 +2,12 @@ import json
 import unittest
 from threading import Thread
 from types import SimpleNamespace
+from unittest.mock import Mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from engineer_helper.machining_time import calculate_operation
+from engineer_helper.process_draft import estimate_operations
 from engineer_helper.server import AnalysisServer
 
 
@@ -142,3 +144,67 @@ class CalculationTest(unittest.TestCase):
             finally:
                 server.shutdown()
                 worker.join(timeout=3)
+
+    def test_scenario_rejects_foreign_surface_and_ignores_model_totals(self):
+        client = Mock(model="qwen")
+        op = {
+            "number": "005",
+            "kind": "turning",
+            "setups": [],
+            "surface_ids": ["S01"],
+            "sources": [],
+            "checks": [],
+        }
+        inputs = {
+            **self.data,
+            **self.setup,
+            "transition": self.step,
+            "piece": 999,
+        }
+        surfaces = [{"id": "S01", "dimension_refs": ["pdf8"]}]
+        for key in ("S02", "S01"):
+            self.step["surface_id"] = key
+            client.complete.return_value = {
+                "content": json.dumps({"estimates": {"005": inputs}})
+            }
+            estimate_operations(
+                client, [op], surfaces, {"pdf8": {"label": "⌀50"}}, "", []
+            )
+            if key == "S02":
+                self.assertNotIn("calculation", op)
+        result = op["calculation"]
+        self.assertTrue(result["fields"]["scenario"])
+        self.assertNotIn("piece", result["fields"])
+        self.assertNotEqual(result["summary"][1]["value"], 999)
+
+    def test_scenario_requests_missing_fields_without_changing_model_values(
+        self,
+    ):
+        client = Mock(model="qwen")
+        op = {
+            "number": "005",
+            "kind": "turning",
+            "setups": [],
+            "surface_ids": ["S01"],
+            "sources": [],
+            "checks": [],
+        }
+        inputs = {
+            **self.data,
+            **self.setup,
+            "transition": {**self.step, "surface_id": "S01"},
+        }
+        client.complete.side_effect = [
+            {"content": json.dumps({"estimates": {"005": row}})}
+            for row in ({**inputs, "auxiliary": None}, inputs)
+        ]
+        surfaces = [{"id": "S01", "dimension_refs": ["pdf8"]}]
+        estimate_operations(
+            client, [op], surfaces, {"pdf8": {"label": "⌀50"}}, "", []
+        )
+        self.assertIn(
+            "corrections",
+            client.complete.call_args_list[1].args[0][1]["content"],
+        )
+        self.assertEqual(op["calculation"]["status"], "calculated")
+        self.assertEqual(op["calculation"]["fields"]["auxiliary"], "1,30")

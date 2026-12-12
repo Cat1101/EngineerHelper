@@ -8,6 +8,7 @@ import pdfplumber
 from PIL import Image
 
 from .drawing_variants import REFERENCE_SIZE, mask_image, overlaps, project_box
+from .machining_time import calculate_operation
 from .pdf_dimensions import (
     DEVIATION,
     FIT,
@@ -805,6 +806,136 @@ def source_selections(answer, operations):
     return selections
 
 
+def estimate_operations(client, operations, surfaces, evidence, blank, checks):
+    candidates = [
+        op
+        for op in operations
+        if op["kind"] in {"turning", "boring", "drilling", "milling"}
+        and op["surface_ids"]
+    ]
+    selected = sorted(candidates, key=lambda op: bool(op.get("hold")))[:3]
+    if not selected:
+        return
+    labels = {
+        row["id"]: [evidence[key]["label"] for key in row["dimension_refs"]]
+        for row in surfaces
+    }
+    task = {
+        "stage": "estimate",
+        "blank": blank,
+        "production": "Мелкосерийное",
+        "operations": [
+            {
+                "number": op["number"],
+                "kind": op["kind"],
+                "setups": op["setups"],
+                "hold": op.get("hold"),
+                "surfaces": {key: labels[key] for key in op["surface_ids"]},
+                "resources": [
+                    item.get("text") or item.get("name")
+                    for item in op["sources"]
+                    if item["id"] in op["machines"] + op["tools"]
+                ],
+            }
+            for op in selected
+        ],
+    }
+    remaining = {op["number"]: op for op in selected}
+    for attempt in range(2):
+        try:
+            answer = model_json(client, task, max_tokens=5000)
+            if not isinstance(answer, dict) or not isinstance(
+                answer.get("estimates"), dict
+            ):
+                raise TypeError("Ожидался набор исходных данных.")
+        except MODEL_ERRORS:
+            checks.append(
+                "Qwen не завершила сценарии расчёта. Проверьте исходные данные в операциях."
+            )
+            break
+        feedback = {}
+        for number, op in list(remaining.items()):
+            row = answer["estimates"].get(number)
+            try:
+                fields = estimate_fields(row, op, labels)
+                result = calculate_operation(fields)
+            except (ValueError, KeyError, TypeError, AttributeError) as error:
+                feedback[number] = str(error)
+                continue
+            previous = op.get("calculation")
+            if not previous or len(result["missing"]) < len(
+                previous["missing"]
+            ):
+                op["calculation"] = result
+            if result["missing"]:
+                feedback[number] = result["missing"]
+            else:
+                del remaining[number]
+        if not remaining or attempt:
+            break
+        task = {
+            **task,
+            "corrections": feedback,
+            "operations": [
+                row for row in task["operations"] if row["number"] in remaining
+            ],
+        }
+    for op in remaining.values():
+        if not op.get("calculation"):
+            op["checks"].append(
+                "Недостаточно данных для сценария. Уточните параметры расчёта."
+            )
+
+
+def estimate_fields(row, operation, labels):
+    """Only numeric inputs and annotated assumptions can cross this boundary."""
+    if not isinstance(row, dict):
+        raise TypeError("Нет полей сценария.")
+    step = row["transition"]
+    if step["surface_id"] not in operation["surface_ids"]:
+        raise ValueError("Поверхность не относится к операции.")
+    callouts = [thread_callout(label) for label in labels[step["surface_id"]]]
+    counts = [item["count"] for item in callouts if item and item["count"]]
+    if counts and float(step.get("count") or 0) > max(counts):
+        raise ValueError(
+            "Не суммируйте группы. Выберите одну выноску и проверьте count."
+        )
+    transition = {
+        key: step.get(key)
+        for key in (
+            "before",
+            "after",
+            "diameter",
+            "speed",
+            "feed",
+            "passes",
+            "count",
+            "length",
+            "teeth",
+            "surface_id",
+        )
+    }
+    transition["method"] = operation["kind"]
+    transition["mode_reference"] = check_text(step.get("mode_reference"), 600)
+    return {
+        "scenario": True,
+        "batch_size": row.get("batch_size"),
+        "batch_reference": check_text(row.get("batch_reference"), 600),
+        "piece_reference": check_text(row.get("piece_reference"), 600),
+        "auxiliary": row.get("auxiliary"),
+        "service": row.get("service"),
+        "rest": row.get("rest"),
+        "setups": [
+            {
+                "prepare": row.get("prepare"),
+                "finish": row.get("finish"),
+                "setup_reference": check_text(row.get("setup_reference"), 600),
+                "transitions": [transition],
+            }
+        ],
+    }
+
+
 def build_process_draft(
     raster,
     native,
@@ -1039,6 +1170,7 @@ def build_process_draft(
             **sources_loaded,
         )
 
+    estimate_operations(client, operations, surfaces, evidence, blank, checks)
     if not surfaces:
         checks.append(
             "Qwen не вернула карту с привязками. Полнота маршрута не подтверждена."
