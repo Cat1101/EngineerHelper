@@ -4,8 +4,10 @@ import argparse
 import json
 import re
 from collections import Counter, defaultdict
+from copy import deepcopy
 from pathlib import Path
 
+from .machining_time import calculate_operation
 from .route_totals import summarize
 from .thread_labels import normalize_thread_text
 from .time_coverage import CUTTING, input_steps
@@ -256,7 +258,44 @@ def api_failures(directory):
 def recheck_route(record):
     if "draft" not in record:
         return
-    updated = summarize(record["draft"])
+    archived = record["draft"]
+    draft = deepcopy(archived)
+    failures = {}
+    checked = 0
+    for operation in draft.get("operations", []):
+        previous = operation.pop("calculation", None)
+        if not previous:
+            continue
+        checked += 1
+        try:
+            operation["calculation"] = calculate_operation(previous["fields"])
+        except (KeyError, ValueError, TypeError) as error:
+            failures[operation["number"]] = str(error)
+    updated = summarize(draft)
+    differences = {}
+    for old, new in zip(
+        archived.get("operations", []), draft.get("operations", [])
+    ):
+        before = old.get("calculation", {})
+        after = new.get("calculation", {})
+        changed = sorted(
+            key
+            for key in before.keys() | after.keys()
+            if before.get(key) != after.get(key)
+        )
+        if changed:
+            differences[new["number"]] = changed
+            new.pop("explanation", None)
+    if differences or updated != record["standard"]:
+        draft.pop("approval", None)
+        draft["status"] = "draft"
+    draft["standard"] = updated
+    record["draft"] = draft
+    record["replay"] = {
+        "checked": checked,
+        "changed": differences,
+        "failed": failures,
+    }
     if updated != record["standard"]:
         record["recorded_standard"] = record["standard"]
         record["standard"] = updated

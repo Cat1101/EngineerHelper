@@ -7,6 +7,7 @@ from engineer_helper.parameters import (
     parameter,
 )
 from engineer_helper.route_totals import summarize
+from engineer_helper.time_acceptance import recheck_route
 from engineer_helper.time_report import summary_rows
 
 
@@ -47,6 +48,31 @@ def inspection(
 
 
 class ParameterTests(unittest.TestCase):
+    def test_replay_recomputes_metrics_and_graph_without_mutating_archive(
+        self,
+    ):
+        operation = inspection("005")
+        draft = {"operations": [operation], "parameter_version": 1}
+        record = {"draft": draft, "standard": summarize(draft)}
+        recheck_route(record)
+        self.assertEqual(record["replay"]["changed"], {})
+        record["draft"] = draft
+        operation["explanation"] = "Старый итог"
+        operation["calculation"]["fields"]["auxiliary"] = 4
+        recheck_route(record)
+        self.assertIn("parameters", record["replay"]["changed"]["005"])
+        self.assertAlmostEqual(record["standard"]["rows"][0]["piece"], 6.3)
+        self.assertAlmostEqual(
+            record["recorded_standard"]["rows"][0]["piece"], 3.3
+        )
+        self.assertIn("explanation", operation)
+        self.assertNotIn("explanation", record["draft"]["operations"][0])
+        operation["calculation"]["fields"]["auxiliary"] = -1
+        record["draft"] = draft
+        recheck_route(record)
+        self.assertIn("005", record["replay"]["failed"])
+        self.assertIsNone(record["standard"]["totals"]["piece"])
+
     def test_strict_scope_and_server_value(self):
         cell = {
             "id": "q",

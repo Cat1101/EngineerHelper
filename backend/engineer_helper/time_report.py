@@ -479,6 +479,15 @@ def route(trial, index):
     body = f'<h2 id="run-{index}">Прогон {index}</h2>'
     body += f'<a href="{directory.as_uri()}">Архив запросов и ответов</a>'
     body += listing(trial.get("api_failures", []))
+    if replay := trial.get("replay"):
+        body += (
+            f"<p>Локальный пересчёт без Qwen · операций {replay['checked']}, "
+            f"изменений {len(replay['changed'])}, ошибок {len(replay['failed'])}</p>"
+        )
+        body += listing(
+            f"{number} · {replay['failed'].get(number) or ', '.join(keys)}"
+            for number, keys in replay["changed"].items()
+        )
     if "recorded_standard" in trial:
         body += "<p>После повторной проверки изменился состав расчёта. Исходная строка до проверки</p>"
         original = {**trial, "standard": trial["recorded_standard"]}
