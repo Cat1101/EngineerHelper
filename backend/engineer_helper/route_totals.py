@@ -166,7 +166,7 @@ def check_table_edits(previous, fields):
                 protected.update(
                     ("method", "surface_id", "length", "length_source")
                 )
-            if original.get("mode_table"):
+            if original.get("mode_table") or original.get("mode_candidate"):
                 protected.update(
                     (
                         "method",
@@ -180,6 +180,9 @@ def check_table_edits(previous, fields):
                         "rpm_steps",
                         "rpm_limit",
                         "mode_table",
+                        "mode_candidate",
+                        "cut",
+                        "turning_class",
                     )
                 )
             if (

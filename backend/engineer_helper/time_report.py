@@ -162,7 +162,13 @@ def transition_details(step, result):
     ]
     if length := step.get("length_source"):
         values.extend([f"Длина |{length['formula']}| мм", length["reason"]])
-    if mode := step.get("mode_table"):
+    if mode := step.get("mode_table") or step.get("mode_candidate"):
+        if step.get("mode_candidate"):
+            values.append("Кандидат без начисления времени")
+        if mode.get("passes"):
+            values.append(
+                f"Проходов по карте {len(mode['passes'])}, предложено {mode['requested'] or '—'}"
+            )
         values.extend(
             [
                 mode["insert"],

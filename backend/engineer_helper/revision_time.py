@@ -86,6 +86,7 @@ def reset_resource_inputs(fields):
                     "turning_class",
                     "cut",
                     "mode_table",
+                    "mode_candidate",
                 ),
             )
             if step["method"] in CUTTING:

@@ -38,6 +38,8 @@ def incompatibility(item, callout, method, step):
             return "Диаметр сверла не подтверждён"
     if method == "turning" and "отрезн" in name:
         return "Отрезной резец не подтверждает обработку профиля"
+    if method == "turning" and step.get("cut") and "проходн" not in name:
+        return "Не подтверждён проходной резец для продольного точения"
     return ""
 
 

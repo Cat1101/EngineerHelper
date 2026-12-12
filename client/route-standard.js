@@ -40,7 +40,10 @@ export function evidenceLines(op) {
   for (const [i, setup] of (fields?.setups || []).entries()) {
     for (const [j, step] of setup.transitions.entries()) {
       const prefix = [i + 1, j + 1].join(".") + " · ";
-      const mode = step.mode_table;
+      const mode = step.mode_table || step.mode_candidate;
+      if (step.mode_candidate) result.push(prefix + "Кандидат без начисления времени");
+      if (mode?.passes) result.push(prefix + "Проходов по карте " + mode.passes.length +
+        ", предложено " + number(mode.requested));
       const length = step.length_source;
       if (length) result.push(prefix + "Длина |" + length.formula + "| мм · " + length.reason);
       if (mode) result.push(prefix + mode.insert + " · " + mode.reference, mode.source, mode.settings);

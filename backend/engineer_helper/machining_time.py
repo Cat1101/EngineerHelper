@@ -4,6 +4,7 @@ import math
 import re
 
 from .time_coverage import CUTTING
+from .turning_schedule import verified_passes
 
 TIMED = {
     "timed": "Хронометраж одного действия",
@@ -145,6 +146,49 @@ def travel(row, missing):
     return total([length, approach, overrun])
 
 
+def scheduled_turning(row, metrics, missing, length, count):
+    schedule = verified_passes(row)
+    if not schedule:
+        missing.append("Проходы не соответствуют карте или настройкам станка")
+        return metrics, None
+    feed = number(row, "feed", "Подача, мм/об", missing)
+    feeds = []
+    times = []
+    for index, item in enumerate(schedule, 1):
+        rpm = item["rpm"]
+        minute_feed = feed * rpm
+        feeds.append(minute_feed)
+        prefix = f"Проход {index} · "
+        limits = f"Ø{item['before']:g} → Ø{item['after']:g} мм"
+        metrics.append(
+            measure(prefix + limits, rpm, "об/мин", "Ступень 1К625")
+        )
+        for key, name in (("before", "V до"), ("after", "V после")):
+            speed = math.pi * item[key] * rpm / 1000
+            metrics.append(
+                measure(prefix + name, speed, "м/мин", "V = π D n / 1000")
+            )
+        metrics.append(
+            measure(prefix + "Vf", minute_feed, "мм/мин", "Vf = f × n")
+        )
+        if length and count:
+            times.append(length * count / minute_feed)
+            metrics.append(
+                measure(prefix + "То", times[-1], "мин", "То = L × k / Vf")
+            )
+    metrics.append(
+        measure("Минутная подача", min(feeds), "мм/мин", "Минимум по проходам")
+    )
+    if not times:
+        return metrics, None
+    metrics.append(measure("Путь", length, "мм", "L = l + подвод + перебег"))
+    minutes = math.fsum(times)
+    metrics.append(
+        measure("Основное время", minutes, "мин", "То = Σ То проходов")
+    )
+    return metrics, minutes
+
+
 def cutting(row, method, missing):
     passes = number(row, "passes", "Проходы", missing, integer=True)
     metrics = allowance(row, method, passes, missing)
@@ -160,6 +204,8 @@ def cutting(row, method, missing):
         if actual and limit and actual > limit:
             missing.append(f"{label} превышает предел станка {limit:g} мм")
             return metrics, None
+    if "passes" in row.get("mode_table", {}):
+        return scheduled_turning(row, metrics, missing, length, count)
     rpm, formula = selected_rpm(row, speed, diameter, missing)
     if not rpm:
         return metrics, None

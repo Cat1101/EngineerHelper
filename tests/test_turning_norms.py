@@ -1,3 +1,4 @@
+import json
 import unittest
 from copy import deepcopy
 
@@ -152,7 +153,38 @@ class TurningTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "табличные"):
             check_table_edits(fields, edited)
 
+    def test_rough_passes_use_individual_speeds_and_recheck_after_replay(self):
+        self.proposal["assume_p3"] = True
+        self.proposal["steps"]["1.1"].update(
+            cut="skin", before=109, after=70, passes=1
+        )
+        stock = {"material": "Сталь 38Х2МЮА", "round_mass": {"kg": 13}}
+        op = {
+            **self.operation,
+            "calculation": calculate_operation(self.inputs()),
+        }
+        apply_catalog_modes([op], stock)
+        fields = json.loads(json.dumps(op["calculation"]["fields"]))
+        step = fields["setups"][0]["transitions"][0]
+        self.assertEqual(step["passes"], 4)
+        passes = step["mode_table"]["passes"]
+        self.assertEqual(
+            [item["rpm"] for item in passes], [630, 630, 800, 800]
+        )
+        result = calculate_operation(fields)
+        self.assertAlmostEqual(
+            result["summary"][0]["value"],
+            164 / (630 * 0.21) + 164 / (800 * 0.21),
+        )
+        self.assertAlmostEqual(fields["auxiliary"], 1.2 / 1.08 + 4 * 0.49)
+        step["feed_limit"] = 150
+        self.assertIsNone(calculate_operation(fields)["summary"][0]["value"])
+        step.pop("feed_limit")
+        passes[-1]["rpm"] = 630
+        self.assertIsNone(calculate_operation(fields)["summary"][0]["value"])
+
     def test_unavailable_mode_stays_incomplete(self):
+        self.proposal["steps"]["1.1"]["turning_class"] = "rz20_40_it11"
         self.proposal["assume_p3"] = True
         self.proposal["steps"]["1.1"].update(
             cut="skin", before=109, after=70, passes=1
@@ -166,4 +198,5 @@ class TurningTests(unittest.TestCase):
         self.assertIsNone(op["calculation"]["summary"][0]["value"])
         step = op["calculation"]["fields"]["setups"][0]["transitions"][0]
         self.assertNotIn("speed", step)
+        self.assertEqual(step["mode_candidate"]["minimum"], 4)
         self.assertIn("P3", step["issues"][0])
