@@ -167,7 +167,7 @@ def proposed_inputs(operation, request, row, book, stock):
         "batch_size": 10,
         "batch_reference": "Допущение для сравнения · N = 10, заменить размером заказа",
         "piece_reference": "",
-        "conditions": check_text(row.get("conditions"), 450),
+        "conditions": check_text(row.get("conditions"), 1200),
         "setups": [],
     }
     for item in request["steps"]:

@@ -5,6 +5,21 @@ import re
 from .plant_resources import MODEL_ERRORS, check_text
 
 
+def explanation_text(value):
+    text = check_text(value, 1200)
+    if not text or re.search(r"https?://", text):
+        return ""
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    return next(
+        (
+            part
+            for part in sentences
+            if not re.search(r"[\d%]", part) and 12 <= len(part) <= 300
+        ),
+        "",
+    )
+
+
 def reviewed_inputs(operation, row):
     result = operation["calculation"]
     fields = result["fields"]
@@ -48,6 +63,6 @@ def explain_results(ask, draft):
     for operation in draft["operations"]:
         if not operation.get("calculation"):
             continue
-        comment = check_text(answer.get(operation["number"]), 300)
-        if comment and not re.search(r"[\d%]|https?://", comment):
+        comment = explanation_text(answer.get(operation["number"]))
+        if comment:
             operation["explanation"] = comment

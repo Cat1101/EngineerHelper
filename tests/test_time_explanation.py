@@ -42,6 +42,11 @@ class ExplanationTests(unittest.TestCase):
             explain_results(ask, self.draft)
             self.assertEqual(previous, self.draft)
 
+    def test_only_the_qualitative_sentence_survives(self):
+        ask = Mock(return_value={"005": "Нужен хронометраж. Принять 15 мин."})
+        explain_results(ask, self.draft)
+        self.assertEqual(self.operation["explanation"], "Нужен хронометраж.")
+
     def test_stages_do_not_leak_instructions(self):
         self.assertNotIn("assume_p3", stage_instructions("explain"))
         self.assertNotIn("## Этап explain", stage_instructions("estimate"))
