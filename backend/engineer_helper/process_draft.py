@@ -829,6 +829,15 @@ def build_process_draft(
     updates = inputs.get("engineer_records", {})
     decisions = review_decisions(changes, variant)
     inputs["engineer_decisions"] = decisions
+    prior = (changes or {}).get("route")
+    if prior is not None:
+        if (
+            changes.get("variant") != (variant.id if variant else "")
+            or not isinstance(prior, dict)
+            or len(json.dumps(prior, ensure_ascii=False)) > 60000
+        ):
+            raise ValueError("Проверьте исполнение и размер правок маршрута.")
+        inputs["engineer_route"] = prior
     removed = inputs.get("removed_regions", [])
     bound_refs = [key for key, item in evidence.items() if item.get("binding")]
     variant_info = (
@@ -904,6 +913,24 @@ def build_process_draft(
         )
     )
 
+    for index, operation in enumerate(operations):
+        setup = ""
+        if index < len(plan["operations"]):
+            setup = check_text(plan["operations"][index].get("setup"), 200)
+        if variant and variant.conflicts(setup):
+            setup = ""
+        operation["setups"] = [
+            {
+                "name": setup or "Установ 1",
+                "transitions": [operation["action"]],
+            }
+        ]
+    blank = check_text(plan.get("blank"), 600)
+    if variant and variant.conflicts(blank):
+        blank = ""
+    for record in updates.values():
+        if record.get("section") == "stock":
+            blank = record["label"]
     nitriding_numbers = {
         op["number"]
         for op in operations
@@ -1030,6 +1057,9 @@ def build_process_draft(
     refs.update(updates)
     return {
         "status": "draft",
+        "blank": blank,
+        "operation_kinds": {key: title for key, (title, _) in KINDS.items()},
+        "history": [],
         "corrections": len(set(removed) | set(updates)),
         "model": client.model,
         "variant": variant_info,

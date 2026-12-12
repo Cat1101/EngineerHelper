@@ -31,6 +31,7 @@ from .plant_documents import PlantDocuments
 from .plant_resources import check_text, lookup_resources
 from .process_draft import ProcessUnavailable, build_process_draft
 from .qwen import MODEL, validate
+from .route_revision import revise_route
 from .rules import machine_hints, round_stock_check
 from .vision import TASK_SIZES
 
@@ -363,8 +364,31 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.search_plant_resources()
         elif route == "/api/process-draft":
             self.analyze_drawing(process=True)
+        elif route == "/api/process-revision":
+            self.process_action(revise_route)
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
+
+    def process_action(self, action):
+        payload = self.read_card_payload()
+        if payload is None:
+            return
+        try:
+            result = action(payload)
+        except ValueError as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except (
+            KeyError,
+            TypeError,
+            AttributeError,
+            IndexError,
+            OverflowError,
+        ):
+            self.send_json(
+                HTTPStatus.BAD_REQUEST, {"error": "Проверьте поля маршрута."}
+            )
+        else:
+            self.send_json(HTTPStatus.OK, result)
 
     def read_card_payload(self):
         if self.headers.get_content_type() != "application/json":
