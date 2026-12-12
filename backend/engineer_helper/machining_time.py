@@ -3,13 +3,26 @@
 import math
 import re
 
-METHODS = {"turning", "boring", "drilling", "milling", "timed"}
+from .time_coverage import CUTTING
+
+TIMED = {
+    "timed": "Хронометраж одного действия",
+    "blank": "Раскрой или получение одной заготовки",
+    "heat_treatment": "Труд оператора на одну загрузку печи",
+    "deburring": "Ручной приём зачистки одной зоны",
+    "fitting": "Один цикл доводки и проверки контакта",
+    "marking": "Один оттиск или цикл маркировки",
+    "inspection": "Одно измерение или контроль одной зоны",
+}
+METHODS = set(TIMED) | CUTTING
 FORMULAS = {
     "turning": "Z = (Dдо − Dпосле) / 2",
     "boring": "Z = (Dпосле − Dдо) / 2",
     "drilling": "Z = (Dпосле − Dдо) / 2",
     "milling": "Z = Hдо − Hпосле",
-    "timed": "То = t × k",
+    "grinding": "Z = |Dдо − Dпосле| / 2",
+    "splines": "Z = (Dвершин − Dвпадин) / 2",
+    "threading": "Z = |Dдо − Dпосле| / 2",
 }
 
 
@@ -57,7 +70,10 @@ def allowance(row, method, passes, missing):
     if before is None or after is None:
         return []
     stock = before - after
-    if method in {"boring", "drilling"}:
+    internal = method in {"boring", "drilling"} or (
+        method in {"grinding", "threading"} and row.get("internal") is True
+    )
+    if internal:
         stock = -stock
     if method != "milling":
         stock /= 2
@@ -73,12 +89,7 @@ def allowance(row, method, passes, missing):
     return metrics
 
 
-def cutting(row, method, missing):
-    passes = number(row, "passes", "Проходы", missing, integer=True)
-    metrics = allowance(row, method, passes, missing)
-    speed = number(row, "speed", "Скорость резания, м/мин", missing)
-    diameter = number(row, "diameter", "Расчётный диаметр, мм", missing)
-    feed = number(row, "feed", "Подача", missing)
+def selected_rpm(row, speed, diameter, missing):
     limit = number(
         row,
         "rpm_limit",
@@ -87,39 +98,119 @@ def cutting(row, method, missing):
         integer=True,
         optional=True,
     )
-    teeth = 1
-    if method == "milling":
-        teeth = number(row, "teeth", "Число зубьев", missing, integer=True)
-    length = number(row, "length", "Рабочий ход, мм", missing)
-    count = number(row, "count", "Повторения", missing, integer=True)
     if not speed or not diameter:
-        return metrics, None
+        return None, ""
     rpm = math.floor(1000 * speed / (math.pi * diameter))
-    if limit:
-        rpm = min(rpm, limit)
-    if rpm < 1:
-        raise ValueError(
-            "Проверьте диаметр и скорость. Частота ниже 1 об/мин."
-        )
     formula = "n = ⌊1000 V / (π D)⌋"
     if limit:
+        rpm = min(rpm, limit)
         formula += f", не выше {limit}"
+    steps = row.get("rpm_steps")
+    if steps:
+        if not isinstance(steps, list) or len(steps) > 200:
+            raise ValueError("Проверьте ступени частоты вращения.")
+        choices = [
+            number(
+                {"rpm": value},
+                "rpm",
+                "Ступень оборотов",
+                missing,
+                integer=True,
+            )
+            for value in steps
+        ]
+        rpm = max(
+            (value for value in choices if value and value <= rpm), default=0
+        )
+        formula += " · ближайшая доступная ступень снизу"
+    if rpm < 1:
+        missing.append("Нет доступной частоты вращения в пределах станка")
+        return None, ""
+    return rpm, formula
+
+
+def travel(row, missing):
+    length = number(row, "length", "Рабочий ход, мм", missing)
+    if "approach" not in row and "overrun" not in row:
+        return length
+    approach = number(row, "approach", "Подвод, мм", missing, zero=True)
+    overrun = number(row, "overrun", "Перебег, мм", missing, zero=True)
+    return total([length, approach, overrun])
+
+
+def cutting(row, method, missing):
+    passes = number(row, "passes", "Проходы", missing, integer=True)
+    metrics = allowance(row, method, passes, missing)
+    speed = number(row, "speed", "Скорость резания, м/мин", missing)
+    diameter = number(row, "diameter", "Расчётный диаметр, мм", missing)
+    length = travel(row, missing)
+    count = number(row, "count", "Повторения", missing, integer=True)
+    rpm, formula = selected_rpm(row, speed, diameter, missing)
+    if not rpm:
+        return metrics, None
     metrics.append(measure("Частота вращения", rpm, "об/мин", formula))
     actual = math.pi * diameter * rpm / 1000
     metrics.append(
         measure("Скорость при n", actual, "м/мин", "Vф = π D n / 1000")
     )
-    if not feed or not teeth:
+    if method in {"grinding", "splines"}:
+        minute_feed = number(row, "feed", "Продольная подача, мм/мин", missing)
+        formula = "Vf по настройке продольного хода, мм/мин"
+    else:
+        feed = number(row, "feed", "Подача, мм/об или мм/зуб", missing)
+        teeth = 1
+        formula = "Vf = f × n"
+        if method == "milling":
+            teeth = number(row, "teeth", "Число зубьев", missing, integer=True)
+            formula = "Vf = fz × z × n"
+        if method == "threading":
+            formula = "Vf = P × n (однозаходная резьба)"
+        minute_feed = feed * rpm * teeth if feed and teeth else None
+    if not minute_feed:
         return metrics, None
-    minute_feed = feed * rpm * teeth
-    formula = "Vf = fz × z × n" if method == "milling" else "Vf = f × n"
+    feed_limit = number(
+        row, "feed_limit", "Предел подачи", missing, optional=True
+    )
+    if feed_limit and minute_feed > feed_limit:
+        missing.append("Подача выше предела станка, изменить настройку")
+        return metrics, None
     metrics.append(measure("Минутная подача", minute_feed, "мм/мин", formula))
     if not length or not passes or not count:
         return metrics, None
+    if "approach" in row:
+        metrics.append(
+            measure("Путь", length, "мм", "L = l + подвод + перебег")
+        )
     minutes = length * passes * count / minute_feed
     metrics.append(
         measure("Основное время", minutes, "мин", "То = L × i × k / Vf")
     )
+    return metrics, minutes
+
+
+def direct_time(row, method, missing):
+    duration = number(row, "minutes", "Основное время, мин", missing)
+    count = number(row, "count", "Повторения", missing, integer=True)
+    metrics = []
+    load = 1
+    if method == "heat_treatment" or row.get("load"):
+        load = number(row, "load", "Размер загрузки", missing, integer=True)
+        cycle = number(row, "cycle", "Цикл оборудования, мин", missing)
+        metrics.append(
+            measure(
+                "Цикл оборудования",
+                cycle,
+                "мин/загрузку",
+                "Учитывается отдельно от труда оператора",
+            )
+        )
+    if not duration or not count or not load:
+        return metrics, None
+    minutes = duration * count / load
+    formula = TIMED[method] + " · То = t × k"
+    if load > 1:
+        formula += " / размер загрузки"
+    metrics.append(measure("Основное время", minutes, "мин", formula))
     return metrics, minutes
 
 
@@ -131,16 +222,8 @@ def transition(row):
     reference = source(
         row, "mode_reference", "Источник режима и хода", missing
     )
-    if method == "timed":
-        duration = number(row, "minutes", "Основное время, мин", missing)
-        count = number(row, "count", "Повторения", missing, integer=True)
-        metrics = []
-        minutes = None
-        if duration and count:
-            minutes = duration * count
-            metrics.append(
-                measure("Основное время", minutes, "мин", FORMULAS[method])
-            )
+    if method in TIMED:
+        metrics, minutes = direct_time(row, method, missing)
     else:
         metrics, minutes = cutting(row, method, missing)
     return {
@@ -156,6 +239,10 @@ def setup_time(row):
     reference = source(row, "setup_reference", "Источник Тпз", missing)
     prepare = number(row, "prepare", "Подготовка, мин", missing, zero=True)
     finish = number(row, "finish", "Завершение, мин", missing, zero=True)
+    if 0 in (prepare, finish):
+        source(
+            row, "zero_reason", "Обоснование нулевого времени наладки", missing
+        )
     setup_minutes = (
         None if prepare is None or finish is None else prepare + finish
     )
@@ -177,6 +264,39 @@ def total(values):
     return math.fsum(series)
 
 
+def setup_totals(rows, setups, missing):
+    seen = {}
+    durations = []
+    for index, (row, setup) in enumerate(zip(rows, setups), 1):
+        identity = source(row, "setup_id", "Наладка", []) or index
+        if identity in seen:
+            if seen[identity] != (row.get("prepare"), row.get("finish")):
+                missing.append(f"Разное время одной наладки {identity}")
+                return None
+            setup["shared"] = True
+            continue
+        seen[identity] = (row.get("prepare"), row.get("finish"))
+        durations.append(setup["minutes"])
+    return total(durations)
+
+
+def working_time(rows, setups):
+    durations = []
+    for row, setup in zip(rows, setups):
+        simultaneous = {}
+        for data, result in zip(row["transitions"], setup["transitions"]):
+            minutes = result["minutes"]
+            if minutes is None:
+                return None
+            group = source(data, "parallel", "Группа перекрытия", [])
+            if group:
+                simultaneous[group] = max(simultaneous.get(group, 0), minutes)
+            else:
+                durations.append(minutes)
+        durations.extend(simultaneous.values())
+    return total(durations)
+
+
 def calculate_operation(fields):
     rows = fields.get("setups")
     if not isinstance(rows, list) or not 1 <= len(rows) <= 20:
@@ -192,28 +312,52 @@ def calculate_operation(fields):
                 f"Установ {index}, переход {position} · {item}"
                 for item in step["missing"]
             )
-    main = total(
-        step["minutes"] for setup in setups for step in setup["transitions"]
-    )
-    preparation = total(setup["minutes"] for setup in setups)
+    main = working_time(rows, setups)
+    preparation = setup_totals(rows, setups, missing)
     auxiliary = number(
         fields, "auxiliary", "Вспомогательное время, мин", missing, zero=True
     )
-    service = number(
-        fields, "service", "Обслуживание, мин", missing, zero=True
+    percent = number(
+        fields,
+        "service_rest_percent",
+        "Обслуживание и отдых, %",
+        missing,
+        optional=True,
     )
-    rest = number(fields, "rest", "Отдых, мин", missing, zero=True)
+    if percent:
+        if fields.get("service") not in (None, "") or fields.get(
+            "rest"
+        ) not in (None, ""):
+            raise ValueError(
+                "Выберите минуты или общий процент обслуживания и отдыха."
+            )
+        operating = total([main, auxiliary])
+        extra = None if operating is None else operating * percent / 100
+        additions = [extra]
+    else:
+        service = number(
+            fields, "service", "Обслуживание, мин", missing, zero=True
+        )
+        rest = number(fields, "rest", "Отдых, мин", missing, zero=True)
+        additions = [service, rest]
+    if 0 in [auxiliary, *additions]:
+        source(fields, "zero_reason", "Обоснование нулевого времени", missing)
     batch = number(fields, "batch_size", "Партия, шт.", missing, integer=True)
     source(fields, "piece_reference", "Источник составляющих Тшт", missing)
     source(fields, "batch_reference", "Источник объёма партии", missing)
-    piece = total([main, auxiliary, service, rest])
+    piece = total([main, auxiliary, *additions])
     batch_time = None
     per_part = None
     if batch and piece is not None and preparation is not None:
         batch_time = piece * batch + preparation
         per_part = batch_time / batch
     summary = [
-        measure("Основное", main, "мин/шт.", "То = Σ То переходов"),
+        measure(
+            "Основное",
+            main,
+            "мин/шт.",
+            "То = Σ То, для параллельной группы учитывается максимум",
+        ),
         measure("Тшт", piece, "мин/шт.", "Тшт = То + Тв + Тобс + Тотд"),
         measure(
             "Тпз",
@@ -224,11 +368,20 @@ def calculate_operation(fields):
         measure("Партия", batch_time, "мин", "Тпарт = Тшт × N + Тпз"),
         measure("Тшт-к", per_part, "мин/шт.", "Тшт-к = Тпарт / N"),
     ]
+    if percent:
+        summary.append(
+            measure(
+                "Обслуживание и отдых",
+                extra,
+                "мин/шт.",
+                "Тдоп = (То + Тв) × П / 100",
+            )
+        )
     return {
         "fields": fields,
         "production": "Мелкосерийное",
         "utilization": 0.75,
-        "method": "Последовательная обработка, одна наладка каждого установа на партию. Коэффициент загрузки учитывается отдельно при планировании.",
+        "method": "Наладка с одним ID учитывается один раз на партию. Переходы последовательны, внутри группы перекрытия берётся максимум. Тв включает только неперекрываемые действия на деталь. Загрузка 0,75 характеризует доступный фонд оборудования, без поправки к трудоёмкости.",
         "status": "incomplete" if missing else "calculated",
         "missing": missing,
         "setups": setups,
