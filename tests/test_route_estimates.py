@@ -1,7 +1,11 @@
 import unittest
 
 from engineer_helper.axial_lengths import length_candidates
-from engineer_helper.route_estimates import estimate_route, read_step
+from engineer_helper.route_estimates import (
+    estimate_route,
+    read_step,
+    turning_feedback,
+)
 from engineer_helper.transition_resources import incompatibility
 
 
@@ -32,6 +36,34 @@ def proposal(request):
 
 
 class EstimateTests(unittest.TestCase):
+    def test_inconsistent_roughing_sizes_are_returned_for_correction(self):
+        request = {
+            "surface_id": "S01",
+            "drawing_ref": "a",
+            "labels": {"a": "⌀50k6(+0,018/+0,002)"},
+            "count": 1,
+            "turning_phase": "rough",
+            "axial_dimensions": {"b": {"mm": 81}},
+        }
+        raw = {
+            "before": 110,
+            "after": 50,
+            "cut": "skin",
+            "length_refs": ["b"],
+            "length_basis": "От торца до уступа",
+            "approach": 2,
+            "overrun": 1,
+        }
+        step = read_step({"kind": "turning", "sources": []}, request, raw)
+        self.assertIn("меньше нижней границы", str(step["issues"]))
+        second = {**step, "surface_id": "S02", "issues": []}
+        fields = {"setups": [{"transitions": [step, second]}]}
+        issues = turning_feedback(
+            {"kind": "turning", **request}, fields, {"length": 150}
+        )
+        self.assertIn("162 мм", str(issues))
+        self.assertIn("больше длины проката", str(second["issues"]))
+
     def test_turning_length_comes_from_one_or_two_dimension_lines(self):
         labels = {"a": "66,5", "b": "8,5", "c": "⌀65", "d": "45°", "e": "250"}
         evidence = {

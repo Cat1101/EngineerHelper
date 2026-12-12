@@ -8,7 +8,7 @@ from .plant_resources import MODEL_ERRORS, check_text
 from .route_plan import positive
 from .thread_labels import normalize_thread_text, thread_callout
 from .time_actions import action_request, actions_for
-from .time_coverage import CUTTING
+from .time_coverage import CUTTING, final_interval
 from .time_supplements import chain_inputs
 from .transition_resources import apply_machine, tool_review
 from .turning_modes import apply_catalog_modes
@@ -160,6 +160,17 @@ def read_step(operation, request, raw):
         )
     if step.get("turning_phase") == "rough" and step["cut"] == "precision":
         issues.append("Чистовой рез противоречит черновому переходу")
+    if kind == "turning" and step.get("cut") and positive(step.get("after")):
+        zones = request.get("zones") or [request]
+        for zone in zones:
+            target = final_interval(
+                zone["labels"].get(zone["drawing_ref"], "")
+            )
+            after = positive(step["after"])
+            if target and after < target[0]:
+                issues.append(
+                    f"{zone['drawing_ref']} · Ø{after:g} меньше нижней границы Ø{target[0]:g} мм"
+                )
     if "axial_dimensions" in request and step.get("cut"):
         check_length(step, raw, request["axial_dimensions"], issues)
     tool_review(operation, step, raw, label)
@@ -223,6 +234,13 @@ def batches(operations):
     size = 0
     for operation in operations:
         count = len(operation["steps"])
+        if operation["kind"] == "turning" and count > 2:
+            if group:
+                yield group
+                group = []
+                size = 0
+            yield [operation]
+            continue
         if group and (len(group) >= 5 or size + count > 12):
             yield group
             group = []
@@ -231,6 +249,38 @@ def batches(operations):
         size += count
     if group:
         yield group
+
+
+def turning_feedback(request, fields, stock):
+    if request["kind"] != "turning" or "axial_dimensions" not in request:
+        return []
+    issues = []
+    for i, setup in enumerate(fields["setups"], 1):
+        length = 0
+        zones = set()
+        for j, step in enumerate(setup["transitions"], 1):
+            if not step.get("cut"):
+                continue
+            marker = f"{i}.{j}"
+            issues.extend(
+                f"{marker} · {issue}" for issue in step.get("issues", [])
+            )
+            if any(step.get(key) is None for key in ("approach", "overrun")):
+                issues.append(f"{marker} · уточнить подвод и перебег в мм")
+            identity = step.get("surface_id")
+            if identity and identity not in zones:
+                zones.add(identity)
+                length += positive(step.get("length")) or 0
+        if stock.get("length") and length > stock["length"] + 1e-6:
+            message = (
+                f"Установ {i} · сумма осевых длин отдельных ступеней {length:g} мм "
+                f"больше длины проката {stock['length']:g} мм. Проверьте базы"
+            )
+            issues.append(message)
+            for step in setup["transitions"]:
+                if step.get("cut"):
+                    step["issues"].append(message)
+    return issues
 
 
 def request_batch(ask, common, group, by_number, book, legacy):
@@ -261,6 +311,14 @@ def request_batch(ask, common, group, by_number, book, legacy):
             )
             if not isinstance(proposals, dict):
                 proposals = {}
+            if isinstance(answer, dict):
+                proposals = {
+                    **{
+                        req["number"]: answer.get(req["number"])
+                        for req in remaining
+                    },
+                    **proposals,
+                }
         except MODEL_ERRORS:
             proposals = {}
         feedback = {}
@@ -279,6 +337,9 @@ def request_batch(ask, common, group, by_number, book, legacy):
                     fields = proposed_inputs(
                         op, request, row, book, common["stock"]
                     )
+                issues = turning_feedback(
+                    request, fields, common.get("stock") or {}
+                )
                 result = calculate_operation(fields)
             except (ValueError, KeyError, TypeError, AttributeError) as error:
                 feedback[number] = (
@@ -286,12 +347,6 @@ def request_batch(ask, common, group, by_number, book, legacy):
                     "Она остаётся в маршруте. " + str(error)
                 )
                 continue
-            previous = op.get("calculation")
-            if not previous or len(result["missing"]) < len(
-                previous["missing"]
-            ):
-                op["calculation"] = result
-                op["proposal"] = row
             steps = row.get("steps", {})
             missing = [
                 item["id"]
@@ -299,8 +354,18 @@ def request_batch(ask, common, group, by_number, book, legacy):
                 if not isinstance(steps.get(item["id"]), dict)
                 or not steps[item["id"]]
             ]
+            previous = op.get("calculation")
+            quality = (len(missing), len(issues), len(result["missing"]))
+            if not previous or quality < tuple(
+                previous.get("quality", (9999, 9999, 9999))
+            ):
+                result["quality"] = list(quality)
+                op["calculation"] = result
+                op["proposal"] = row
             if missing and "transition" not in row:
                 feedback[number] = {"missing_steps": missing}
+            elif issues:
+                feedback[number] = {"checks": issues, "previous_steps": steps}
         remaining = [req for req in remaining if req["number"] in feedback]
         if not remaining:
             break
@@ -310,6 +375,10 @@ def request_batch(ask, common, group, by_number, book, legacy):
             op["checks"].append(
                 "Запрос исходных данных не завершён, повторить оценку."
             )
+    for request in group:
+        by_number[request["number"]].get("calculation", {}).pop(
+            "quality", None
+        )
 
 
 def estimate_route(
