@@ -12,7 +12,7 @@ body {max-width:1280px;margin:2em auto;padding:0 3vw;color:#173633;background:#f
 font:15px/1.48 system-ui,sans-serif}
 h1,h2,h3 {line-height:1.2;color:#07534c;break-after:avoid}
 h2 {border-top:1px solid #b5d4ce;padding-top:1em;margin-top:1.6em}
-a {color:#075b54} p,li {max-width:98ch} summary {cursor:pointer;font-weight:650}
+a {color:#075b54} p,li {max-width:98ch;overflow-wrap:anywhere} summary {cursor:pointer;font-weight:650}
 details {border:1px solid #d2e2de;margin:.5em 0;padding:.85em;background:white;border-radius:8px}
 .scroll {overflow:auto} table {width:100%;border-collapse:collapse;font-size:.88em;background:white}
 td,th {border-bottom:1px solid #cfe0da;padding:7px;text-align:left;vertical-align:top}
@@ -583,6 +583,47 @@ def labor_form(parts, criteria):
     )
 
 
+def reference_table(parts, criteria):
+    rows = []
+    for index, runs in parts.items():
+        for number, run in enumerate(runs, 1):
+            references = run.get("references", {})
+            rows.append(
+                [
+                    criteria[index]["title"],
+                    number,
+                    *[
+                        references.get(key)
+                        for key in (
+                            "operations",
+                            "allowance_rate",
+                            "auxiliary",
+                            "setup_only",
+                            "setup_package",
+                            "mode_table",
+                            "length_source",
+                            "explained",
+                        )
+                    ],
+                ]
+            )
+    return table(
+        [
+            "Деталь",
+            "Серия",
+            "Операций",
+            "Обслуживание и отдых",
+            "Тв",
+            "Только наладка",
+            "Комплекс Тпз",
+            "Карта режима",
+            "Осевая длина",
+            "Пояснения Qwen",
+        ],
+        rows,
+    )
+
+
 def write_reports(root, parts, criteria, baseline=(), additional=()):
     root.mkdir(exist_ok=True, parents=True)
     links = []
@@ -617,6 +658,14 @@ def write_reports(root, parts, criteria, baseline=(), additional=()):
         summary += (
             f"<p>По usage.cost_rub за текущую серию · {text(amount)} ₽.</p>"
         )
+    summary += "<h2>Какие данные удалось подобрать</h2>"
+    summary += (
+        "<p>Число операций с табличными составляющими и пояснениями. "
+        "Комплексы Тпз считаются по установам, карты режима и осевые длины по переходам. "
+        "Отдельные значения могут быть доступны даже при разрыве цепочки размеров. "
+        "В итог неполная операция не входит.</p>"
+    )
+    summary += reference_table(parts, criteria)
     summary += "<h2>Проверка по независимому перечню</h2>"
     summary += "<p>Замечания и несовпадения требуют сверки. Один вопрос может касаться нескольких переходов. Число ошибок технолог подтверждает отдельно.</p>"
     summary += table(

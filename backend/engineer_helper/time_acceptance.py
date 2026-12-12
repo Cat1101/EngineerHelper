@@ -262,6 +262,37 @@ def recheck_route(record):
         record["standard"] = updated
 
 
+def reference_coverage(draft):
+    operations = draft["operations"]
+    inputs = [op.get("calculation", {}).get("fields", {}) for op in operations]
+    setups = [setup for fields in inputs for setup in fields.get("setups", [])]
+    steps = [step for setup in setups for step in setup["transitions"]]
+    return {
+        "operations": len(operations),
+        "explained": sum(bool(op.get("explanation")) for op in operations),
+        "allowance_rate": sum(
+            bool(row.get("time_basis"))
+            or any(item["unit"] == "%" for item in row.get("norms", []))
+            for row in inputs
+        ),
+        "setup_package": sum(
+            bool(setup.get("setup_total")) for setup in setups
+        ),
+        "setup_only": sum(
+            any(item["unit"] == "мин" for item in row.get("norms", []))
+            for row in inputs
+        ),
+        "auxiliary": sum(
+            bool(row.get("time_basis")) and row.get("auxiliary") is not None
+            for row in inputs
+        ),
+        "mode_table": sum(bool(step.get("mode_table")) for step in steps),
+        "length_source": sum(
+            bool(step.get("length_source")) for step in steps
+        ),
+    }
+
+
 def collect(directory, spec):
     meta = read(directory / "run.json")
     record = {
@@ -277,6 +308,7 @@ def collect(directory, spec):
     draft = read(directory / "draft.json")
     record.update(
         draft=draft,
+        references=reference_coverage(draft),
         evaluation=evaluate(draft, spec),
         signatures=signatures(draft),
         standard=draft.get("standard") or summarize(draft),

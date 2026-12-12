@@ -6,10 +6,25 @@ from engineer_helper.time_acceptance import (
     evaluate,
     label_matches,
     recheck_route,
+    reference_coverage,
 )
 
 
 class AcceptanceTest(unittest.TestCase):
+    def test_partial_sources_do_not_imply_complete_setup_or_mode(self):
+        fields = {
+            "norms": [{"unit": "%"}, {"unit": "мин"}],
+            "setups": [{"prepare": 5, "transitions": [{"speed": 120}]}],
+        }
+        coverage = reference_coverage(
+            {"operations": [{"calculation": {"fields": fields}}, {}]}
+        )
+        self.assertEqual(coverage["operations"], 2)
+        self.assertEqual(coverage["setup_only"], 1)
+        self.assertEqual(coverage["allowance_rate"], 1)
+        self.assertEqual(coverage["setup_package"], 0)
+        self.assertEqual(coverage["mode_table"], 0)
+
     def test_recheck_keeps_unchanged_archive_and_failed_attempts(self):
         previous = {"partial": False}
         draft = {"standard": previous}
