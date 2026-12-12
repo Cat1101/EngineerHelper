@@ -1,0 +1,207 @@
+import { button, element, field, openDialog } from "./process-editor.js";
+
+const methods = {
+  turning: "Наружное точение",
+  boring: "Расточка",
+  drilling: "Сверление",
+  milling: "Фрезерование плоскости",
+  timed: "Прямой хронометраж",
+};
+const format = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 5 });
+
+export function metricText(metric) {
+  const value = metric.value == null ? "нет данных" : format.format(metric.value) + " " + metric.unit;
+  return metric.name + " · " + value + " · " + metric.formula;
+}
+
+export function timeInputs(data) {
+  const value = input => input === "" || input == null ? "—" : String(input).replace(".", ",");
+  const lines = [
+    "Тв / Тобс / Тотд · " + [data.auxiliary, data.service, data.rest].map(value).join(" / ") + " мин/шт.",
+  ];
+  data.setups.forEach((setup, i) => {
+    lines.push("Установ " + (i + 1) + " · подготовка " + value(setup.prepare) + " мин, завершение " + value(setup.finish) + " мин");
+    setup.transitions.forEach((step, j) => {
+      const inputs = ["Переход " + (j + 1), step.surface_id, methods[step.method], "k = " + value(step.count)];
+      if (step.method === "timed") inputs.push("t = " + value(step.minutes) + " мин");
+      else {
+        inputs.push(value(step.before) + " → " + value(step.after) + " мм",
+          "D = " + value(step.diameter) + " мм", "V = " + value(step.speed) + " м/мин",
+          "L = " + value(step.length) + " мм", "i = " + value(step.passes));
+        if (step.method === "milling") inputs.push("fz = " + value(step.feed) + " мм/зуб", "z = " + value(step.teeth));
+        else inputs.push("f = " + value(step.feed) + " мм/об");
+      }
+      lines.push(inputs.filter(Boolean).join(" · "));
+    });
+  });
+  return lines;
+}
+
+function table(metrics) {
+  const grid = element("dl", "", "time-metrics");
+  for (const metric of metrics) {
+    const term = element("dt", metric.name);
+    term.append(element("small", metric.formula));
+    const value = metric.value == null ? "Нет данных" : format.format(metric.value) + " " + metric.unit;
+    grid.append(term, element("dd", value));
+  }
+  return grid;
+}
+
+function freshFields(op) {
+  const method = methods[op.kind] ? op.kind : "timed";
+  return {
+    scenario: false,
+    setups: op.setups.map(setup => ({
+      transitions: setup.transitions.map(() => ({
+        method, surface_id: op.surface_ids?.length === 1 ? op.surface_ids[0] : "",
+      })),
+    })),
+  };
+}
+
+function numbers(row, labels) {
+  const group = element("div", "", "route-grid");
+  for (const [key, title] of Object.entries(labels)) {
+    group.append(field(title, row, key, { numeric: true, limit: 24 }));
+  }
+  return group;
+}
+
+function reference(label, row, key) {
+  return field(label, row, key, { long: true, limit: 600 });
+}
+
+function transitionForm(step, title, surfaces) {
+  const panel = element("section", "", "transition-time");
+  const parameters = element("div", "", "route-grid");
+  function refresh() {
+    const milling = step.method === "milling";
+    if (step.method === "timed") {
+      parameters.replaceChildren(numbers(step, { minutes: "Время одного хода, мин", count: "Повторения k" }));
+    } else {
+      parameters.replaceChildren(numbers(step, {
+        before: milling ? "Высота до, мм" : "Диаметр до, мм",
+        after: milling ? "Высота после, мм" : "Диаметр после, мм",
+        diameter: "Диаметр резания D, мм",
+        speed: "Скорость V, м/мин",
+        feed: milling ? "Подача fz, мм/зуб" : "Подача f, мм/об",
+        ...(milling ? { teeth: "Зубья z, шт." } : {}),
+        length: "Ход L с врезанием, мм",
+        passes: "Равные проходы i",
+        count: "Повторения k",
+        rpm_limit: "Предел станка, об/мин (если известен)",
+      }));
+    }
+  }
+  const header = element("div", "", "route-grid");
+  header.append(field("Метод", step, "method", { choices: methods, change: refresh }));
+  if (Object.keys(surfaces).length > 1) header.append(field("Поверхность", step, "surface_id", { choices: surfaces }));
+  refresh();
+  panel.append(element("strong", title), header, parameters,
+    reference("Основание размера, режима и рабочего хода", step, "mode_reference"));
+  return panel;
+}
+
+export function calculationLabel(result) {
+  if (result.fields.scenario) return "Сценарий Qwen · один ход, допущения требуют проверки";
+  return result.missing.length ? "Неполный расчёт" : "Расчёт по данным технолога";
+}
+
+function editTime(op, draft, controls) {
+  let inputs = structuredClone(op.calculation?.fields || freshFields(op));
+  const surfaces = { "": "Без привязки" };
+  for (const item of draft.surfaces || []) {
+    if (!op.surface_ids.includes(item.id)) continue;
+    const labels = item.dimension_refs.map(key => draft.evidence[key]?.label).filter(Boolean);
+    surfaces[item.id] = item.id + " · " + item.name + " · " + labels.join(", ");
+  }
+  const { content } = openDialog(op.number + " · Расчёт времени", "Рассчитать и сохранить", () =>
+    controls.calculate(op, inputs));
+  function render() {
+    content.replaceChildren(element("p", "Мелкосерийное производство · загрузка 0,75. Одна наладка на установ для всей партии. Пустое поле означает отсутствие данных."));
+    if (inputs.scenario) {
+      content.append(element("p", "Условные значения Qwen. При редактировании сценарий остаётся оценкой.", "scenario-note"),
+        button("Очистить допущения и ввести свои данные", () => {
+          inputs = freshFields(op);
+          render();
+        }));
+    }
+    content.append(numbers(inputs, {
+      batch_size: "Партия N, шт.", auxiliary: "Вспомогательное Тв, мин/шт.",
+      service: "Обслуживание Тобс, мин/шт.", rest: "Отдых Тотд, мин/шт.",
+    }), reference("Источник размера партии", inputs, "batch_reference"),
+    reference("Источник составляющих Тшт", inputs, "piece_reference"));
+    op.setups.forEach((setup, index) => {
+      const row = inputs.setups[index];
+      const section = element("fieldset", "", "setup-editor");
+      section.append(element("legend", (index + 1) + " · " + setup.name),
+        numbers(row, { prepare: "Подготовка, мин/партию", finish: "Завершение, мин/партию" }),
+        reference("Источник Тпз", row, "setup_reference"));
+      setup.transitions.forEach((text, position) => {
+        section.append(transitionForm(row.transitions[position], (position + 1) + ". " + text, surfaces));
+      });
+      content.append(section);
+    });
+  }
+  render();
+}
+
+export function calculationPanel(op, draft, controls) {
+  const section = element("section", "", "time-section");
+  const result = op.calculation;
+  const edit = button(result ? "Изменить параметры" : "Рассчитать режимы и время", () => editTime(op, draft, controls));
+  edit.disabled = controls.pending || controls.stale || draft.decisions_pending;
+  if (result) {
+    const data = result.fields;
+    const title = element("strong", calculationLabel(result), data.scenario ? "scenario-note" : "");
+    section.append(title, table(result.summary));
+    const details = element("details", "", "time-proof");
+    details.append(element("summary", "Переходы, формулы и источники"), element("p", result.method),
+      element("p", "Мелкосерийное производство · загрузка 0,75 · партия " + (data.batch_size || "—") + " шт."),
+      element("p", "Партия · " + (data.batch_reference || "Источник не указан")),
+      element("p", "Составляющие Тшт · " + (data.piece_reference || "Источник не указан")));
+    for (const text of timeInputs(data)) details.append(element("p", text, "audit-muted"));
+    result.setups.forEach((setup, i) => {
+      details.append(element("strong", op.setups[i].name), element("p", "Наладка · " + (setup.reference || "Источник не указан")));
+      setup.transitions.forEach((step, j) => {
+        const input = data.setups[i].transitions[j];
+        details.append(element("strong", [input.surface_id, methods[input.method], op.setups[i].transitions[j]].filter(Boolean).join(" · ")),
+          table(step.metrics), element("p", step.reference || "Источник не указан"));
+      });
+    });
+    section.append(details);
+    if (result.missing.length) {
+      const missing = element("details");
+      missing.append(element("summary", "Недостающие данные · " + result.missing.length));
+      for (const item of result.missing) missing.append(element("p", item));
+      section.append(missing);
+    }
+  }
+  section.append(edit);
+  return section;
+}
+
+export function timeOverview(draft) {
+  const panel = element("details", "", "audit-section");
+  const selected = draft.operations.filter(op => op.calculation);
+  panel.append(element("summary", "Расчёты · " + selected.length + " из " + draft.operations.length));
+  const body = element("div", "", "audit-body");
+  body.append(element("p", "Выберите операцию, чтобы задать параметры каждого перехода. Оценки Qwen не являются заводскими нормами."));
+  for (const op of draft.operations) {
+    const item = button(op.number + " · " + op.title, () => {
+      const target = document.getElementById("operation-" + op.number);
+      target.open = true;
+      const link = target.querySelector(".time-section > button");
+      link.focus();
+      link.scrollIntoView({ block: "center" });
+    });
+    body.append(item);
+    if (op.calculation) {
+      const result = op.calculation;
+      body.append(element("small", calculationLabel(result)), table(result.summary.slice(1, 4)));
+    }
+  }
+  panel.append(body);
+  return panel;
+}

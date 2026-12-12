@@ -1,5 +1,6 @@
 import { sourceEntry } from "./plant-resources.js";
 import { routeToolbar } from "./process-editor.js";
+import { calculationPanel, timeOverview } from "./process-time.js";
 
 function node(tag, text = "", className = "") {
   const element = document.createElement(tag);
@@ -242,6 +243,7 @@ function operationEntry(operation, draft, review, controls) {
   if (operation.checks.length) {
     body.append(list("Что сверить", operation.checks.map((text) => node("li", text))));
   }
+  if (operation.setups) body.append(calculationPanel(operation, draft, controls));
 
   const label = node("label", "Операция сверена технологом", "check-label");
   const checkbox = node("input");
@@ -326,6 +328,7 @@ export function processPanel(draft, review, controls) {
     panel.append(history);
   }
   if (draft.operations.some(item => item.feasibility)) panel.append(feasibilityPanel(draft));
+  if (draft.operations.every(item => item.setups)) panel.append(timeOverview(draft));
 
   if (draft.variant?.lengths.length) {
     const dimensions = node("div", "", "actions process-variant-length");

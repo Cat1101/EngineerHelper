@@ -4,6 +4,7 @@ import { operationForm, operationSummary } from "./operation.js";
 import { plantLookup } from "./plant-resources.js";
 import { processPanel } from "./process-draft.js";
 import { engineerRoute } from "./process-editor.js";
+import { calculationLabel, metricText, timeInputs } from "./process-time.js";
 
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -614,6 +615,25 @@ function renderProcess(drawing) {
     },
     start: () => buildProcess(drawing),
     openEvidence: selectRegion,
+    calculate: async (operation, fields) => {
+      const calculation = await json("./api/process-time", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(fields),
+      });
+      if (current !== drawing || run.stale || processRequests.has(drawing)) {
+        throw new Error("Состояние чертежа изменилось. Откройте расчёт заново.");
+      }
+      operation.calculation = calculation;
+      withdrawApproval("Изменены параметры расчёта " + operation.number);
+      record("Пересчёт " + operation.number, "Технолог", calculationLabel(calculation));
+      drawing.review_state.checked = false;
+      if (run.review) delete run.review[operation.number];
+      renderDetails();
+      const target = document.getElementById("operation-" + operation.number);
+      target.open = true;
+      target.querySelector(".time-section").scrollIntoView({ block: "nearest" });
+      await persistDraft();
+    },
     revise: async changes => {
       const { history = [], ...draft } = run.draft;
       const revised = await json("./api/process-revision", {
@@ -1009,6 +1029,20 @@ function buildPrintReport() {
       op.hold, op.feasibility?.shop, op.feasibility?.tooling,
       op.feasibility?.limits, ...op.feasibility?.actions || [],
     ].filter(Boolean).join(" · ")));
+    for (const op of draft.operations) {
+      const result = op.calculation;
+      if (!result) continue;
+      const lines = [
+        result.method, "Загрузка 0,75 · партия " + (result.fields.batch_size || "—") + " шт.",
+        result.fields.batch_reference, result.fields.piece_reference, ...timeInputs(result.fields),
+        ...result.summary.map(metricText),
+      ];
+      result.setups.forEach((setup, index) => {
+        lines.push(op.setups[index].name, setup.reference);
+        for (const step of setup.transitions) lines.push(step.reference, ...step.metrics.map(metricText));
+      });
+      printSection(page, op.number + " · " + calculationLabel(result), [...lines, ...result.missing].filter(Boolean));
+    }
   }
   printSection(page, "Комментарий инженера", review.note ? [review.note] : []);
   page.hidden = false;

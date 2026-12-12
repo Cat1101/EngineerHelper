@@ -327,6 +327,30 @@ button.record:hover { background: #f0f7f3; }
 .route-choices label { display: flex; align-items: baseline; gap: 6px; margin-block: 4px; }
 .route-dialog .editor-field { min-width: 0; }
 .route-dialog .editor-field :is(input, select, textarea) { width: 100%; }
+.time-section, .time-proof[open], .transition-time {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.scenario-note { color: #804710; background: #fff3dc; padding: 8px; border-radius: 6px; }
+.time-metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  padding: 10px;
+  border-radius: 7px;
+  background: #f0f7f3;
+  margin: 0;
+}
+.time-metrics dt { color: var(--ink); font-weight: 640; }
+.time-metrics dt small { display: block; color: var(--muted); font-weight: 400; }
+.time-metrics dd { text-align: right; font-variant-numeric: tabular-nums; }
+.time-proof > p { font-size: .79rem; }
+.time-proof > :is(p, strong, dl) { margin-top: 8px; }
+.time-proof > strong { color: var(--green); }
+.transition-time .route-grid > .route-grid { grid-column: 1 / -1; }
 
 .process-operations {
   display: grid;
