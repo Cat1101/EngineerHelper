@@ -383,6 +383,11 @@ button.record:hover { background: #f0f7f3; }
 .knowledge-upload :is(select, textarea) { padding: .5em; border: 1px solid var(--border); border-radius: 6px; }
 .knowledge-upload textarea { grid-column: 1 / -1; }
 .knowledge-upload input[type="checkbox"] { min-width: 0; justify-self: start; }
+.parameter-list > div { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 9px; border-bottom: 1px solid var(--border); }
+.parameter-list small { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.parameter-list [data-status="estimate"] { background: #fff6e2; color: #764610; }
+.parameter-list [data-status="incomplete"] { background: #fff3f0; color: #87332b; }
+.parameter-list [data-status="calculated"] { background: var(--pale); color: var(--green); }
 .standard-table small { display: block; font-size: .85em; font-weight: 500; }
 .standard-table td[data-status="estimate"] small { color: #88500c; }
 .standard-table td[data-status="calculated"] small { color: var(--green); }

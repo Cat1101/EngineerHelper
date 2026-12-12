@@ -214,6 +214,32 @@ def operation_details(op, row):
         [op["action"], *op["checks"], *row["missing"], *row["warnings"]]
     )
     body += sources(op)
+    if search := op.get("retrieval"):
+        lines = [search["stop"]]
+        for events in search["events"]:
+            for event in events:
+                output = event["result"]
+                if output.get("error"):
+                    lines.append(output["error"])
+                for group, label in (
+                    ("matches", "Кандидат"),
+                    ("unknown", "Уточнить"),
+                    ("rejected", "Отклонено"),
+                ):
+                    for hit in output.get(group, []):
+                        lines.append(
+                            " · ".join(
+                                [
+                                    label,
+                                    hit["document_id"],
+                                    hit["key"],
+                                    hit["text"],
+                                    *hit.get("rejected", []),
+                                    *hit.get("missing", []),
+                                ]
+                            )
+                        )
+        body += details("Поиск по справочникам", listing(dict.fromkeys(lines)))
     if op.get("explanation"):
         body += listing(["Комментарий Qwen · " + op["explanation"]])
     feasibility = op.get("feasibility", {})
@@ -223,6 +249,39 @@ def operation_details(op, row):
     calc = op.get("calculation")
     if calc:
         data = calc["fields"]
+        if calc.get("parameters"):
+            body += details(
+                "Параметры и основания",
+                table(
+                    [
+                        "Поле",
+                        "Значение",
+                        "Ед.",
+                        "Статус",
+                        "Происхождение",
+                        "Основание",
+                        "Проверка",
+                        "Источник",
+                    ],
+                    (
+                        [
+                            key,
+                            item["value"]
+                            if item["status"] != "incomplete"
+                            else None,
+                            item["unit"],
+                            STATUS[item["status"]],
+                            item["origin"],
+                            item["reason"],
+                            " · ".join(
+                                [item["verify"], *item["issues"]]
+                            ).strip(" ·"),
+                            " · ".join(item["evidence_ids"]),
+                        ]
+                        for key, item in calc["parameters"].items()
+                    ),
+                ),
+            )
         if data.get("actions"):
             body += table(
                 [
@@ -429,6 +488,19 @@ def route(trial, index):
     if "draft" not in trial:
         return body + listing([trial["meta"].get("error") or "Нет результата"])
     draft, standard = trial["draft"], trial["standard"]
+    if search := draft.get("retrieval"):
+        body += table(
+            ["Поиск Qwen", "Токены", "Стоимость, ₽", "Секунды", "Индекс"],
+            [
+                [
+                    search["requests"],
+                    search["tokens"],
+                    search["cost_rub"],
+                    search["seconds"],
+                    search["index"],
+                ]
+            ],
+        )
     body += f"<p>{text((draft.get('variant') or {}).get('description'))}</p>"
     body += f"<p>{text(draft['blank'])}</p>"
     stock = draft.get("stock", {})

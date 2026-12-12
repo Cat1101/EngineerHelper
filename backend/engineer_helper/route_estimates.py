@@ -5,6 +5,7 @@ import re
 from .axial_lengths import axial_spans, check_length, length_candidates
 from .machining_time import METHODS, calculate_operation, transition
 from .plant_resources import MODEL_ERRORS, check_text
+from .route_knowledge import questions
 from .route_plan import positive
 from .thread_labels import normalize_thread_text, thread_callout
 from .time_actions import action_request, actions_for
@@ -454,6 +455,11 @@ def estimate_route(
         for operation in operations:
             retrieve(operation)
     request_actions(ask, operations, stock or {})
+    for operation in operations:
+        if operation.get("retrieval") and operation.get("calculation"):
+            operation["retrieval"]["remaining"] = questions(
+                operation["calculation"]
+            )
 
 
 def request_actions(ask, operations, stock):

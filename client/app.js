@@ -5,7 +5,7 @@ import { plantLookup } from "./plant-resources.js";
 import { processPanel } from "./process-draft.js";
 import { engineerRoute } from "./process-editor.js";
 import { calculationLabel, metricText, timeInputs } from "./process-time.js";
-import { evidenceLines, standardPanel } from "./route-standard.js";
+import { evidenceLines, parameterLines, standardPanel } from "./route-standard.js";
 
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -1071,6 +1071,7 @@ function buildPrintReport() {
           ? ["Время операции не подтверждено"]
           : result.summary.map(metricText)),
         ...evidenceLines(op),
+        ...parameterLines(op).map(item => [item.title, item.value, item.note].join(" · ")),
       ];
       result.setups.forEach((setup, index) => {
         lines.push(op.setups[index].name, setup.reference);

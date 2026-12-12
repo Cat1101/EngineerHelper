@@ -1,5 +1,6 @@
 import { button, element, field, openDialog } from "./process-editor.js";
-import { evidenceLines, standardPanel } from "./route-standard.js";
+import { evidenceLines, parameterLines, standardPanel } from "./route-standard.js";
+import { showSource } from "./knowledge.js";
 
 const methods = {
   turning: "Наружное точение",
@@ -239,6 +240,18 @@ export function calculationPanel(op, draft, controls) {
       });
     });
     for (const line of evidenceLines(op)) details.append(element("p", line, "audit-muted"));
+    if (result.parameters) {
+      const inputs = element("details", "", "parameter-list");
+      inputs.append(element("summary", "Параметры и основания"));
+      for (const item of parameterLines(op)) {
+        const line = element("div");
+        line.dataset.status = item.state;
+        const value = item.id ? button(item.value, () => showSource(item.id)) : element("strong", item.value);
+        line.append(element("span", item.title), value, element("small", item.note));
+        inputs.append(line);
+      }
+      details.append(inputs);
+    }
     section.append(details);
     if (result.missing.length && !row) {
       const missing = element("details");

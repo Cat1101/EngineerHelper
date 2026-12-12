@@ -164,7 +164,7 @@ class RouteSearch:
             "requests": self.requests,
             "tokens": self.tokens,
             "cost_rub": None if self.unpriced else self.rubles,
-            "seconds": perf_counter() - self.started if self.started else 0,
+            "seconds": self.elapsed if self.started else 0,
             "limits": vars(self.limits),
         }
 
@@ -224,6 +224,12 @@ class RouteSearch:
         return result
 
     def run(self, ask, operation, stock):
+        try:
+            self.search_operation(ask, operation, stock)
+        finally:
+            self.elapsed = perf_counter() - self.started
+
+    def search_operation(self, ask, operation, stock):
         if self.started is None:
             self.started = perf_counter()
         calculation = operation.get("calculation", {})

@@ -5,6 +5,51 @@ const statusNames = { calculated: "По источникам", incomplete: "Не
 const measures = ["piece", "setup", "batch_size", "batch", "unit"];
 const modeTitles = { sources: "Только источники", assistant: "Помощник" };
 const labels = { piece: "Тшт", setup: "Тпз", batch: "Партия", unit: "Тшт-к" };
+const parameters = { ...labels, batch_size: "Партия", auxiliary: "Тв", service: "Обслуживание",
+  rest: "Отдых", service_rest_percent: "Обслуживание и отдых", prepare: "Подготовка",
+  finish: "Завершение", setup_total: "Комплекс Тпз", before: "До обработки", after: "После обработки",
+  length: "Длина", diameter: "Диаметр", approach: "Подвод", overrun: "Перебег", passes: "Проходы",
+  count: "Повторы", minutes: "Время", speed: "Скорость", feed: "Подача", main: "Основное время",
+  load: "Загрузка", cycle: "Цикл", teeth: "Зубья", rpm_limit: "Предел оборотов",
+  rpm_min: "Минимум оборотов", feed_limit: "Предел подачи", diameter_limit: "Предел диаметра",
+  stroke_mm: "Ход станка", seconds: "Длительность" };
+const origins = { drawing: "Чертёж", document: "Документ", model: "Qwen",
+  engineer: "Технолог", derived: "Расчёт" };
+
+export function parameterLines(op) {
+  const rows = [];
+  for (const [key, item] of Object.entries(op.calculation?.parameters || {})) {
+    const name = key.split(".").at(-1);
+    const scope = key.startsWith("step.") ? "Переход " + key.split(".").slice(1, 3).join(".") :
+      key.startsWith("setup.") ? "Установ " + key.split(".")[1] :
+      key.startsWith("action.") ? op.calculation.fields.actions?.find(a => a.action === key.split(".")[1])?.name : "";
+    const title = [scope, parameters[name] || name].filter(Boolean).join(" · ");
+    const value = item.status === "incomplete" ? "—" : number(item.value) + " " + item.unit;
+    const reference = item.source ? [item.source.metadata.title, item.source.table,
+      item.source.sheet || "с. " + item.source.page, item.source.row + "/" + item.source.column].join(" · ") : null;
+    const note = [statusNames[item.status], origins[item.origin], reference, item.reason, item.verify,
+      item.alternative, ...item.issues].filter(Boolean).join(" · ");
+    rows.push({ title, value, note, state: item.status, id: item.source?.id });
+  }
+  return rows;
+}
+
+export function searchLines(op) {
+  const search = op.retrieval;
+  if (!search) return [];
+  const lines = ["Поиск · " + search.stop];
+  for (const row of search.events.flat()) {
+    if (row.result.error) lines.push(row.result.error);
+    for (const key of ["matches", "unknown", "rejected"]) {
+      for (const hit of row.result[key] || []) {
+        const status = { matches: "Кандидат", unknown: "Уточнить", rejected: "Отклонено" }[key];
+        lines.push([status, hit.document_id, hit.key, hit.text,
+          ...(hit.rejected || []), ...(hit.missing || [])].join(" · "));
+      }
+    }
+  }
+  return [...new Set(lines)];
+}
 const captions = ["Операция", "Станок", "Инструмент", "Тшт", "Тпз", "N", "Партия", "Тшт-к", "Статус"];
 
 function number(value) {
@@ -26,6 +71,7 @@ export function evidenceLines(op) {
   }
   const sources = op.sources.filter(item => op.machines.includes(item.id) || toolIds.has(item.id));
   const result = sources.map(item => [item.id, item.name || item.text, location(item.source || item)].join(" · "));
+  result.push(...searchLines(op));
   const fields = op.calculation?.fields;
   for (const action of fields?.actions || []) {
     result.push(["Оценка", action.name, number(action.seconds) + " с × " + action.count +
@@ -246,6 +292,11 @@ export function standardPanel(draft, print = false) {
     counters.append(box);
   }
   body.append(counters, element("p", "По источникам · " + data.source_count + " операций. Остальные строки требуют проверки исходных данных."));
+  if (draft.retrieval) {
+    const search = draft.retrieval;
+    body.append(element("p", "Поиск Qwen · " + search.requests + " запросов · " + search.tokens +
+      " токенов · " + number(search.cost_rub) + " ₽ · " + number(search.seconds) + " с"));
+  }
   if (draft.status === "stale" || draft.decisions_pending) {
     body.append(element("strong", "Устаревший расчёт · пересоберите маршрут"));
   } else if (data.modes) {
