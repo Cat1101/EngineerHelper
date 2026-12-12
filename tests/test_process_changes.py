@@ -81,6 +81,7 @@ class ProcessChangesTest(unittest.TestCase):
                         {"kind": "inspection", "action": "Проверить M8."},
                     ]
                 },
+                {"findings": []},
             ]
             client.complete.side_effect = [
                 {"content": json.dumps(item)} for item in answers

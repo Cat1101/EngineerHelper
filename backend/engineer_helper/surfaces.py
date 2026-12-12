@@ -1,7 +1,14 @@
 """Source references and validation for Qwen's surface map."""
 
+import re
+
 from .drawing_variants import overlaps
+from .pdf_dimensions import NUMBER, SPLINE
 from .plant_resources import check_text
+from .thread_labels import thread_callout
+
+EXTERNAL_THREAD = re.compile(rf"[MМ]\d+(?:[×хx]{NUMBER})?[-–]\d+[gh]")
+FIT_CALLOUT = re.compile(rf"[⌀Ø∅]\s*{NUMBER}\s*[A-Za-zНнКк]{{1,2}}\d{{1,2}}\b")
 
 REFERENCE_FIELDS = (
     "dimension_refs",
@@ -41,10 +48,30 @@ def known_ids(values, allowed, limit=6):
     )
 
 
+def callout_type(item):
+    if item["status"] != "extracted":
+        return None
+    label = item["label"]
+    section = item.get("section", "dimensions")
+    if section == "annotation" and EXTERNAL_THREAD.fullmatch(label):
+        return "Наружная резьба"
+    if section != "dimensions":
+        return None
+    if thread_callout(label) or EXTERNAL_THREAD.fullmatch(label):
+        return "Резьба"
+    if SPLINE.fullmatch(label):
+        return "Шлицы"
+    if FIT_CALLOUT.match(label):
+        return "Поверхность с допуском"
+    if item.get("kind") in {"external_diameter", "hole_diameter"}:
+        return item.get("feature") or "Диаметр по правке инженера"
+    return None
+
+
 def surface_map(answer, evidence, variant):
     raw = answer.get("surfaces")
     if not isinstance(raw, list):
-        return []
+        raw = []
     surfaces = []
     for row in raw[:100]:
         if not isinstance(row, dict):
@@ -62,8 +89,26 @@ def surface_map(answer, evidence, variant):
             {
                 "id": f"S{len(surfaces) + 1:02}",
                 "name": name,
+                "source": "qwen",
                 "status": "needs_review",
                 **refs,
+            }
+        )
+    covered = {ref for row in surfaces for ref in row["dimension_refs"]}
+    for key, item in evidence.items():
+        name = callout_type(item)
+        if not name or key in covered:
+            continue
+        surfaces.append(
+            {
+                "id": f"S{len(surfaces) + 1:02}",
+                "name": name,
+                "source": "callout",
+                "dimension_refs": [key],
+                "tolerance_refs": [key] if item.get("deviations") else [],
+                "roughness_refs": [],
+                "requirement_refs": [],
+                "status": "needs_review",
             }
         )
     return surfaces

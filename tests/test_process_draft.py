@@ -203,6 +203,7 @@ class ProcessDraftTest(unittest.TestCase):
         client.complete.side_effect = [
             {"content": json.dumps(visual)},
             {"content": json.dumps(self.plan)},
+            RuntimeError("audit unavailable"),
             RuntimeError("network"),
         ]
         with patch(
@@ -218,5 +219,6 @@ class ProcessDraftTest(unittest.TestCase):
             )
         self.assertEqual(result["status"], "draft")
         self.assertTrue(result["warning"])
+        self.assertEqual(result["audit_status"], "unavailable")
         self.assertEqual(result["operations"][0]["sources"][0]["id"], "005/S1")
         self.assertEqual(result["operations"][0]["machines"], [])

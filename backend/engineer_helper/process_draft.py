@@ -16,6 +16,7 @@ from .pdf_dimensions import (
     spline_signatures,
 )
 from .plant_resources import MODEL_ERRORS, check_text, find_sources
+from .process_audit import drawing_findings, review_decisions, route_gaps
 from .process_changes import scoped_changes
 from .qwen import QwenClient, parse_response
 from .surfaces import (
@@ -819,6 +820,8 @@ def build_process_draft(
         raster, native, page, variant, changes
     )
     updates = inputs.get("engineer_records", {})
+    decisions = review_decisions(changes, variant)
+    inputs["engineer_decisions"] = decisions
     removed = inputs.get("removed_regions", [])
     bound_refs = [key for key, item in evidence.items() if item.get("binding")]
     variant_info = (
@@ -832,6 +835,7 @@ def build_process_draft(
             "page": page,
             "sheet_text": inputs["sheet_text"],
             "engineer_records": updates,
+            "engineer_decisions": decisions,
             "removed_regions": removed,
             "zones": {
                 key: item["label"]
@@ -893,6 +897,43 @@ def build_process_draft(
         )
     )
 
+    findings = route_gaps(surfaces, operations)
+    audit_status = "unavailable"
+    try:
+        audit_task = {
+            **visual_input,
+            "stage": "audit",
+            "surfaces": surfaces,
+            "operations": [
+                {
+                    key: value
+                    for key, value in operation.items()
+                    if key != "searches"
+                }
+                for operation in operations
+            ],
+            "route_gaps": findings,
+        }
+        audit = inspect_sheet(
+            client,
+            audit_task,
+            images,
+            evidence,
+            raster,
+            native,
+            variant,
+            changes,
+        )
+        issues, incomplete = drawing_findings(
+            audit, evidence, surfaces, operations, variant
+        )
+        findings.extend(issues)
+        audit_status = "partial" if incomplete or not surfaces else "reviewed"
+    except MODEL_ERRORS:
+        checks.append(
+            "Qwen не завершила проверку противоречий. Повторите построение."
+        )
+
     for operation in operations:
         sources, queries = find_sources(
             documents, catalog, operation.pop("searches")
@@ -940,6 +981,8 @@ def build_process_draft(
     for surface in surfaces:
         for field in REFERENCE_FIELDS:
             refs.update(surface[field])
+    for issue in findings:
+        refs.update(issue["drawing_refs"])
     if variant_info:
         refs.update(item["id"] for item in variant_info["lengths"])
     refs.update(bound_refs)
@@ -950,6 +993,9 @@ def build_process_draft(
         "model": client.model,
         "variant": variant_info,
         "surfaces": surfaces,
+        "audit_status": audit_status,
+        "findings": findings,
+        "decisions": decisions,
         "operations": operations,
         "bound_refs": bound_refs,
         "evidence": {
