@@ -113,6 +113,10 @@ def inputs(graph, row, scope, units, reference, scenario, proposal, evidence):
                 origin = "drawing"
                 reason = length["reason"]
                 verify = "Проверить привязку осевых размеров и базу отсчёта"
+                if length.get("review_required"):
+                    verify += " · сверить отклонения " + ", ".join(
+                        length["review_required"]
+                    )
         if row.get("mode_table") and name in {"speed", "feed", "passes"}:
             reason = row["mode_table"]["reference"]
             verify = (
@@ -126,7 +130,11 @@ def inputs(graph, row, scope, units, reference, scenario, proposal, evidence):
             origin,
             reason,
             evidence=ids,
-            conditional=scenario,
+            conditional=scenario
+            or bool(
+                name == "length"
+                and row.get("length_source", {}).get("review_required")
+            ),
             verify=verify,
             proposal=proposal.get(name),
             issues=problems,

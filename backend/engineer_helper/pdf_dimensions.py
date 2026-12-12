@@ -390,6 +390,23 @@ def extract_sheet(pdf_path, page_number, raster_size, *, layout=None):
         }
         if binding := bind_region(vectors, raw, kind, status, regions[key]):
             regions[key]["binding"] = binding
+        elif (
+            status == "needs_review"
+            and kind == "size"
+            and re.fullmatch(NUMBER, raw)
+            and re.fullmatch(re.escape(raw) + DEVIATION, region.raw)
+        ):
+            # A separate tolerance glyph can leave the transcription uncertain
+            # even when both arrowheads of the nominal size are unambiguous.
+            candidate = bind_region(
+                vectors, raw, kind, "extracted", regions[key]
+            )
+            if candidate:
+                regions[key]["axial_candidate"] = {
+                    **candidate,
+                    "review_required": True,
+                    "original": region.raw,
+                }
         entry = {
             "raw": raw,
             "pdf_raw": region.raw,

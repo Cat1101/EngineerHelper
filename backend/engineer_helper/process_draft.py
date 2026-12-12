@@ -205,6 +205,11 @@ def sheet_inputs(raster, native, page, variant=None, changes=None):
             overlaps(binding["box"], mask) for mask in masks
         ):
             evidence[key]["binding"] = binding
+        candidate = native["regions"][key].get("axial_candidate")
+        if candidate and not any(
+            overlaps(candidate["box"], mask) for mask in masks
+        ):
+            evidence[key]["axial_candidate"] = candidate
 
     with image:
         visuals = [

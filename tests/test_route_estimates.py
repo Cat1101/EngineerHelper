@@ -40,6 +40,49 @@ def proposal(request):
 
 
 class EstimateTests(unittest.TestCase):
+    def test_opposite_datums_need_overall_and_matching_arrowheads(self):
+        dims = {
+            "overall": {"mm": 100, "axis": "horizontal", "ends": [100, 1100]},
+            "left": {"mm": 25, "axis": "horizontal", "ends": [100, 350]},
+            "right": {"mm": 30, "axis": "horizontal", "ends": [800, 1100]},
+        }
+        raw = {
+            "length_refs": ["left", "right", "overall"],
+            "length_basis": "Между уступами",
+        }
+        length = axial_length(raw, dims)
+        self.assertEqual(length["mm"], 45)
+        self.assertEqual(length["ends"], [350, 800])
+        self.assertTrue(length["formula"].startswith("overall"))
+        dims["right"]["ends"][1] = 900
+        self.assertIsNone(axial_length(raw, dims))
+        dims["right"]["ends"] = [300, 1100]
+        self.assertIsNone(axial_length(raw, dims))
+
+    def test_reviewed_nominal_keeps_warning_and_excludes_unbound_roughness(
+        self,
+    ):
+        evidence = {
+            "a": {
+                "box": [1, 2, 20, 12],
+                "label": "30",
+                "axial_candidate": {
+                    "kind": "linear",
+                    "direction": "horizontal",
+                    "path": [[1, 15], [21, 15]],
+                    "original": "30-0,2",
+                    "review_required": True,
+                },
+            },
+            "b": {"box": [10, 10, 12, 12], "label": "3,2"},
+        }
+        dims = length_candidates(evidence, {})
+        self.assertNotIn("b", dims)
+        raw = {"length_refs": ["a"], "length_basis": "От торца"}
+        self.assertEqual(
+            axial_length(raw, dims)["review_required"], ["30-0,2"]
+        )
+
     def test_solid_drilling_keeps_justified_zero_even_with_invalid_passes(
         self,
     ):

@@ -333,7 +333,7 @@ def request_batch(ask, common, group, by_number, book, legacy):
             if "axial_dimensions" in request:
                 task["axial_dimensions"] = request["axial_dimensions"]
                 task["axial_spans"] = axial_spans(request["axial_dimensions"])[
-                    :120
+                    :180
                 ]
                 break
         if attempt:
