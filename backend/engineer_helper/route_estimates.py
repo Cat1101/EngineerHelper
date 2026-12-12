@@ -9,6 +9,7 @@ from .thread_labels import normalize_thread_text, thread_callout
 from .time_coverage import CUTTING
 from .time_supplements import chain_inputs
 from .transition_resources import apply_machine, tool_review
+from .turning_modes import apply_catalog_modes
 from .turning_norms import apply_turning_tables
 
 NUMERIC = (
@@ -116,6 +117,7 @@ def read_step(operation, request, raw):
         "surface_id": request["surface_id"],
         "drawing_ref": request["drawing_ref"],
         "mode_reference": check_text(raw.get("mode_reference"), 600),
+        "cut": check_text(raw.get("cut"), 40),
         "turning_class": check_text(raw.get("turning_class"), 40),
         "internal": raw.get("internal") is True,
     }
@@ -173,6 +175,9 @@ def proposed_inputs(operation, request, row, book, stock):
         fields["setups"][index]["transitions"].append(step)
     apply_machine(operation, row, fields, book, stock)
     if operation["kind"] == "turning":
+        fields["assume_p3"] = row.get("assume_p3") is True and bool(
+            fields["conditions"]
+        )
         initial_stock = stock if request.get("first_cut") else None
         apply_turning_tables(fields, row, initial_stock)
     return fields
@@ -291,3 +296,4 @@ def estimate_route(
             if step.get("after") is not None
         ]
     chain_inputs(operations, stock or {})
+    apply_catalog_modes(operations, stock or {})

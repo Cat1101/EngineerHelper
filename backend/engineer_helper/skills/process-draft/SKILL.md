@@ -314,6 +314,15 @@ manual_vise (сверление в приспособлении или тиск�
 table_unclamped (на столе без крепления). tool_count — число инструментов.
 Для сверления укажи mechanical_feed=true только при механической подаче,
 false для ручной, null при отсутствии данных.
+Для продольного наружного точения цилиндра укажи cut по характеру реза.
+skin — переменная глубина или корка, continuous — непрерывный рез после
+предыдущего точения, precision — непрерывный точный чистовой рез,
+light_interrupt — лёгкий прерывистый рез. Для торцов, канавок, сложного
+профиля и иных условий оставь null. Для легированной стали, если есть
+основание рассмотреть состояние ниже 35 HRC до обработки, разреши сценарий
+assume_p3=true и поясни допущение в conditions. Учитывай термообработку.
+Твёрдость готовой детали сама по себе не подтверждает состояние заготовки.
+
 Для токарной операции single_machine и single_tool_cut обозначают работу
 на одном станке и одним резцом одновременно. change_fixture — требуется ли
 сменить приспособление. complexity — simple, medium либо complex по сложности
@@ -326,7 +335,7 @@ rz20_40_it11 для Rz20–40 и IT11. В остальных случаях ос
 ```json
 {"estimates":{"005":{"machine_id":"","fixture":"","tool_count":null,"mechanical_feed":null,
 "single_machine":null,"single_tool_cut":null,"change_fixture":null,"complexity":null,
-"clamping":null,"conditions":"","steps":{"1.1":{"before":null,"after":null,
+"clamping":null,"assume_p3":null,"conditions":"","steps":{"1.1":{"cut":null,"before":null,"after":null,
 "diameter":null,"passes":null,"count":null,"length":null,"approach":null,
 "overrun":null,"tool_id":"","tool_basis":"","mode_reference":"","turning_class":null}}}}}
 ```

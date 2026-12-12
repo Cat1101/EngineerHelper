@@ -141,6 +141,60 @@ def finalize(draft):
     return draft
 
 
+def check_table_edits(previous, fields):
+    if not fields.get("scenario"):
+        return
+    message = (
+        "Изменение затрагивает табличные значения. Очистите допущения "
+        "и укажите собственные данные с основанием."
+    )
+    if previous.get("time_basis") or previous.get("norms"):
+        for key in ("service_rest_percent", "auxiliary"):
+            if previous.get(key) is not None and previous[key] != fields.get(
+                key
+            ):
+                raise ValueError(message)
+    for old, new in zip(previous.get("setups", []), fields["setups"]):
+        for key in ("setup_total", "prepare"):
+            if old.get(key) is not None and old[key] != new.get(key):
+                raise ValueError(message)
+        for original, revised in zip(old["transitions"], new["transitions"]):
+            protected = set()
+            if original.get("mode_table"):
+                protected.update(
+                    (
+                        "method",
+                        "surface_id",
+                        "before",
+                        "after",
+                        "passes",
+                        "speed",
+                        "feed",
+                        "diameter",
+                        "rpm_steps",
+                        "rpm_limit",
+                        "mode_table",
+                    )
+                )
+            if (
+                previous.get("time_basis")
+                and previous.get("auxiliary") is not None
+            ):
+                protected.update(
+                    (
+                        "method",
+                        "after",
+                        "length",
+                        "passes",
+                        "count",
+                        "parallel",
+                    )
+                )
+            for key in protected:
+                if original.get(key) != revised.get(key):
+                    raise ValueError(message)
+
+
 def update_time(payload):
     draft = deepcopy(payload["draft"])
     operations = draft["operations"]
@@ -155,6 +209,7 @@ def update_time(payload):
     ]:
         raise ValueError("Обновите состав переходов")
     previous = operation.get("calculation", {}).get("fields", {})
+    check_table_edits(previous, fields)
     operation["calculation"] = calculate_operation(fields)
     if fields.get("batch_size") != previous.get("batch_size"):
         for other in operations:

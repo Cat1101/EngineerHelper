@@ -1,7 +1,10 @@
 import unittest
+from copy import deepcopy
 
 from engineer_helper.machining_time import calculate_operation
 from engineer_helper.route_estimates import proposed_inputs
+from engineer_helper.route_totals import check_table_edits
+from engineer_helper.turning_modes import apply_catalog_modes
 from engineer_helper.turning_norms import (
     handling_minutes,
     model_profile,
@@ -114,3 +117,45 @@ class TurningTests(unittest.TestCase):
         self.assertNotIn("cycle", step)
         self.assertNotIn("time_basis", fields)
         self.assertEqual(calculate_operation(fields)["status"], "incomplete")
+
+    def test_p3_selects_available_steps_for_entire_interval(self):
+        self.proposal["assume_p3"] = True
+        self.proposal["steps"]["1.1"]["cut"] = "continuous"
+        stock = {"material": "Сталь 38Х2МЮА", "round_mass": {"kg": 13}}
+        op = {
+            **self.operation,
+            "calculation": calculate_operation(self.inputs()),
+        }
+        apply_catalog_modes([{"kind": "heat_treatment"}, op], stock)
+        self.assertIsNone(op["calculation"]["summary"][0]["value"])
+        apply_catalog_modes([op], stock)
+        fields = op["calculation"]["fields"]
+        step = fields["setups"][0]["transitions"][0]
+        self.assertEqual(step["mode_table"]["rpm"], 1000)
+        self.assertEqual(step["feed"], 0.11)
+        self.assertEqual(step["resource"]["status"], "purchase")
+        self.assertAlmostEqual(
+            op["calculation"]["summary"][0]["value"], 164 / 110
+        )
+        edited = deepcopy(fields)
+        edited["batch_size"] = 20
+        check_table_edits(fields, edited)
+        edited["setups"][0]["transitions"][0]["after"] = 40
+        with self.assertRaisesRegex(ValueError, "табличные"):
+            check_table_edits(fields, edited)
+
+    def test_unavailable_mode_stays_incomplete(self):
+        self.proposal["assume_p3"] = True
+        self.proposal["steps"]["1.1"].update(
+            cut="skin", before=109, after=70, passes=1
+        )
+        stock = {"material": "Сталь 38Х2МЮА", "round_mass": {"kg": 13}}
+        op = {
+            **self.operation,
+            "calculation": calculate_operation(self.inputs()),
+        }
+        apply_catalog_modes([op], stock)
+        self.assertIsNone(op["calculation"]["summary"][0]["value"])
+        step = op["calculation"]["fields"]["setups"][0]["transitions"][0]
+        self.assertNotIn("speed", step)
+        self.assertIn("P3", step["issues"][0])

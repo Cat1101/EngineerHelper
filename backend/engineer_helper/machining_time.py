@@ -168,6 +168,21 @@ def cutting(row, method, missing):
     metrics.append(
         measure("Скорость при n", actual, "м/мин", "Vф = π D n / 1000")
     )
+    if row.get("mode_table") and row.get("after"):
+        minimum_speed = (
+            math.pi
+            * number(row, "after", "Диаметр после", missing)
+            * rpm
+            / 1000
+        )
+        metrics.append(
+            measure(
+                "Скорость на конечном диаметре",
+                minimum_speed,
+                "м/мин",
+                "Vmin = π Dпосле n / 1000",
+            )
+        )
     if method in {"grinding", "splines"}:
         minute_feed = number(row, "feed", "Продольная подача, мм/мин", missing)
         formula = "Vf по настройке продольного хода, мм/мин"

@@ -47,6 +47,7 @@ def reset_resource_inputs(fields):
             "supplement",
             "time_basis",
             "conditions",
+            "assume_p3",
             "zero_reason",
         ),
     )
@@ -83,6 +84,8 @@ def reset_resource_inputs(fields):
                     "mode_reference",
                     "parallel",
                     "turning_class",
+                    "cut",
+                    "mode_table",
                 ),
             )
             if step["method"] in CUTTING:

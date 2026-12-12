@@ -160,6 +160,15 @@ def transition_details(step, result):
         for key, title in fields.items()
         if step.get(key) is not None
     ]
+    if mode := step.get("mode_table"):
+        values.extend(
+            [
+                mode["insert"],
+                mode["reference"],
+                mode["source"],
+                mode["settings"],
+            ]
+        )
     resource_note = {
         "purchase": "Проверить закупку",
         "cooperation": "Кооперация",

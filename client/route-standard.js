@@ -39,6 +39,8 @@ export function evidenceLines(op) {
   for (const [i, setup] of (fields?.setups || []).entries()) {
     for (const [j, step] of setup.transitions.entries()) {
       const prefix = [i + 1, j + 1].join(".") + " · ";
+      const mode = step.mode_table;
+      if (mode) result.push(prefix + mode.insert + " · " + mode.reference, mode.source, mode.settings);
       const resource = step.resource;
       if (resource) {
         const name = resource.tool_id || (resource.status === "cooperation" ? "Кооперация" : "Проверить закупку");
