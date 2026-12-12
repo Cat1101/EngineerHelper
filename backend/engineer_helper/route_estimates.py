@@ -117,6 +117,13 @@ def validate_geometry(step, request):
     return issues
 
 
+def permitted_zero(method, key, value):
+    allowed = key in {"approach", "overrun"} or (
+        method == "drilling" and key == "before"
+    )
+    return allowed and bool(re.fullmatch(r"0(?:[.,]0+)?", str(value).strip()))
+
+
 def read_step(operation, request, raw):
     if not isinstance(raw, dict):
         raw = {}
@@ -127,13 +134,14 @@ def read_step(operation, request, raw):
         "surface_id": request["surface_id"],
         "drawing_ref": request["drawing_ref"],
         "mode_reference": check_text(raw.get("mode_reference"), 600),
+        "zero_reason": check_text(raw.get("zero_reason"), 300),
         "cut": check_text(raw.get("cut"), 40),
         "turning_class": check_text(raw.get("turning_class"), 40),
         "internal": raw.get("internal") is True,
     }
     for key in NUMERIC:
         value = raw.get(key)
-        if positive(value) or str(value) in {"0", "0.0"}:
+        if positive(value) or permitted_zero(method, key, value):
             step[key] = value
     if request.get("zones"):
         step["zones"] = [
@@ -180,6 +188,8 @@ def read_step(operation, request, raw):
     except ValueError as error:
         issues.append(str(error))
         for key in NUMERIC:
+            if permitted_zero(method, key, step.get(key)):
+                continue
             if key in step and (
                 not positive(step[key])
                 or (
@@ -269,6 +279,13 @@ def turning_feedback(request, fields, stock):
             )
             if any(step.get(key) is None for key in ("approach", "overrun")):
                 issues.append(f"{marker} · уточнить подвод и перебег в мм")
+            elif not step.get("zero_reason") and any(
+                permitted_zero("turning", key, step[key])
+                for key in ("approach", "overrun")
+            ):
+                issues.append(
+                    f"{marker} · обоснуйте нулевой ход в zero_reason"
+                )
             identity = step.get("surface_id")
             if identity and identity not in zones:
                 zones.add(identity)

@@ -360,6 +360,9 @@ assume_p3=true и поясни допущение в conditions. Учитыва�
 операции той же зоны. Не смешивай черновой и чистовой проходы.
 Если нет обоснованного числа проходов для rough, оставь passes=null.
 Программа проверит глубины по доступной карте.
+Нулевой подвод, перебег или исходный диаметр при сверлении сплошного
+материала объясни отдельно в zero_reason этого перехода. Если основание
+неизвестно, оставь соответствующий размер null.
 При последовательной смене резцов и одном резце в контакте в каждый
 момент single_tool_cut=true. Одновременное резание несколькими резцами
 требует явного описания схемы. Объяснения в conditions до 400 символов.
@@ -378,7 +381,7 @@ rz20_40_it11 для Rz20–40 и IT11. В остальных случаях ос
 "single_machine":null,"single_tool_cut":null,"change_fixture":null,"complexity":null,
 "clamping":null,"assume_p3":null,"conditions":"","steps":{"1.1":{"cut":null,"before":null,"after":null,
 "diameter":null,"passes":null,"count":null,"length":null,"length_refs":[],"length_basis":"","approach":null,
-"overrun":null,"tool_id":"","tool_basis":"","mode_reference":"","turning_class":null}}}}}
+"overrun":null,"zero_reason":"","tool_id":"","tool_basis":"","mode_reference":"","turning_class":null}}}}}
 ```
 
 ## Этап actions

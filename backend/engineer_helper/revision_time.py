@@ -84,6 +84,7 @@ def reset_resource_inputs(fields):
                     "load",
                     "passes",
                     "mode_reference",
+                    "zero_reason",
                     "parallel",
                     "turning_class",
                     "cut",

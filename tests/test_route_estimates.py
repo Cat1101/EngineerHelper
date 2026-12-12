@@ -40,6 +40,39 @@ def proposal(request):
 
 
 class EstimateTests(unittest.TestCase):
+    def test_solid_drilling_keeps_justified_zero_even_with_invalid_passes(
+        self,
+    ):
+        request = {
+            "surface_id": "S01",
+            "drawing_ref": "a",
+            "labels": {"a": "⌀8"},
+            "count": 1,
+        }
+        raw = {
+            "before": "0,00",
+            "after": 8,
+            "diameter": 8,
+            "overrun": 0,
+            "passes": 1.5,
+            "zero_reason": "Глухое отверстие в сплошной заготовке",
+        }
+        step = read_step({"kind": "drilling", "sources": []}, request, raw)
+        self.assertIsNone(step["passes"])
+        self.assertEqual(step["before"], "0,00")
+        self.assertEqual(step["overrun"], 0)
+        self.assertEqual(step["zero_reason"], raw["zero_reason"])
+
+    def test_turning_feedback_requires_zero_reason(self):
+        request = {"kind": "turning", "axial_dimensions": {}}
+        step = {"cut": "skin", "approach": 2, "overrun": 0}
+        fields = {"setups": [{"transitions": [step]}]}
+        self.assertIn(
+            "zero_reason", str(turning_feedback(request, fields, {}))
+        )
+        step["zero_reason"] = "Остановка у заплечика"
+        self.assertFalse(turning_feedback(request, fields, {}))
+
     def test_only_subtract_bound_distances_from_same_datum(self):
         values = {
             "a": {"mm": 30, "ends": [100, 400], "axis": "horizontal"},
