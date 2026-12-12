@@ -227,34 +227,45 @@ def finalize(draft):
     return draft
 
 
+SCENARIO_INPUTS = (
+    "source_inputs",
+    "time_basis",
+    "actions",
+    "action_scenarios",
+    "machine_table",
+    "norms",
+    "assume_p3",
+)
+
+
+def has_scenario_data(fields):
+    if any(fields.get(key) for key in SCENARIO_INPUTS):
+        return True
+    return any(
+        step.get("mode_table") or step.get("mode_candidate")
+        for setup in fields["setups"]
+        for step in setup["transitions"]
+    )
+
+
 def check_table_edits(previous, fields):
-    if (
-        previous.get("scenario")
-        and not fields.get("scenario")
-        and (
-            fields.get("source_inputs")
-            or fields.get("time_basis")
-            or fields.get("actions")
-        )
-    ):
-        raise ValueError(
-            "Очистите допущения перед вводом собственных значений"
-        )
     if not fields.get("scenario"):
+        if has_scenario_data(fields):
+            raise ValueError(
+                "Очистите допущения перед вводом собственных значений"
+            )
         return
     message = (
         "Изменение затрагивает табличные значения. Очистите допущения "
         "и укажите собственные данные с основанием."
     )
-    if previous.get("source_inputs") != fields.get("source_inputs"):
+    if any(previous.get(key) != fields.get(key) for key in SCENARIO_INPUTS):
         raise ValueError(message)
     if (
         previous.get("time_basis")
         or previous.get("norms")
         or previous.get("source_inputs")
     ):
-        if previous.get("actions") != fields.get("actions"):
-            raise ValueError(message)
         for key in ("service_rest_percent", "auxiliary"):
             if previous.get(key) is not None and previous[key] != fields.get(
                 key
@@ -279,6 +290,10 @@ def check_table_edits(previous, fields):
                     (
                         "method",
                         "surface_id",
+                        "drawing_ref",
+                        "zones",
+                        "turning_phase",
+                        "internal",
                         "before",
                         "after",
                         "passes",
@@ -286,7 +301,9 @@ def check_table_edits(previous, fields):
                         "feed",
                         "diameter",
                         "rpm_steps",
+                        "rpm_min",
                         "rpm_limit",
+                        "diameter_limit",
                         "mode_table",
                         "mode_candidate",
                         "cut",

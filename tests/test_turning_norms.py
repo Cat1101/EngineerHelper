@@ -128,6 +128,28 @@ class TurningTests(unittest.TestCase):
         self.assertNotIn("time_basis", fields)
         self.assertEqual(calculate_operation(fields)["status"], "incomplete")
 
+    def test_scenario_metadata_cannot_be_relabelled_as_manual_data(self):
+        manual = {"scenario": False, "setups": [{"transitions": [{}]}]}
+        previous = {**manual, "scenario": True}
+        check_table_edits(previous, manual)
+        for key in (
+            "time_basis",
+            "source_inputs",
+            "assume_p3",
+            "norms",
+            "actions",
+        ):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, "Очистите"):
+                    check_table_edits(previous, {**manual, key: True})
+                with self.assertRaisesRegex(ValueError, "табличные"):
+                    check_table_edits(previous, {**previous, key: True})
+        for key in ("mode_candidate", "mode_table"):
+            fields = deepcopy(manual)
+            fields["setups"][0]["transitions"][0][key] = {"feed": 0.11}
+            with self.assertRaisesRegex(ValueError, "Очистите"):
+                check_table_edits(previous, fields)
+
     def test_p3_selects_available_steps_for_entire_interval(self):
         self.proposal["assume_p3"] = True
         self.proposal["steps"]["1.1"]["cut"] = "continuous"
