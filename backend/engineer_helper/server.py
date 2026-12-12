@@ -3,13 +3,18 @@ import base64
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
+import ssl
+from email import policy
+from email.parser import BytesParser
 from hashlib import sha256
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 from threading import Lock
 from urllib.parse import parse_qs, quote, urlsplit
@@ -17,6 +22,13 @@ from urllib.parse import parse_qs, quote, urlsplit
 import requests
 from PIL import Image, ImageOps
 
+from .auth import (
+    Authentication,
+    AuthSettings,
+    InvalidLogin,
+    ProviderUnavailable,
+    matches,
+)
 from .casting import Foundry, casting_check
 from .operation_draft import create_draft
 from .pdf_card import build_pdf_card
@@ -27,9 +39,10 @@ from .plant_catalog import Catalog, operation_resources
 from .plant_documents import PlantDocuments
 from .plant_resources import check_text, lookup_resources
 from .process_draft import ProcessUnavailable, build_process_draft
-from .qwen import MODEL, validate
+from .qwen import MODEL, TITLE_FIELDS, validate
 from .rules import machine_hints, round_stock_check
 from .vision import TASK_SIZES
+from .work import SNAPSHOT_LIMIT, WorkError, WorkStore, forbidden
 
 LOGGER = logging.getLogger(__name__)
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024
@@ -45,6 +58,7 @@ STATIC_ASSETS = {
     "/operation.js": "operation.js",
     "/plant-resources.js": "plant-resources.js",
     "/process-draft.js": "process-draft.js",
+    "/work.js": "work.js",
     "/style.css": "style.css",
 }
 ASSET_TYPES = {
@@ -92,9 +106,11 @@ def preview_payload(path, source):
 
 
 class AnalysisServer(ThreadingHTTPServer):
-    def __init__(self, address, settings):
+    def __init__(self, address, settings, *, authentication=None):
         super().__init__(address, DrawingHandler)
         self.settings = settings
+        self.authentication = authentication
+        self.works = getattr(settings, "work_store", None)
         self.analysis_lock = Lock()
         self.catalog = getattr(settings, "plant_catalog", Catalog())
         self.plant_documents = getattr(settings, "plant_documents", None)
@@ -236,27 +252,228 @@ class AnalysisServer(ThreadingHTTPServer):
 
 
 class DrawingHandler(BaseHTTPRequestHandler):
-    def send_body(self, status, content_type, body, *, filename=None):
+    def log_request(self, code="-", size="-"):
+        path = self.path.partition("?")[0]
+        self.log_message(
+            '"%s %s %s" %s %s',
+            self.command,
+            path,
+            self.request_version,
+            code,
+            size,
+        )
+
+    def send_body(
+        self, status, content_type, body, *, filename=None, headers=()
+    ):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for name, value in headers:
+            self.send_header(name, value)
         if filename:
             self.send_header(
                 "Content-Disposition",
                 f"attachment; filename*=UTF-8''{quote(filename)}",
             )
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
-    def send_json(self, status, payload):
+    def send_json(self, status, payload, *, headers=()):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_body(status, "application/json; charset=utf-8", body)
+        self.send_body(
+            status, "application/json; charset=utf-8", body, headers=headers
+        )
 
     def do_GET(self):
+        self.dispatch()
+
+    def do_POST(self):
+        self.dispatch()
+
+    def do_HEAD(self):
+        self.dispatch()
+
+    def dispatch(self):
+        self.auth = self.server.authentication
+        if self.auth is None:
+            self.send_error(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        hosts = self.headers.get_all("Host", [])
+        if len(hosts) != 1 or hosts[0].lower() != self.auth.host:
+            self.send_error(HTTPStatus.BAD_REQUEST)
+            return
+        if not self.path.startswith("/"):
+            self.send_error(HTTPStatus.BAD_REQUEST)
+            return
         url = urlsplit(self.path)
+        if url.path.startswith("/api/"):
+            if not self.authorize_api():
+                return
+            if url.path == "/api/work" or url.path.startswith("/api/work/"):
+                self.work_route(url)
+            elif self.command == "GET":
+                self.get_api(url)
+            elif self.command == "POST":
+                self.post_api(url.path)
+            else:
+                self.send_error(HTTPStatus.METHOD_NOT_ALLOWED)
+        elif self.command == "GET" and url.path == "/auth/login":
+            self.start_login()
+        elif self.command == "GET" and url.path == "/auth/callback":
+            self.login_callback(url.query)
+        elif self.command in ("GET", "HEAD"):
+            self.get_asset(url.path)
+        else:
+            self.send_error(HTTPStatus.NOT_FOUND)
+
+    def cookie_value(self, name):
+        try:
+            cookies = SimpleCookie(
+                "; ".join(self.headers.get_all("Cookie", []))
+            )
+        except CookieError:
+            return ""
+        return cookies[name].value if name in cookies else ""
+
+    def session_required(self):
+        self.send_json(
+            HTTPStatus.UNAUTHORIZED, {"error": "Войдите через Keycloak."}
+        )
+
+    def authorize_api(self):
+        self.session_id = self.cookie_value(self.auth.session_cookie)
+        self.session = self.auth.get_session(self.session_id)
+        if self.session is None:
+            self.session_required()
+            return False
+        if (
+            self.path.partition("?")[0] not in {"/api/session", "/api/logout"}
+            and not self.session.account.roles
+        ):
+            self.send_json(
+                HTTPStatus.FORBIDDEN,
+                {"error": "Назначьте роль EngineerHelper в Keycloak."},
+            )
+            return False
+        if self.command == "POST" and not (
+            self.headers.get_all("Origin", [])
+            in ([], [self.auth.settings.origin])
+            and matches(
+                self.headers.get("X-CSRF-Token", ""), self.session.csrf_token
+            )
+        ):
+            self.send_json(
+                HTTPStatus.FORBIDDEN,
+                {
+                    "code": "csrf",
+                    "error": "Не удалось проверить запрос. Обновите страницу.",
+                },
+            )
+            return False
+        return True
+
+    def auth_redirect(self, location, *cookies):
+        headers = [
+            ("Location", location),
+            *(("Set-Cookie", value) for value in cookies),
+        ]
+        self.send_body(
+            HTTPStatus.SEE_OTHER,
+            "text/plain; charset=utf-8",
+            b"",
+            headers=headers,
+        )
+
+    def auth_error(self, status, message, cookie=None):
+        body = (
+            '<!doctype html><html lang="ru"><meta charset="utf-8">'
+            f"<title>Вход в EngineerHelper</title><p>{message}</p>"
+            '<p><a href="/">Вернуться в EngineerHelper</a></p></html>'
+        ).encode()
+        headers = [("Set-Cookie", cookie)] if cookie else []
+        self.send_body(
+            status, "text/html; charset=utf-8", body, headers=headers
+        )
+
+    def start_login(self):
+        if self.auth.get_session(self.cookie_value(self.auth.session_cookie)):
+            self.auth_redirect("/")
+            return
+        try:
+            url, cookie = self.auth.begin_login(
+                self.cookie_value(self.auth.login_cookie)
+            )
+        except ProviderUnavailable:
+            self.auth_error(
+                HTTPStatus.BAD_GATEWAY, "Keycloak недоступен. Повторите вход."
+            )
+            return
+        self.auth_redirect(url, cookie)
+
+    def login_callback(self, query):
+        clear_login = None
+        try:
+            params = parse_qs(query, keep_blank_values=True, max_num_fields=16)
+            states = params.get("state", [])
+            if len(states) != 1 or self.auth.get_session(
+                self.cookie_value(self.auth.session_cookie)
+            ):
+                raise InvalidLogin
+            login = self.auth.consume_login(
+                self.cookie_value(self.auth.login_cookie), states[0]
+            )
+            clear_login = self.auth.cookie(self.auth.login_cookie, "", 0)
+            codes = params.get("code", [])
+            if (
+                "error" in params
+                or len(codes) != 1
+                or not codes[0]
+                or params.get("iss", [self.auth.settings.issuer])
+                != [self.auth.settings.issuer]
+            ):
+                raise InvalidLogin
+            identity, _ = self.auth.finish_login(login, codes[0])
+        except ValueError:
+            self.auth_error(
+                HTTPStatus.BAD_REQUEST,
+                "Вход не подтверждён. Начните вход заново.",
+                clear_login,
+            )
+        except ProviderUnavailable:
+            self.auth_error(
+                HTTPStatus.BAD_GATEWAY,
+                "Keycloak недоступен. Повторите вход.",
+                clear_login,
+            )
+        else:
+            session_cookie = self.auth.cookie(
+                self.auth.session_cookie,
+                identity,
+                self.auth.settings.session_seconds,
+            )
+            self.auth_redirect("/", clear_login, session_cookie)
+
+    def get_api(self, url):
         route = url.path
+        if route == "/api/session":
+            if self.server.works:
+                try:
+                    self.server.works.register(self.session.account)
+                except sqlite3.Error:
+                    self.send_json(
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": "Хранилище работ недоступно."},
+                    )
+                    return
+            self.send_json(
+                HTTPStatus.OK, self.auth.session_payload(self.session)
+            )
+            return
         if route == "/api/status":
             self.send_json(HTTPStatus.OK, self.server.configuration())
             return
@@ -266,6 +483,9 @@ class DrawingHandler(BaseHTTPRequestHandler):
         if route == "/api/plant-inventory":
             self.open_plant_inventory(parse_qs(url.query))
             return
+        self.send_error(HTTPStatus.NOT_FOUND)
+
+    def get_asset(self, route):
         asset = STATIC_ASSETS.get(route)
         if asset is None:
             self.send_error(HTTPStatus.NOT_FOUND)
@@ -278,9 +498,19 @@ class DrawingHandler(BaseHTTPRequestHandler):
             return
         self.send_body(HTTPStatus.OK, ASSET_TYPES[path.suffix], body)
 
-    def do_POST(self):
-        route = urlsplit(self.path).path
-        if route == "/api/checks":
+    def post_api(self, route):
+        if route == "/api/logout":
+            session = self.auth.remove_session(self.session_id)
+            if session is None:
+                self.session_required()
+                return
+            cookie = self.auth.cookie(self.auth.session_cookie, "", 0)
+            self.send_json(
+                HTTPStatus.OK,
+                {"logout_url": session.logout_url},
+                headers=[("Set-Cookie", cookie)],
+            )
+        elif route == "/api/checks":
             self.check_card()
         elif route == "/api/analyze":
             self.analyze_drawing()
@@ -299,7 +529,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
-    def read_card_payload(self):
+    def read_card_payload(self, limit=MAX_CARD_BYTES):
         if self.headers.get_content_type() != "application/json":
             self.send_json(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
@@ -311,7 +541,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
             not length.isascii()
             or not length.isdecimal()
             or len(length) > 10
-            or not 0 < int(length) <= MAX_CARD_BYTES
+            or not 0 < int(length) <= limit
         ):
             self.send_json(
                 HTTPStatus.BAD_REQUEST, {"error": "Неверный размер карточки."}
@@ -331,6 +561,301 @@ class DrawingHandler(BaseHTTPRequestHandler):
             )
             return None
         return payload
+
+    def work_route(self, url):
+        account, store = self.session.account, self.server.works
+        if store is None:
+            self.send_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"error": "Хранилище работ недоступно."},
+            )
+            return
+        route = url.path.removeprefix("/api/work")
+        try:
+            if route == "" and self.command == "GET":
+                status = parse_qs(url.query).get("status", [""])[0]
+                self.send_json(
+                    HTTPStatus.OK, {"works": store.list(account, status)}
+                )
+            elif route == "" and self.command == "POST":
+                self.create_work()
+            elif route == "/engineers" and self.command == "GET":
+                self.send_json(
+                    HTTPStatus.OK, {"engineers": store.engineers(account)}
+                )
+            else:
+                match = re.fullmatch(r"/([a-f0-9]{32})(?:/([a-z]+))?", route)
+                if not match:
+                    raise WorkError(
+                        HTTPStatus.NOT_FOUND, "Страница не найдена."
+                    )
+                work_id, action = match.groups()
+                if self.command in {"GET", "HEAD"}:
+                    self.read_work(work_id, action, url.query)
+                elif action in {
+                    "save",
+                    "assign",
+                    "submit",
+                    "return",
+                    "approve",
+                    "analyze",
+                    "geometry",
+                    "process",
+                }:
+                    payload = self.read_card_payload(
+                        SNAPSHOT_LIMIT + 1024
+                        if action == "save"
+                        else MAX_CARD_BYTES
+                    )
+                    if payload is None:
+                        return
+                    if action in {"analyze", "geometry", "process"}:
+                        result = self.analyze_work(work_id, action, payload)
+                    else:
+                        result = store.change(
+                            account, work_id, action, payload
+                        )
+                    self.send_json(HTTPStatus.OK, result)
+                else:
+                    raise WorkError(
+                        HTTPStatus.NOT_FOUND, "Действие не найдено."
+                    )
+        except WorkError as error:
+            self.send_json(error.status, {"error": str(error)})
+        except (ValueError, RecursionError, TimeoutError) as error:
+            self.send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"error": str(error) or "Проверьте данные работы."},
+            )
+        except AnalysisUnavailable as error:
+            self.send_json(
+                HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(error)}
+            )
+        except (OSError, sqlite3.Error) as error:
+            LOGGER.error("Work storage unavailable: %s", type(error).__name__)
+            self.send_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {
+                    "error": "Не удалось открыть хранилище или подготовить лист."
+                },
+            )
+        except (
+            ProcessUnavailable,
+            RuntimeError,
+            requests.RequestException,
+        ) as error:
+            LOGGER.error("Work analysis failed: %s", type(error).__name__)
+            self.send_json(
+                HTTPStatus.BAD_GATEWAY,
+                {"error": "Не удалось обработать лист. Повторите попытку."},
+            )
+
+    def read_work(self, work_id, action, query):
+        store, account = self.server.works, self.session.account
+        if action in {"source", "sheet"}:
+            row, body = store.file(account, work_id, sheet=action == "sheet")
+            self.send_body(
+                HTTPStatus.OK,
+                "image/png" if action == "sheet" else row["content_type"],
+                body,
+                filename=row["filename"] if action == "source" else None,
+            )
+        elif action is None:
+            values = parse_qs(query, keep_blank_values=True).get("version")
+            if values is not None and (
+                len(values) != 1
+                or not re.fullmatch(r"[1-9][0-9]{0,8}", values[0])
+            ):
+                raise ValueError("Укажите номер версии.")
+            version = int(values[0]) if values else None
+            self.send_json(HTTPStatus.OK, store.get(account, work_id, version))
+        else:
+            raise WorkError(HTTPStatus.NOT_FOUND, "Страница не найдена.")
+
+    def work_form(self):
+        content_type = self.headers.get("Content-Type", "")
+        if (
+            self.headers.get_content_type() != "multipart/form-data"
+            or "\r" in content_type
+            or "\n" in content_type
+        ):
+            raise WorkError(
+                HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                "Ожидается форма с исходным файлом.",
+            )
+        length = self.headers.get("Content-Length", "")
+        if (
+            not re.fullmatch(r"[0-9]{1,9}", length)
+            or not 0 < int(length) <= MAX_UPLOAD_BYTES + SNAPSHOT_LIMIT + 65536
+        ):
+            raise WorkError(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                "Размер исходного файла должен быть до 16 МБ.",
+            )
+        self.connection.settimeout(30)
+        body = self.rfile.read(int(length))
+        self.connection.settimeout(None)
+        if len(body) != int(length):
+            raise ValueError("Загрузка файла прервалась.")
+        form = BytesParser(policy=policy.default).parsebytes(
+            b"Content-Type: "
+            + content_type.encode("latin-1")
+            + b"\r\n\r\n"
+            + body
+        )
+        if not form.is_multipart() or form.defects:
+            raise ValueError("Проверьте форму загрузки.")
+        parts = {}
+        for part in form.iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            if (
+                name in parts
+                or name
+                not in {"file", "title", "page", "assignee", "snapshot"}
+                or part.is_multipart()
+            ):
+                raise ValueError("Проверьте поля загрузки.")
+            parts[name] = part
+        return parts
+
+    def create_work(self):
+        parts = self.work_form()
+        file = parts.pop("file", None)
+        if file is None:
+            raise ValueError("Загрузите исходный чертёж.")
+        content_type = file.get_content_type()
+        if content_type not in IMAGE_TYPES and content_type != PDF_TYPE:
+            raise WorkError(
+                HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                "Загрузите PDF, PNG или JPEG.",
+            )
+        original = file.get_payload(decode=True)
+        if not 0 < len(original) <= MAX_UPLOAD_BYTES:
+            raise WorkError(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                "Размер исходного файла должен быть до 16 МБ.",
+            )
+        filename = PureWindowsPath(file.get_filename() or "drawing").name
+        if (
+            not filename
+            or len(filename) > 255
+            or any(ord(char) < 32 for char in filename)
+        ):
+            raise ValueError("Проверьте имя исходного файла.")
+        fields = {
+            key: part.get_payload(decode=True).decode("utf-8")
+            for key, part in parts.items()
+        }
+        account = self.session.account
+        if fields.get("assignee") and "senior_engineer" not in account.roles:
+            raise forbidden()
+        page = fields.get("page", "1") if content_type == PDF_TYPE else "1"
+        if not re.fullmatch(r"[1-9][0-9]{0,3}", page):
+            raise ValueError("Укажите номер страницы PDF от 1 до 9999.")
+        page = int(page)
+        preview = self.server.preview(original, content_type, page)
+        sheet = base64.b64decode(preview.pop("image").partition(",")[2])
+        origin = {
+            "page": page,
+            "sha256": sha256(original).hexdigest(),
+            **preview.get("source", {}),
+        }
+        if "snapshot" in fields:
+            snapshot = json.loads(fields["snapshot"])
+            if not isinstance(snapshot, dict):
+                raise ValueError("Проверьте локальный черновик.")
+            saved_source = snapshot.get("source") or {}
+            if not isinstance(saved_source, dict) or any(
+                saved_source.get(key, origin[key]) != origin[key]
+                for key in ("page", "sha256")
+            ):
+                raise ValueError(
+                    "Выберите исходный файл и страницу этого черновика."
+                )
+        else:
+            snapshot = preview
+            if "card" not in snapshot:
+                snapshot.update(
+                    {
+                        "card": {
+                            "document_type": "part_drawing",
+                            "title": dict.fromkeys(TITLE_FIELDS),
+                            "stock": None,
+                            "dimensions": [],
+                            "requirements": [],
+                            "operations": [],
+                            "review": [],
+                        },
+                        "regions": {},
+                        "manual": True,
+                        "machine_hints": [],
+                        "stock_check": {"status": "not_applicable"},
+                    }
+                )
+        work = self.server.works.create(
+            account,
+            {
+                "title": fields.get("title", ""),
+                "assignee": fields.get("assignee"),
+                "page": page,
+                "filename": filename,
+                "content_type": content_type,
+                "size": preview["size"],
+                "source": origin,
+            },
+            snapshot,
+            original,
+            sheet,
+        )
+        self.send_json(HTTPStatus.CREATED, {"work": work})
+
+    def analyze_work(self, work_id, action, payload):
+        revision = payload.get("revision")
+        if type(revision) is not int:
+            raise ValueError("Укажите номер состояния карточки.")
+        work, original = self.server.works.file(
+            self.session.account, work_id, revision=revision
+        )
+        content_type, page = work["content_type"], work["page"]
+        if action in {"geometry", "process"} and content_type != PDF_TYPE:
+            raise ValueError("Для этой операции нужен исходный PDF.")
+        if (
+            action == "analyze"
+            and content_type != PDF_TYPE
+            and not self.server.configuration()["available"]
+        ):
+            raise AnalysisUnavailable(
+                "Настройте ключ Qwen и веса YOLO на сервере."
+            )
+        if not self.server.analysis_lock.acquire(blocking=False):
+            raise WorkError(
+                HTTPStatus.CONFLICT, "Сервер уже обрабатывает один лист."
+            )
+        try:
+            if action == "process":
+                return self.server.process_draft(original, page)
+            if action == "geometry":
+                regions = payload.get("regions")
+                if (
+                    not isinstance(regions, list)
+                    or not 1 <= len(regions) <= 6
+                    or not all(
+                        isinstance(item, str)
+                        and re.fullmatch(r"pdf[0-9]{1,13}", item)
+                        for item in regions
+                    )
+                ):
+                    raise ValueError(
+                        "Выберите от одной до шести областей PDF."
+                    )
+                return self.server.pdf_geometry(
+                    original, page, list(dict.fromkeys(regions))
+                )
+            result = self.server.analyze(original, content_type, page)
+            result.pop("image", None)
+            return result
+        finally:
+            self.server.analysis_lock.release()
 
     def open_plant_document(self, query):
         identity = query.get("id", [""])[0]
@@ -432,7 +957,10 @@ class DrawingHandler(BaseHTTPRequestHandler):
         try:
             if save_draft:
                 result = create_draft(
-                    dimension, self.server.catalog, payload.get("fields")
+                    dimension,
+                    self.server.catalog,
+                    payload.get("fields"),
+                    reviewer=self.session.account.payload(),
                 )
             else:
                 result = operation_resources(dimension, self.server.catalog)
@@ -624,12 +1152,33 @@ def main():
     parser.add_argument("--scene-weights", type=Path)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--tls-cert", type=Path)
+    parser.add_argument("--tls-key", type=Path)
+    parser.add_argument(
+        "--work-dir", type=Path, default=root / ".local" / "works"
+    )
     settings = parser.parse_args()
     if not (settings.client_dir / "index.html").is_file():
         parser.error(
             "Запустите из корня репозитория или укажите --client-dir."
         )
     try:
+        auth_settings = AuthSettings.from_environment(
+            settings.env_file or root / ".env", settings.port
+        )
+        origin = urlsplit(auth_settings.origin)
+        if (
+            origin.port or (443 if auth_settings.secure else 80)
+        ) != settings.port:
+            raise ValueError("Порт APP_ORIGIN должен совпадать с --port.")
+        tls = None
+        if auth_settings.secure:
+            if not (settings.tls_cert and settings.tls_key):
+                raise ValueError("Для HTTPS укажите --tls-cert и --tls-key.")
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(settings.tls_cert, settings.tls_key)
+        elif settings.tls_cert or settings.tls_key:
+            raise ValueError("Для сертификата TLS укажите HTTPS в APP_ORIGIN.")
         settings.plant_catalog = Catalog.from_paths(
             settings.machine_catalog, settings.tool_inventory
         )
@@ -639,14 +1188,20 @@ def main():
             )
         if settings.foundry_capability:
             settings.foundry = Foundry.load(settings.foundry_capability)
+        settings.work_store = WorkStore(settings.work_dir)
     except (OSError, TypeError, ValueError, sqlite3.Error) as error:
         parser.error(str(error))
     configure_runtime(root, settings.env_file)
-    with AnalysisServer(("127.0.0.1", settings.port), settings) as server:
-        print(
-            f"EngineerHelper · http://127.0.0.1:{server.server_port}",
-            flush=True,
-        )
+    with AnalysisServer(
+        ("127.0.0.1", settings.port),
+        settings,
+        authentication=Authentication(auth_settings),
+    ) as server:
+        if tls:
+            server.socket = tls.wrap_socket(
+                server.socket, server_side=True, do_handshake_on_connect=False
+            )
+        print(f"EngineerHelper · {auth_settings.origin}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

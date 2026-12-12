@@ -16,7 +16,6 @@ TEXT_FIELDS = (
     "hole",
     "setup",
     "resource_evidence",
-    "author",
     "note",
     "count",
     "preparation",
@@ -85,7 +84,6 @@ def required_checks(fields, count, machine, tool):
                 fields["resource_evidence"],
                 "Основание выбора станка и инструмента",
             ),
-            (fields["author"], "Имя или роль проверившего"),
         )
         if not value
     ]
@@ -94,8 +92,9 @@ def required_checks(fields, count, machine, tool):
     return missing
 
 
-def create_draft(dimension, catalog, values):
+def create_draft(dimension, catalog, values, *, reviewer):
     fields = draft_fields(values)
+    fields["author"] = reviewer["display_name"]
     resources = operation_resources(dimension, catalog)
     thread = resources["thread"]
     count = repetitions(thread["count"], fields["count"])
@@ -126,6 +125,7 @@ def create_draft(dimension, catalog, values):
     )
     return {
         "status": "confirmed" if confirmed else "draft",
+        **({"reviewer": reviewer} if confirmed else {}),
         "dimension": {
             key: resources[key] for key in ("raw", "feature", "region")
         },

@@ -3,10 +3,25 @@ import { readDraft, saveDraft } from "./draft.js";
 import { operationForm, operationSummary } from "./operation.js";
 import { plantLookup } from "./plant-resources.js";
 import { processPanel } from "./process-draft.js";
+import { historyPanel, queuePanel, workPanel } from "./work.js";
 
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 const ui = {
+  app: byId("drawing-app"),
+  loginPanel: byId("login-panel"),
+  loginStatus: byId("login-status"),
+  login: byId("login"),
+  accountControls: byId("account-controls"),
+  accountName: byId("account-name"),
+  logout: byId("logout"),
+  worksButton: byId("works-button"),
+  localButton: byId("local-button"),
+  worksPanel: byId("works-panel"),
+  drawingHeading: byId("drawing-heading"),
+  workControls: byId("work-controls"),
+  shareWork: byId("share-work"),
+  historyTab: byId("tab-history"),
   name: byId("drawing-name"),
   meta: byId("drawing-meta"),
   connection: byId("connection"),
@@ -63,6 +78,17 @@ let savingEdit = false;
 let pdfFile = null;
 let pdfReviewPending = false;
 let pendingSheet = null;
+let sourceFile = null;
+let workState = null;
+let workPending = false;
+let workFilter = "";
+let queueData = null;
+let workEngineers = [];
+let session = null;
+let checkingSession = false;
+let leavingSession = false;
+let sessionTimer;
+const authChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("engineer-helper-auth") : null;
 const plantRequests = new WeakSet();
 const processRequests = new WeakSet();
 const processErrors = new WeakMap();
@@ -93,13 +119,25 @@ function action(label, run, className = "button small") {
 }
 
 async function persistDraft() {
+  if (!session || !current) return false;
+  if (workState) {
+    workState.unsaved = true;
+    return changeWork("save", { snapshot: draftSnapshot() });
+  }
   try {
-    await saveDraft(current);
+    await saveDraft([session.issuer, session.sub], current);
     return true;
   } catch {
     reviewNotice("Браузер не сохранил черновик. Скачайте карточку во вкладке «Отчёт».");
     return false;
   }
+}
+
+async function readAccountDraft() {
+  const owner = session;
+  if (!owner) return;
+  const draft = await readDraft([owner.issuer, owner.sub]);
+  if (session === owner) return draft;
 }
 
 function setBusy(value) {
@@ -111,15 +149,365 @@ function setBusy(value) {
   ui.uploadButton.textContent = value ? "Идёт анализ…" : "Открыть чертёж";
 }
 
-async function json(url, options) {
-  const response = await fetch(url, options);
+class SignInRequired extends Error {}
+
+function showSignIn(message) {
+  ui.app.hidden = true;
+  ui.accountControls.hidden = true;
+  ui.loginPanel.hidden = false;
+  ui.loginStatus.textContent = message;
+  ui.login.hidden = false;
+}
+
+function leaveSession(destination = "./?session=expired") {
+  if (leavingSession) return;
+  leavingSession = true;
+  session = null;
+  clearTimeout(sessionTimer);
+  showSignIn("Войдите через Keycloak, чтобы продолжить.");
+  window.location.replace(destination);
+}
+
+async function json(url, options = {}) {
+  const active = session;
+  const headers = new Headers(options.headers);
+  if (options.method === "POST") {
+    if (!active) throw new SignInRequired("Войдите через Keycloak.");
+    headers.set("X-CSRF-Token", active.csrf_token);
+  }
+  const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
+  if (response.status === 401) {
+    if (active && active === session) leaveSession();
+    throw new SignInRequired("Войдите через Keycloak.");
+  }
   const type = response.headers.get("Content-Type") || "";
   if (!type.includes("application/json")) {
     throw new Error("Сервер анализа недоступен.");
   }
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || `Ошибка ${response.status}`);
+  if (response.status === 403 && result.code === "csrf" && active === session && active) {
+    leaveSession();
+  }
+  if (active && active !== session) throw new SignInRequired("Войдите через Keycloak.");
+  if (!response.ok) {
+    const error = new Error(result.error || `Ошибка ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
   return result;
+}
+
+async function refreshSession() {
+  if (checkingSession || leavingSession) return;
+  checkingSession = true;
+  try {
+    const verified = await json("./api/session");
+    if (leavingSession) return;
+    if (session && session.csrf_token !== verified.csrf_token) {
+      leaveSession();
+      return;
+    }
+    const firstCheck = !session;
+    session ||= verified;
+    clearTimeout(sessionTimer);
+    sessionTimer = setTimeout(leaveSession, verified.expires_in * 1000);
+    ui.accountName.textContent = session.display_name;
+    ui.accountName.title = session.display_name;
+    ui.accountControls.hidden = false;
+    ui.loginPanel.hidden = true;
+    ui.app.hidden = false;
+    if (!session.roles.length) {
+      ui.worksButton.hidden = true;
+      ui.drawingHeading.hidden = true;
+      notice("Для доступа нужна роль engineer или senior_engineer в Keycloak.", true);
+      return;
+    }
+    if (firstCheck) {
+      readAccountDraft().then((draft) => {
+        ui.resume.hidden = !draft || Boolean(current) || isBusy;
+      }).catch(() => {});
+      json("./api/status").then((status) => {
+        ui.connection.dataset.online = String(status.available);
+        ui.connection.textContent = status.available ? "Анализ доступен" : "Сервер без ключа или весов";
+      }).catch(() => {
+        ui.connection.textContent = "Сервер анализа недоступен";
+      });
+    }
+  } catch (error) {
+    if (leavingSession || (session && !ui.app.hidden)) return;
+    const expired = new URLSearchParams(location.search).get("session") === "expired";
+    showSignIn(error instanceof SignInRequired
+      ? expired ? "Сессия завершена. Войдите снова." : "Войдите, чтобы открыть чертёж."
+      : "Не удалось проверить сессию. Попробуйте войти снова.");
+  } finally {
+    checkingSession = false;
+  }
+}
+
+async function logout() {
+  if (!session || ui.logout.disabled) return;
+  ui.logout.disabled = true;
+  ui.app.inert = true;
+  try {
+    if (!workState) saveReportNote();
+    if (current && !workState) await persistDraft();
+    const { logout_url: logoutUrl } = await json("./api/logout", { method: "POST" });
+    authChannel?.postMessage("logout");
+    leaveSession(logoutUrl);
+  } catch (error) {
+    if (!leavingSession) notice(error.message, true);
+  } finally {
+    ui.app.inert = false;
+    ui.logout.disabled = false;
+  }
+}
+
+function canEdit() {
+  return !workState || (!workState.conflict && workState.viewed_version === workState.work.version
+    && workState.work.actions.includes("save"));
+}
+
+function draftSnapshot() {
+  const { image, filename, ...snapshot } = current;
+  return snapshot;
+}
+
+function workPost(path, fields) {
+  return json(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(fields) });
+}
+
+function sharedPath(action = "") {
+  return `/api/work/${workState.work.id}${action ? `/${action}` : ""}`;
+}
+
+function canLeaveDrawing() {
+  return !workPending && !savingEdit && !isBusy;
+}
+
+function clearDrawing() {
+  closeEditor(false);
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+  current = null;
+  previous = null;
+  pdfFile = null;
+  sourceFile = null;
+  pendingSheet = null;
+  selected = null;
+  ui.image.removeAttribute("src");
+  ui.workspace.hidden = true;
+  ui.pdfPageForm.hidden = true;
+  ui.workControls.hidden = true;
+  ui.workControls.replaceChildren();
+  ui.printReport.hidden = true;
+  ui.printReport.replaceChildren();
+  ui.historyTab.hidden = true;
+}
+
+function showLocal() {
+  if (!canLeaveDrawing() || !session?.roles.length) return;
+  clearDrawing();
+  workState = null;
+  queueData = null;
+  ui.worksPanel.hidden = true;
+  ui.worksPanel.replaceChildren();
+  ui.drawingHeading.hidden = false;
+  ui.localButton.hidden = true;
+  ui.uploadButton.hidden = false;
+  ui.shareWork.hidden = true;
+  ui.name.textContent = "Разбор чертежа";
+  ui.meta.textContent = "Загрузите PDF, PNG или JPEG до 16 МБ.";
+  ui.meta.hidden = false;
+  notice();
+  readAccountDraft().then((draft) => {
+    if (!workState && !queueData && !current && !isBusy) ui.resume.hidden = !draft;
+  }).catch(() => {});
+}
+
+async function showQueue(imported = null) {
+  if (!canLeaveDrawing() || !session?.roles.length) return;
+  clearDrawing();
+  workState = null;
+  ui.drawingHeading.hidden = true;
+  ui.localButton.hidden = false;
+  ui.worksPanel.hidden = false;
+  notice();
+  queueData = { imported, works: [], engineers: null, filter: workFilter, message: "Загружаю работы…", pending: true };
+  renderQueue();
+  const owner = session;
+  const load = queueData;
+  try {
+    const [results, roster] = await Promise.all([
+      json(`/api/work?${new URLSearchParams({ status: workFilter })}`),
+      owner.roles.includes("senior_engineer") ? json("/api/work/engineers") : Promise.resolve(null),
+    ]);
+    if (load !== queueData || owner !== session) return;
+    workEngineers = roster?.engineers || [];
+    Object.assign(load, { works: results.works, engineers: roster?.engineers,
+      message: roster && !workEngineers.length ? "Инженер появится в списке после первого входа." : "", pending: false });
+  } catch (error) {
+    if (load !== queueData || owner !== session) return;
+    Object.assign(load, { message: error.message, pending: false });
+  }
+  renderQueue();
+}
+
+function renderQueue() {
+  ui.worksPanel.replaceChildren(queuePanel(queueData, {
+    filter: (status) => { workFilter = status; showQueue(queueData.imported); },
+    open: openWork,
+    create: createWork,
+  }));
+}
+
+async function createWork(data) {
+  if (workPending || !queueData || !session) return;
+  const imported = queueData.imported;
+  const chosen = data.get("file");
+  const file = chosen?.size ? chosen : imported?.file;
+  const type = file && uploadType(file);
+  if (!file || !type || file.size > 16 * 1024 * 1024) {
+    notice("Выберите PDF, PNG или JPEG размером до 16 МБ.", true);
+    return;
+  }
+  data.set("file", file.type === type ? file : file.slice(0, file.size, type), file.name);
+  if (imported) data.set("snapshot", JSON.stringify(imported.snapshot));
+  workPending = true;
+  ui.worksPanel.inert = true;
+  notice();
+  let created;
+  try {
+    ({ work: created } = await json("/api/work", { method: "POST", body: data }));
+  } catch (error) {
+    notice(error.message, true);
+  } finally {
+    workPending = false;
+    ui.worksPanel.inert = false;
+  }
+  if (created) await openWork(created.id);
+}
+
+async function openWork(id, version, region) {
+  if (!canLeaveDrawing() || !session) return;
+  workPending = true;
+  ui.worksPanel.inert = true;
+  ui.workspace.inert = true;
+  ui.workControls.inert = true;
+  const previousTab = workState ? activeTab : "dimensions";
+  try {
+    const state = await json(`/api/work/${id}${version ? `?version=${version}` : ""}`);
+    clearDrawing();
+    queueData = null;
+    workState = state;
+    const { snapshot, work } = state;
+    ui.worksPanel.hidden = true;
+    ui.worksPanel.replaceChildren();
+    ui.drawingHeading.hidden = false;
+    ui.uploadButton.hidden = true;
+    ui.resume.hidden = true;
+    ui.shareWork.hidden = true;
+    ui.localButton.hidden = false;
+    ui.historyTab.hidden = false;
+    notice();
+    show(snapshot, work.filename);
+    if (previousTab !== "dimensions") setTab(previousTab);
+    if (region) selectRegion(region);
+  } catch (error) {
+    notice(error.message, true);
+  } finally {
+    workPending = false;
+    ui.worksPanel.inert = false;
+    ui.workspace.inert = false;
+    ui.workControls.inert = false;
+    renderWork();
+  }
+}
+
+function showWorkReference(reference) {
+  if (reference.version === workState.viewed_version) selectRegion(reference.region);
+  else openWork(workState.work.id, reference.version, reference.region);
+}
+
+function renderWork() {
+  if (!workState) return;
+  const lastComment = ui.workControls.querySelector('textarea[name="comment"]')?.value;
+  const returnOpen = ui.workControls.querySelector(".work-return")?.open;
+  const card = current?.card;
+  const canAnalyze = canEdit() && workState.work.version === 1 && current?.manual
+    && !card.dimensions.length && !card.requirements.length;
+  ui.workControls.hidden = false;
+  const selectedBox = current?.regions[selected]?.box || current?.process_draft?.evidence?.[selected]?.box;
+  ui.workControls.replaceChildren(workPanel(workState, {
+    engineers: workEngineers, pending: workPending,
+    selected: selectedBox ? selected : null, canAnalyze,
+  }, {
+    latest: () => openWork(workState.work.id),
+    change: changeWork,
+    reference: showWorkReference,
+    analyze: analyzeSharedWork,
+    save: persistDraft,
+  }));
+  const returnForm = ui.workControls.querySelector(".work-return");
+  if (returnForm && returnOpen) {
+    returnForm.open = true;
+    returnForm.querySelector("textarea").value = lastComment || "";
+  }
+}
+
+async function changeWork(action, fields = {}) {
+  if (!workState || workPending || workState.conflict || !session) return false;
+  if (action !== "save" && workState.unsaved) return false;
+  const savedContent = action === "save" ? JSON.stringify(fields.snapshot) : "";
+  workPending = true;
+  ui.workspace.inert = true;
+  ui.workControls.inert = true;
+  try {
+    const data = await workPost(sharedPath(action), { ...fields, revision: workState.work.revision });
+    Object.assign(workState, data, { viewed_version: data.work.version });
+    if (action === "save") workState.unsaved = savedContent !== JSON.stringify(draftSnapshot());
+    if (action !== "save") closeEditor(false);
+    if (current) renderCardHeader();
+    if (action !== "save" || activeTab === "history") renderDetails();
+    notice(action === "save" ? `Сохранена версия ${data.work.version}.` : "Работа обновлена.");
+    return true;
+  } catch (error) {
+    if (error.status === 409 || error.status === 403) {
+      workState.conflict = true;
+      closeEditor(false);
+      renderCardHeader();
+      renderDetails();
+    }
+    notice(error.message, true);
+    return false;
+  } finally {
+    workPending = false;
+    ui.workspace.inert = false;
+    ui.workControls.inert = false;
+    renderWork();
+  }
+}
+
+async function analyzeSharedWork() {
+  if (!canEdit() || workPending) return;
+  const state = workState;
+  workPending = true;
+  ui.workspace.inert = true;
+  renderWork();
+  notice("Сервер обрабатывает лист…");
+  let recognized;
+  try {
+    recognized = await workPost(sharedPath("analyze"), { revision: state.work.revision });
+  } catch (error) {
+    notice(error.message, true);
+  } finally {
+    workPending = false;
+    ui.workspace.inert = false;
+    renderWork();
+  }
+  if (recognized && state === workState) {
+    show({ ...current, ...recognized, manual: false }, state.work.filename);
+    await persistDraft();
+  }
 }
 
 function stockLabel(stock) {
@@ -139,6 +527,7 @@ function showPreview(file, isPdf) {
   closeEditor(false);
   reviewNotice();
   ui.resume.hidden = true;
+  ui.shareWork.hidden = true;
   ui.printReport.hidden = true;
   selected = null;
   ui.image.hidden = isPdf;
@@ -198,7 +587,10 @@ function renderCardHeader() {
       : current.manual ? "Карточка заполнена вручную" : "")]
     .filter(Boolean).join(" · ");
   ui.meta.hidden = false;
-  ui.attachPdf.hidden = !current.pdf_text || Boolean(pdfFile);
+  ui.attachPdf.hidden = Boolean(workState) || !current.pdf_text || Boolean(pdfFile);
+  ui.shareWork.hidden = Boolean(workState);
+  ui.undo.hidden = !canEdit();
+  byId("edit-stamp").hidden = !canEdit();
   ui.undo.disabled = !previous;
   renderStamp();
   renderCheck();
@@ -352,7 +744,8 @@ function resourceLookup(container, item, index) {
 function editableGroup(section) {
   const [title, , addLabel] = RECORD_GROUPS[section];
   const header = node("div", "group-header");
-  header.append(node("h3", "group-title", title), action(addLabel, (event) => openEditor(section, null, event.currentTarget)));
+  header.append(node("h3", "group-title", title));
+  if (canEdit()) header.append(action(addLabel, (event) => openEditor(section, null, event.currentTarget)));
   ui.details.append(header);
   for (const [index, item] of (current.card[section] || []).entries()) {
     const wrapper = node("div", "editable-record");
@@ -372,20 +765,21 @@ function editableGroup(section) {
     const button = action("Править", (event) => openEditor(section, index, event.currentTarget), "record-edit");
     button.setAttribute("aria-label", `Править ${item.raw}`);
     const buttons = node("div", "record-actions");
-    buttons.append(button);
-    if (item.source === "pdf_text" && current.pdf_text && pdfFile) {
+    if (canEdit()) buttons.append(button);
+    if (canEdit() && item.source === "pdf_text" && current.pdf_text && (pdfFile || workState)) {
       const review = action("Сверить Qwen", () => verifyPdfDimensions([item.region]), "record-edit");
       review.setAttribute("aria-label", `Сверить Qwen ${item.raw}`);
       review.disabled = pdfReviewPending;
       buttons.append(review);
     }
-    wrapper.append(record, buttons);
+    wrapper.append(record);
+    if (buttons.childElementCount) wrapper.append(buttons);
     ui.details.append(wrapper);
   }
 }
 
 async function verifyPdfDimensions(regions) {
-  if (!pdfFile || !current?.pdf_text || pdfReviewPending || savingEdit) return;
+  if (!canEdit() || (!pdfFile && !workState) || !current?.pdf_text || pdfReviewPending || savingEdit) return;
   const drawing = current;
   const query = new URLSearchParams({ page: drawing.source.page });
   for (const region of regions) query.append("region", region);
@@ -394,7 +788,7 @@ async function verifyPdfDimensions(regions) {
   reviewNotice("Qwen проверяет привязку по выноскам…");
   renderDetails();
   try {
-    const response = await json(`./api/pdf-geometry?${query}`, {
+    const response = workState ? await workPost(sharedPath("geometry"), { regions, revision: workState.work.revision }) : await json(`./api/pdf-geometry?${query}`, {
       method: "POST", headers: { "Content-Type": "application/pdf" }, body: pdfFile,
     });
     if (current !== drawing || response.source.sha256 !== drawing.source.sha256
@@ -431,6 +825,7 @@ async function attachPdf(file) {
       return;
     }
     pdfFile = file;
+    sourceFile = file;
     ui.pdfPage.value = drawing.source.page;
     ui.pdfPageForm.hidden = false;
     renderCardHeader();
@@ -480,14 +875,14 @@ async function findPlantResources(drawing, panel, question, useQwen) {
 }
 
 async function buildProcess(drawing) {
-  if (!pdfFile || processRequests.has(drawing) || drawing !== current) return;
+  if (!canEdit() || (!pdfFile && !workState) || processRequests.has(drawing) || drawing !== current) return;
   const { page, sha256 } = drawing.source;
   processRequests.add(drawing);
   processErrors.delete(drawing);
   renderDetails();
   try {
     const query = new URLSearchParams({ page });
-    const result = await json(`./api/process-draft?${query}`, {
+    const result = workState ? await workPost(sharedPath("process"), { revision: workState.work.revision }) : await json(`./api/process-draft?${query}`, {
       method: "POST",
       headers: { "Content-Type": "application/pdf" },
       body: pdfFile,
@@ -511,7 +906,8 @@ async function buildProcess(drawing) {
 function renderProcess(drawing) {
   const hasText = Boolean(drawing.pdf_text && drawing.source?.format === "pdf");
   return processPanel(drawing.process_draft, drawing.process_review || {}, {
-    available: hasText && Boolean(pdfFile),
+    available: hasText && Boolean(pdfFile || workState),
+    readOnly: !canEdit(),
     pending: processRequests.has(drawing),
     error: processErrors.get(drawing),
     stale: Boolean(drawing.process_stale),
@@ -520,7 +916,7 @@ function renderProcess(drawing) {
     start: () => buildProcess(drawing),
     openEvidence: selectRegion,
     check: (number, checked) => {
-      if (current !== drawing || drawing.process_stale) return;
+      if (!canEdit() || current !== drawing || drawing.process_stale) return;
       drawing.process_review = { ...drawing.process_review, [number]: checked };
       persistDraft();
     },
@@ -541,7 +937,7 @@ function renderDetails() {
       group("Параметры венца", Object.entries(gear.fields).map(([key, raw]) => row(raw, GEAR_FIELDS[key] || key, gear.region)));
       if (gear.source === "engineer") ui.details.append(manualLabel());
     }
-    ui.details.append(gearAction);
+    if (canEdit()) ui.details.append(gearAction);
   } else if (activeTab === "requirements") {
     editableGroup("requirements");
     editableGroup("roughness");
@@ -550,7 +946,7 @@ function renderDetails() {
   } else if (activeTab === "equipment") {
     const drawing = current;
     const panel = plantLookup(drawing.plant_lookup, drawing.plant_lookup_stale, plantRequests.has(drawing),
-      (question, useQwen) => findPlantResources(drawing, panel, question, useQwen));
+      (question, useQwen) => findPlantResources(drawing, panel, question, useQwen), !canEdit());
     ui.details.append(panel);
     if (current.operation) {
       ui.details.append(operationSummary(current.operation, current.operation_stale, selectRegion));
@@ -565,12 +961,16 @@ function renderDetails() {
       for (const [index, item] of threaded) {
         const container = node("section", "resource-lookup");
         container.append(row(item.raw, item.feature, item.region));
-        resourceLookup(container, item, index);
+        if (canEdit()) resourceLookup(container, item, index);
         ui.details.append(container);
       }
     }
   } else if (activeTab === "process") {
     ui.details.append(renderProcess(current));
+  } else if (activeTab === "history" && workState) {
+    ui.details.append(historyPanel(workState.history, {
+      version: (version) => openWork(workState.work.id, version), reference: showWorkReference,
+    }));
   } else {
     renderReportControls();
   }
@@ -578,7 +978,7 @@ function renderDetails() {
 }
 
 function setTab(tab, focus = false) {
-  if (activeTab === "report") saveReportNote();
+  if (activeTab === "report" && !workState) saveReportNote();
   activeTab = tab;
   for (const button of tabs) {
     const active = button.dataset.tab === tab;
@@ -593,6 +993,7 @@ function setTab(tab, focus = false) {
 }
 
 function openEditor(section, index, trigger) {
+  if (!canEdit()) return;
   if (!current) return;
   if (edit) {
     ui.editorTitle.focus();
@@ -680,7 +1081,7 @@ function markLocation(event) {
 }
 
 async function saveEdit(remove = false) {
-  if (!edit || savingEdit) return;
+  if (!edit || savingEdit || !canEdit()) return;
   const fields = [...new FormData(ui.editor)];
   const values = remove ? null : Object.fromEntries(fields.map(([key, value]) => [key, value.trim()]));
   if (!remove && [...ui.editorFields.querySelectorAll("[required]")].some((input) => !values[input.name])) {
@@ -742,7 +1143,7 @@ async function saveEdit(remove = false) {
 }
 
 async function undoEdit() {
-  if (!previous || savingEdit) return;
+  if (!previous || savingEdit || !canEdit()) return;
   closeEditor(false);
   current = {
     ...current, ...previous, operation_stale: Boolean(current.operation),
@@ -764,20 +1165,22 @@ function renderReportControls() {
   const checkedLabel = node("label", "check-label", "Сверено с чертежом");
   const checked = node("input");
   checked.type = "checkbox";
+  checked.disabled = !canEdit();
   checked.checked = current.review_state.checked;
   checkedLabel.prepend(checked);
   const noteLabel = node("label", "editor-field", "Комментарий инженера к отчёту");
   const note = node("textarea");
   note.id = "report-note";
+  note.readOnly = !canEdit();
   note.value = current.review_state.note;
   note.maxLength = 6000;
   noteLabel.append(note);
   const reportActions = node("div", "actions");
-  reportActions.append(
-    action("Сохранить комментарий", async () => {
-      saveReportNote();
+  if (canEdit()) reportActions.append(action("Сохранить комментарий", async () => {
+      saveReportNote(false);
       if (await persistDraft()) reviewNotice("Комментарий сохранён.");
-    }, "button"),
+    }, "button"));
+  reportActions.append(
     action("Печать / PDF", () => window.print(), "button primary"),
     action("Скачать JSON", download, "button"),
   );
@@ -785,21 +1188,21 @@ function renderReportControls() {
     current.review_state.checked = checked.checked;
     persistDraft();
   });
-  note.addEventListener("blur", saveReportNote);
+  note.addEventListener("blur", () => { if (!workState) saveReportNote(); });
   report.append(checkedLabel, noteLabel, reportActions);
   ui.details.append(report);
 }
 
-function saveReportNote() {
+function saveReportNote(persist = true) {
   const note = byId("report-note");
-  if (!current || !note || current.review_state.note === note.value.trim()) return;
+  if (!canEdit() || !current || !note || current.review_state.note === note.value.trim()) return;
   current.review_state.note = note.value.trim();
-  persistDraft();
+  if (persist) persistDraft();
 }
 
 function buildPrintReport() {
   if (!current) return;
-  saveReportNote();
+  saveReportNote(!workState);
   const { card, review_state: review, filename, image, stock_check: check, machine_hints: machines } = current;
   const page = ui.printReport;
   page.replaceChildren(
@@ -842,10 +1245,11 @@ function printSection(page, title, lines) {
 
 function selectRegion(region, scroll = true) {
   selected = region;
+  if (workState && !ui.workControls.hidden) renderWork();
   for (const entry of ui.details.querySelectorAll("[data-region]")) {
     entry.setAttribute("aria-pressed", String(entry.dataset.region === region));
   }
-  const processEvidence = current?.process_draft?.evidence[region];
+  const processEvidence = current?.process_draft?.evidence?.[region];
   const selectedBox = processEvidence?.box || current?.regions[region]?.box;
   if (!selectedBox) {
     ui.selection.hidden = true;
@@ -896,7 +1300,7 @@ function uploadType(file) {
 }
 
 async function upload(file, page = 1) {
-  if (!file || isBusy || savingEdit) return;
+  if (!file || isBusy || savingEdit || workState || queueData) return;
   const contentType = uploadType(file);
   if (!["application/pdf", "image/png", "image/jpeg"].includes(contentType)) {
     notice("Поддерживаются PDF, PNG и JPEG.", true);
@@ -910,6 +1314,7 @@ async function upload(file, page = 1) {
   const suffix = isPdf ? `?page=${page}` : "";
   const request = { method: "POST", headers: { "Content-Type": contentType }, body: file };
   pendingSheet = { file, page, suffix, request, preview: null };
+  sourceFile = file;
   pdfFile = isPdf ? file : null;
   ui.pdfPage.value = page;
   ui.pdfPageForm.hidden = !isPdf;
@@ -942,7 +1347,7 @@ async function upload(file, page = 1) {
     ui.cardStatus.dataset.error = "true";
     ui.fallbackActions.hidden = false;
     ui.manualCard.hidden = isPdf && !pendingSheet.preview;
-    readDraft().then((draft) => {
+    readAccountDraft().then((draft) => {
       if (draft && !current && !isBusy) ui.resume.hidden = false;
     }).catch(() => {});
   } finally {
@@ -977,7 +1382,7 @@ async function openManualCard() {
 
 function download() {
   if (!current) return;
-  saveReportNote();
+  saveReportNote(!workState);
   const { image, ...payload } = current;
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -988,14 +1393,16 @@ function download() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-for (const [index, button] of tabs.entries()) {
+for (const button of tabs) {
   button.addEventListener("click", () => setTab(button.dataset.tab));
   button.addEventListener("keydown", (event) => {
     const directions = { ArrowLeft: -1, ArrowRight: 1 };
     if (!(event.key in directions)) return;
     event.preventDefault();
-    const next = (index + directions[event.key] + tabs.length) % tabs.length;
-    setTab(tabs[next].dataset.tab, true);
+    const visibleTabs = tabs.filter((tab) => !tab.hidden);
+    const index = visibleTabs.indexOf(button);
+    const next = (index + directions[event.key] + visibleTabs.length) % visibleTabs.length;
+    setTab(visibleTabs[next].dataset.tab, true);
   });
 }
 ui.uploadButton.addEventListener("click", () => ui.upload.click());
@@ -1033,10 +1440,11 @@ ui.image.addEventListener("click", markLocation);
 ui.editorDelete.addEventListener("click", () => saveEdit(true));
 ui.resume.addEventListener("click", async () => {
   try {
-    const draft = await readDraft();
-    if (draft && !isBusy && !current) {
+    const draft = await readAccountDraft();
+    if (draft && !isBusy && !current && !workState && !queueData) {
       pendingSheet = null;
       pdfFile = null;
+      sourceFile = null;
       ui.pdfPageForm.hidden = true;
       show(draft, draft.filename);
     }
@@ -1044,14 +1452,32 @@ ui.resume.addEventListener("click", async () => {
     notice("Браузер не открыл сохранённый черновик.", true);
   }
 });
-window.addEventListener("beforeprint", buildPrintReport);
-readDraft().then((draft) => {
-  ui.resume.hidden = !draft || Boolean(current) || isBusy;
-}).catch(() => {});
-setZoom(100);
-json("./api/status").then((status) => {
-  ui.connection.dataset.online = String(status.available);
-  ui.connection.textContent = status.available ? "Анализ доступен" : "Сервер без ключа или весов";
-}).catch(() => {
-  ui.connection.textContent = "Сервер анализа недоступен";
+ui.worksButton.addEventListener("click", () => showQueue());
+ui.localButton.addEventListener("click", showLocal);
+ui.shareWork.addEventListener("click", () => {
+  if (!current || workState) return;
+  saveReportNote();
+  showQueue({ title: current.card.title.name?.raw || current.filename,
+    page: current.source?.page || 1, file: sourceFile, snapshot: draftSnapshot() });
 });
+window.addEventListener("beforeprint", buildPrintReport);
+ui.logout.addEventListener("click", logout);
+authChannel?.addEventListener("message", (event) => {
+  if (event.data === "logout" && session) leaveSession();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") refreshSession();
+});
+window.addEventListener("pagehide", (event) => {
+  if (!event.persisted) return;
+  ui.app.hidden = true;
+  ui.accountControls.hidden = true;
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    if (leavingSession) window.location.replace("./");
+    else refreshSession();
+  }
+});
+setZoom(100);
+refreshSession();

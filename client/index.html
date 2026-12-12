@@ -13,22 +13,40 @@
       <a class="brand" href="./" aria-label="EngineerHelper, главная">
         <span class="brand-mark" aria-hidden="true">EH</span> EngineerHelper
       </a>
-      <span class="connection" id="connection">Подключение к серверу…</span>
+      <div class="account-controls" id="account-controls" hidden>
+        <span class="account-name" id="account-name"></span>
+        <button type="button" class="button small" id="works-button">Работы</button>
+        <button type="button" class="button small" id="local-button" hidden>Локальный черновик</button>
+        <button type="button" class="button small" id="logout">Выйти</button>
+      </div>
     </div>
   </header>
 
-  <main>
+  <main id="login-panel">
     <div class="heading">
+      <div>
+        <h1>Разбор чертежа</h1>
+        <p id="login-status" role="status">Проверяю сессию…</p>
+      </div>
+      <a class="button primary login-link" id="login" href="./auth/login" hidden>Войти через Keycloak</a>
+    </div>
+  </main>
+  <main id="drawing-app" hidden>
+    <div id="works-panel" hidden></div>
+    <div class="heading" id="drawing-heading">
       <div>
         <h1 id="drawing-name">Разбор чертежа</h1>
         <p id="drawing-meta">Загрузите PDF, PNG или JPEG до 16 МБ.</p>
+        <span class="connection" id="connection">Подключение к серверу…</span>
       </div>
       <div class="actions">
         <button id="resume" type="button" class="button" hidden>Открыть черновик</button>
         <button id="upload-button" type="button" class="button primary">Открыть чертёж</button>
+        <button id="share-work" type="button" class="button" hidden>Перенести в «Работы»</button>
         <input id="upload" type="file" accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg" hidden>
       </div>
     </div>
+    <section id="work-controls" hidden aria-label="Действия с работой"></section>
     <p id="notice" class="notice" role="status" hidden></p>
     <form id="pdf-page-form" class="pdf-page-form" hidden>
       <label for="pdf-page">Страница PDF</label>
@@ -80,6 +98,7 @@
           <button type="button" id="tab-requirements" role="tab" aria-selected="false" aria-controls="details" data-tab="requirements" tabindex="-1">Требования</button>
           <button type="button" id="tab-equipment" role="tab" aria-selected="false" aria-controls="details" data-tab="equipment" tabindex="-1">Станки</button>
           <button type="button" id="tab-process" role="tab" aria-selected="false" aria-controls="details" data-tab="process" tabindex="-1">Техпроцесс</button>
+          <button type="button" id="tab-history" role="tab" aria-selected="false" aria-controls="details" data-tab="history" tabindex="-1" hidden>История</button>
           <button type="button" id="tab-report" role="tab" aria-selected="false" aria-controls="details" data-tab="report" tabindex="-1">Отчёт</button>
         </div>
         <p id="review-notice" class="review-notice" role="status" hidden></p>

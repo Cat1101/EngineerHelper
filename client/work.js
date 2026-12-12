@@ -1,0 +1,190 @@
+export const statusLabels = {
+  draft: "Черновик", in_review: "На проверке", changes_requested: "На доработке", approved: "Утверждено",
+};
+
+const nextSteps = {
+  draft: "Подготовить карточку", in_review: "Решение старшего инженера",
+  changes_requested: "Исправить по замечаниям", approved: "Работа завершена",
+};
+
+const eventLabels = {
+  create: "Создание", assign: "Назначение", save: "Сохранение версии",
+  submit: "Отправка на проверку", return: "Возврат на доработку", approve: "Утверждение",
+};
+
+function node(tag, text = "", className = "") {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  element.className = className;
+  return element;
+}
+
+function button(text, click, className = "button small") {
+  const element = node("button", text, className);
+  element.type = "button";
+  element.addEventListener("click", click);
+  return element;
+}
+
+function field(label, control) {
+  const element = node("label", label, "editor-field");
+  element.append(control);
+  return element;
+}
+
+function engineerSelect(engineers, current = "", optional = false) {
+  const select = node("select");
+  select.name = "assignee";
+  select.required = !optional;
+  const empty = node("option", optional ? "Без исполнителя" : "Выберите инженера");
+  empty.value = "";
+  select.append(empty);
+  for (const engineer of engineers) {
+    const option = node("option", engineer.name);
+    option.value = engineer.id;
+    select.append(option);
+  }
+  select.value = current;
+  return select;
+}
+
+function submitForm(form, label, run, pending) {
+  const submit = node("button", label, "button primary small");
+  submit.type = "submit";
+  form.append(submit);
+  if (pending) for (const control of form.elements) control.disabled = true;
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    run(new FormData(form));
+  });
+}
+
+export function queuePanel({ works, engineers, filter, imported, message, pending }, controls) {
+  const panel = node("section", "", "work-queue");
+  const heading = node("div", "", "heading");
+  const name = node("div");
+  name.append(node("h1", "Работы"));
+  const select = node("select");
+  for (const [value, label] of [["", "Все статусы"], ...Object.entries(statusLabels)]) {
+    const option = node("option", label);
+    option.value = value;
+    select.append(option);
+  }
+  select.value = filter;
+  select.addEventListener("change", () => controls.filter(select.value));
+  heading.append(name, field("Статус", select));
+  panel.append(heading);
+  if (message) {
+    const status = node("p", message, "notice");
+    status.setAttribute("role", "status");
+    panel.append(status);
+  }
+
+  const form = node("form", "", "work-form panel");
+  const title = node("input");
+  title.name = "title";
+  title.required = true;
+  title.maxLength = 200;
+  title.value = imported?.title || "";
+  const file = node("input");
+  file.type = "file";
+  file.name = "file";
+  file.accept = ".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg";
+  file.required = !imported?.file;
+  const page = node("input");
+  page.name = "page";
+  page.type = "number";
+  page.min = "1";
+  page.max = "9999";
+  page.required = true;
+  page.value = imported?.page || 1;
+  page.readOnly = Boolean(imported);
+  form.append(field("Название", title), field(imported?.file ? `Исходный файл · ${imported.file.name}` : "Исходный файл", file),
+    field("Страница PDF", page));
+  if (engineers) form.append(field("Исполнитель", engineerSelect(engineers, "", true)));
+  submitForm(form, imported ? "Создать из локального черновика" : "Создать работу", controls.create, pending);
+  panel.append(form);
+
+  const list = node("ul", "", "work-list");
+  for (const work of works) {
+    const entry = node("li", "", "panel work-row");
+    const text = node("div");
+    text.append(node("strong", work.title), node("p", `${work.assignee_name || "Без исполнителя"} · ${nextSteps[work.status]}`, "operation-message"));
+    entry.append(text, node("span", statusLabels[work.status], "work-status"),
+      button("Открыть", () => controls.open(work.id)));
+    list.append(entry);
+  }
+  panel.append(list);
+  if (!works.length && !pending) panel.append(node("p", "В списке пока нет работ.", "empty"));
+  return panel;
+}
+
+export function workPanel(state, { engineers, pending, selected, canAnalyze }, controls) {
+  const { work, viewed_version: viewed, history, conflict, unsaved } = state;
+  const panel = node("section", "", "panel work-toolbar");
+  const header = node("div", "", "work-title");
+  header.append(node("strong", work.title), node("span", statusLabels[work.status], "work-status"),
+    node("span", `Исполнитель · ${work.assignee_name || "Без исполнителя"}`, "operation-message"),
+    node("span", `Версия ${viewed}${work.approved_version ? ` · утверждена версия ${work.approved_version}` : ""}`, "operation-message"));
+  const source = node("a", "Скачать исходный чертёж", "button small login-link");
+  source.href = `/api/work/${work.id}/source`;
+  header.append(source);
+  panel.append(header);
+
+  const returnNote = history.find((event) => event.action === "return");
+  if (returnNote && work.status === "changes_requested") {
+    const note = node("p", returnNote.comment, "notice work-note");
+    if (returnNote.reference) note.append(" ", button("Открыть выноску", () => controls.reference(returnNote.reference)));
+    panel.append(note);
+  }
+  const actions = node("div", "", "actions");
+  if (viewed !== work.version || conflict) actions.append(button("Открыть актуальное состояние", controls.latest));
+  if (viewed === work.version && !conflict && unsaved && work.actions.includes("save")) {
+    actions.append(button("Сохранить версию", controls.save, "button primary small"));
+  }
+  if (viewed === work.version && !conflict && !unsaved) {
+    if (canAnalyze) actions.append(button("Распознать лист", controls.analyze));
+    if (work.actions.includes("submit")) actions.append(button("Отправить на проверку", () => controls.change("submit"), "button primary small"));
+    if (work.actions.includes("approve")) actions.append(button("Утвердить версию", () => controls.change("approve"), "button primary small"));
+    if (work.actions.includes("assign") && engineers?.length) {
+      const form = node("form", "", "work-inline-form");
+      form.append(field("Назначить исполнителя", engineerSelect(engineers, work.assignee || "")));
+      submitForm(form, "Назначить", (data) => controls.change("assign", { assignee: data.get("assignee") }), pending);
+      actions.append(form);
+    }
+    if (work.actions.includes("return")) {
+      const details = node("details", "", "work-return");
+      details.append(node("summary", "Вернуть на доработку"));
+      const form = node("form", "", "work-inline-form");
+      const comment = node("textarea");
+      comment.name = "comment";
+      comment.required = true;
+      comment.maxLength = 2000;
+      form.append(field("Замечание", comment));
+      if (selected) form.append(node("p", "К замечанию будет прикреплена выбранная выноска.", "operation-message"));
+      submitForm(form, "Вернуть", (data) => controls.change("return", { comment: data.get("comment"), region: selected }), pending);
+      details.append(form);
+      actions.append(details);
+    }
+  }
+  for (const control of actions.querySelectorAll("button")) control.disabled = pending;
+  panel.append(actions);
+  return panel;
+}
+
+export function historyPanel(history, controls) {
+  const list = node("ol", "", "work-history");
+  const format = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
+  for (const event of history) {
+    const entry = node("li", "", "panel work-history-entry");
+    entry.append(node("strong", eventLabels[event.action]),
+      node("p", [event.actor.display_name, format.format(new Date(event.at)), event.assignee_name].filter(Boolean).join(" · "), "operation-message"));
+    if (event.comment) entry.append(node("p", event.comment, "work-note"));
+    const actions = node("div", "", "actions");
+    actions.append(button(`Открыть версию ${event.version}`, () => controls.version(event.version)));
+    if (event.reference) actions.append(button("Открыть выноску", () => controls.reference(event.reference)));
+    entry.append(actions);
+    list.append(entry);
+  }
+  return list;
+}

@@ -8,15 +8,14 @@ from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
-
-from PIL import Image
+from urllib.request import Request
 
 from engineer_helper.casting import Foundry
 from engineer_helper.plant_catalog import Catalog, tap_record
 from engineer_helper.rules import round_stock_check
 from engineer_helper.server import AnalysisServer, save_upload
-
+from http_session import authenticate_test_server
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -58,6 +57,7 @@ class LocalApiTest(unittest.TestCase):
             scene_weights=None,
         )
         self.server = AnalysisServer(("127.0.0.1", 0), settings)
+        self.open_api = authenticate_test_server(self.server)
         self.addCleanup(self.server.server_close)
         self.worker = Thread(target=self.server.serve_forever, daemon=True)
         self.worker.start()
@@ -79,7 +79,7 @@ class LocalApiTest(unittest.TestCase):
             ).encode(),
             headers={"Content-Type": "application/json"},
         )
-        with urlopen(request, timeout=5) as response:
+        with self.open_api(request, timeout=5) as response:
             result = json.load(response)
         self.assertEqual(result["thread"]["diameter_mm"], 5)
         self.assertEqual(
@@ -113,6 +113,7 @@ class LocalApiTest(unittest.TestCase):
             "threading": "cut",
             "count": "3",
             "author": "Technologist",
+            "note": "Manual note",
             "machine": machine["id"],
             "tool": tool["id"],
             "confirm": True,
@@ -127,9 +128,19 @@ class LocalApiTest(unittest.TestCase):
                 headers={"Content-Type": "application/json"},
             )
 
-        with urlopen(request(fields), timeout=5) as response:
+        with self.open_api(request(fields), timeout=5) as response:
             result = json.load(response)
         self.assertEqual(result["status"], "confirmed")
+        self.assertEqual(
+            result["reviewer"],
+            {
+                "issuer": "http://localhost:8080/realms/test",
+                "sub": "test-technologist",
+                "display_name": "Test Technologist",
+            },
+        )
+        self.assertEqual(result["fields"]["author"], "Test Technologist")
+        self.assertEqual(result["fields"]["note"], "Manual note")
         self.assertEqual(result["machine"]["source"]["page"], 3)
         self.assertEqual(result["tool"]["source"]["row"], 10)
         self.assertEqual(
@@ -137,7 +148,7 @@ class LocalApiTest(unittest.TestCase):
         )
         self.assertEqual(len(result["time_readiness"]["piece"]["missing"]), 2)
         self.assertEqual(len(result["time_readiness"]["setup"]["missing"]), 1)
-        with urlopen(
+        with self.open_api(
             request(
                 {
                     **fields,
@@ -160,25 +171,27 @@ class LocalApiTest(unittest.TestCase):
         ):
             with self.subTest(change=change):
                 with self.assertRaises(HTTPError) as error:
-                    urlopen(request({**fields, **change}), timeout=5)
+                    self.open_api(request({**fields, **change}), timeout=5)
                 self.assertEqual(error.exception.code, 400)
-        with urlopen(request({}), timeout=5) as response:
+        with self.open_api(request({}), timeout=5) as response:
             draft = json.load(response)
         self.assertEqual(draft["status"], "draft")
         self.assertTrue(draft["missing"])
 
     def test_home_starts_with_an_empty_upload_screen(self):
-        with urlopen(self.address, timeout=5) as response:
+        with self.open_api(self.address, timeout=5) as response:
             home = response.read().decode("utf-8")
         self.assertIn('id="upload-button"', home)
         self.assertIn('id="workspace" hidden', home)
         self.assertNotIn("demo-button", home)
-        with urlopen(f"{self.address}/card-editor.js", timeout=5) as response:
+        with self.open_api(
+            f"{self.address}/card-editor.js", timeout=5
+        ) as response:
             self.assertEqual(
                 response.headers.get_content_type(), "text/javascript"
             )
         with self.assertRaises(HTTPError) as error:
-            urlopen(f"{self.address}/demo/shaft.svg", timeout=5)
+            self.open_api(f"{self.address}/demo/shaft.svg", timeout=5)
         self.assertEqual(error.exception.code, 404)
 
     def test_upload_routes_to_analysis_and_rejects_text(self):
@@ -195,7 +208,7 @@ class LocalApiTest(unittest.TestCase):
                 self.server, "analyze", return_value={"card": {}}
             ) as analyze,
         ):
-            with urlopen(request, timeout=5) as response:
+            with self.open_api(request, timeout=5) as response:
                 self.assertEqual(json.load(response), {"card": {}})
             analyze.assert_called_once_with(b"drawing bytes", "image/png")
 
@@ -205,7 +218,7 @@ class LocalApiTest(unittest.TestCase):
             headers={"Content-Type": "text/plain"},
         )
         with self.assertRaises(HTTPError) as error:
-            urlopen(request, timeout=5)
+            self.open_api(request, timeout=5)
         self.assertEqual(error.exception.code, 415)
 
     @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler is not installed")
@@ -225,14 +238,14 @@ class LocalApiTest(unittest.TestCase):
                 headers={"Content-Type": "application/pdf"},
             )
 
-        with urlopen(request(2), timeout=12) as response:
+        with self.open_api(request(2), timeout=12) as response:
             result = json.load(response)
         self.assertEqual(result["source"]["format"], "pdf")
         self.assertEqual(result["source"]["page"], 2)
         self.assertEqual(result["size"], [2400, 4800])
         self.assertTrue(result["image"].startswith("data:image/png;base64,"))
         with self.assertRaises(HTTPError) as error:
-            urlopen(request(3), timeout=12)
+            self.open_api(request(3), timeout=12)
         self.assertEqual(error.exception.code, 400)
 
     def test_checks_accept_dimensions_entered_without_a_yolo_region(self):
@@ -267,7 +280,7 @@ class LocalApiTest(unittest.TestCase):
             data=json.dumps({"card": card, "regions": {}}).encode(),
             headers={"Content-Type": "application/json"},
         )
-        with urlopen(request, timeout=5) as response:
+        with self.open_api(request, timeout=5) as response:
             result = json.load(response)
         self.assertEqual(result["stock_check"]["status"], "nominal_conflict")
         self.assertEqual(result["stock_check"]["finished_mm"], 16.2)
@@ -301,7 +314,7 @@ class LocalApiTest(unittest.TestCase):
                 data=json.dumps({"card": card, "regions": {}}).encode(),
                 headers={"Content-Type": "application/json"},
             )
-            with urlopen(request, timeout=5) as response:
+            with self.open_api(request, timeout=5) as response:
                 return json.load(response)["stock_check"]
 
         self.assertEqual(check()["status"], "needs_input")
@@ -319,5 +332,5 @@ class LocalApiTest(unittest.TestCase):
             headers={"Content-Type": "application/json"},
         )
         with self.assertRaises(HTTPError) as error:
-            urlopen(request, timeout=5)
+            self.open_api(request, timeout=5)
         self.assertEqual(error.exception.code, 400)

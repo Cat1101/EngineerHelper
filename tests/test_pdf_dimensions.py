@@ -5,11 +5,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 from types import SimpleNamespace
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from engineer_helper.pdf_dimensions import extract_sheet
 from engineer_helper.server import AnalysisServer
-
+from http_session import authenticate_test_server
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -63,6 +63,7 @@ class PdfTextTest(unittest.TestCase):
     def test_native_pdf_runs_without_a_key_or_detector(self):
         settings = SimpleNamespace(client_dir=ROOT / "client")
         with AnalysisServer(("127.0.0.1", 0), settings) as server:
+            open_api = authenticate_test_server(server)
             worker = Thread(target=server.serve_forever)
             worker.start()
             try:
@@ -73,7 +74,7 @@ class PdfTextTest(unittest.TestCase):
                         data=example_pdf(),
                         headers={"Content-Type": "application/pdf"},
                     )
-                    with urlopen(request, timeout=10) as response:
+                    with open_api(request, timeout=10) as response:
                         result = json.load(response)
                     self.assertEqual(
                         result["pdf_text"]["dimension_candidates"], 3

@@ -71,7 +71,7 @@ function operationEntry(operation, draft, review, controls) {
   const checkbox = node("input");
   checkbox.type = "checkbox";
   checkbox.checked = done;
-  checkbox.disabled = controls.stale;
+  checkbox.disabled = controls.stale || controls.readOnly;
   checkbox.addEventListener("change", () => {
     controls.check(operation.number, checkbox.checked);
     summary.lastElementChild.textContent = checkbox.checked ? "Сверено"
@@ -94,14 +94,15 @@ export function processPanel(draft, review, controls) {
   }
   const run = button(draft ? "Пересобрать по PDF" : "Собрать по PDF", controls.start, "button primary small");
   run.disabled = !controls.available || controls.pending;
-  header.append(intro, run);
+  header.append(intro);
+  if (!controls.readOnly) header.append(run);
   panel.append(header);
 
   const messages = [
     controls.pending ? "Qwen читает лист, строит маршрут и ищет ресурсы…" : "",
     controls.error,
     controls.stale ? "Карточка изменилась. Сверьте черновик с правками. Пересборка читает исходный PDF." : "",
-    !controls.available ? controls.unavailableMessage : "",
+    !controls.available && !controls.readOnly ? controls.unavailableMessage : "",
     draft?.warning,
   ].filter(Boolean);
   for (const message of messages) {
