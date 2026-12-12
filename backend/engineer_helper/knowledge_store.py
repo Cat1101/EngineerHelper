@@ -193,6 +193,9 @@ class KnowledgeStore:
             ).fetchone()
             self.authorize(row, write=True)
             meta = json.loads(row["metadata"])
+            effective = meta.get("effective")
+            if effective and date.fromisoformat(effective) > date.today():
+                raise ValueError("Редакция ещё не вступила в силу")
             if digest(row["original"]) != meta["sha256"] or (
                 row["exported"]
                 and digest(row["exported"]) != meta["export_sha256"]

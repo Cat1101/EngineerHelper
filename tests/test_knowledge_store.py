@@ -83,6 +83,20 @@ class StoreTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 reader.activate(edition, "Автор")
 
+    def test_future_edition_can_be_previewed_but_not_activated(self):
+        current = self.store.stage(META, b"a", fragments, exported=b"10")
+        self.store.activate(current, "Автор")
+        upcoming = self.store.stage(
+            {**META, "effective": "9999-01-01"},
+            b"b",
+            fragments,
+            exported=b"20",
+        )
+        self.assertEqual(self.store.preview(upcoming)[0]["text"], "20")
+        with self.assertRaisesRegex(ValueError, "не вступила"):
+            self.store.activate(upcoming, "Автор")
+        self.assertEqual(self.store.editions()[0]["id"], current)
+
     def test_bad_import_does_not_replace_index(self):
         store = self.store
         old = store.stage(META, b"one", fragments, exported=b"10")
