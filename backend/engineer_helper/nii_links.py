@@ -41,13 +41,16 @@ def components(fields, stock):
     context = turning_context(fields, stock)
     for name in ("service_percent", "rest_percent"):
         yield name, "operation", basis[name], context
-    if len(fields["setups"]) != 1:
+    if len(fields["setups"]) != 1 and not basis.get("shared_setup"):
         return
     setup = fields["setups"][0]
     if setup.get("setup_total") and setup["setup_reference"].startswith(
         CITATION
     ):
-        yield "setup_total", "setup.1", setup["setup_total"], context
+        for index, row in enumerate(fields["setups"], 1):
+            yield "setup_total", f"setup.{index}", row["setup_total"], context
+    if len(fields["setups"]) != 1:
+        return
     if basis.get("handling"):
         yield (
             "handling_gross",

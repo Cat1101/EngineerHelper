@@ -239,6 +239,12 @@ def action_graph(graph, fields):
                 "setup.1.finish" if name == "finish" else "setup.1.prepare"
             )
         dependencies.setdefault(target, []).append(key)
+        if action["scope"] == "batch" and fields.get("time_basis", {}).get(
+            "shared_setup"
+        ):
+            for index in range(2, len(fields["setups"]) + 1):
+                other = target.replace("setup.1.", f"setup.{index}.")
+                dependencies.setdefault(other, []).append(key)
     for target, keys in dependencies.items():
         if target not in graph:
             continue

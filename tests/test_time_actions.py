@@ -1,5 +1,7 @@
 import unittest
+from copy import deepcopy
 
+from engineer_helper.machining_time import calculate_operation
 from engineer_helper.time_actions import action_request, actions_for
 from engineer_helper.turning_norms import apply_turning_tables, model_profile
 
@@ -56,6 +58,37 @@ class ActionTests(unittest.TestCase):
         self.assertAlmostEqual(self.fields["setups"][0]["prepare"], 0.4)
         self.assertAlmostEqual(self.fields["setups"][0]["finish"], 0.2)
         self.assertFalse(action_request(self.fields))
+
+    def test_two_mounts_but_one_confirmed_batch_setup(self):
+        fields = self.fields
+        fields["time_basis"].pop("handling")
+        fields["time_basis"]["conditions"].update(
+            change_fixture=False, complexity="simple"
+        )
+        fields["setups"].append(deepcopy(fields["setups"][0]))
+        actions = action_request(fields)
+        self.assertEqual(actions["mount"]["count"], 2)
+        self.assertEqual(actions["remove"]["count"], 2)
+        self.assertEqual(actions["position"]["count"], 6)
+        self.assertNotIn("prepare", actions)
+        proposal = {
+            key: {**self.proposal["measure"], **spec}
+            for key, spec in actions.items()
+        }
+        actions_for(fields, proposal)
+        self.assertNotIn("auxiliary", fields)
+        proposal["setup_plan"] = {"shared": False, "reason": "Меняется патрон"}
+        actions_for(fields, proposal)
+        self.assertNotIn("setup_total", fields["setups"][0])
+        proposal["setup_plan"] = {
+            "shared": True,
+            "reason": "Перезажим в том же патроне. " * 16,
+        }
+        actions_for(fields, proposal)
+        result = calculate_operation(fields)
+        self.assertTrue(result["setups"][1]["shared"])
+        self.assertEqual(result["summary"][2]["value"], 9)
+        self.assertAlmostEqual(fields["auxiliary"], 13 * 12 / 60)
 
     def test_aggregate_or_repeated_action_rejected(self):
         for key in ["auxiliary", "setup_total", "mount"]:

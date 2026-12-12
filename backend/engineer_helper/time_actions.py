@@ -4,7 +4,7 @@ from math import fsum
 
 from .plant_resources import check_text
 from .route_plan import positive
-from .turning_norms import transition_minutes
+from .turning_norms import CITATION, setup_minutes, transition_minutes
 
 LABELS = {
     "mount": "Установить и закрепить",
@@ -20,16 +20,18 @@ LABELS = {
 
 def action_request(fields):
     basis = fields.get("time_basis")
-    if not basis or len(fields["setups"]) != 1:
+    if not basis or not fields["setups"]:
         return {}
-    setup = fields["setups"][0]
-    steps = setup["transitions"]
+    setups = fields["setups"]
+    if len(setups) > 1 and basis.get("handling"):
+        return {}
+    steps = [step for setup in setups for step in setup["transitions"]]
     if not all(step.get("cut") and not step.get("parallel") for step in steps):
         return {}
     actions = {}
     if fields.get("auxiliary") is None:
         if not basis.get("handling"):
-            actions.update(mount=1, remove=1)
+            actions.update(mount=len(setups), remove=len(setups))
         unknown = [step for step in steps if not transition_minutes(step)]
         if unknown:
             tools = positive(basis["conditions"].get("tool_count"))
@@ -50,8 +52,10 @@ def action_request(fields):
             ):
                 return {}
     if all(
-        setup.get(key) is None for key in ("setup_total", "prepare", "finish")
-    ):
+        setup.get(key) is None
+        for setup in setups
+        for key in ("setup_total", "prepare", "finish")
+    ) and (len(setups) == 1 or not shared_package(fields)):
         actions.update(prepare=1, adjust=1, finish=1)
     return {
         key: {
@@ -63,6 +67,44 @@ def action_request(fields):
         }
         for key, count in actions.items()
     }
+
+
+def shared_package(fields):
+    profile = fields.get("machine_table", {})
+    return setup_minutes(
+        profile.get("limits", {}).get("swing_mm"),
+        fields["time_basis"]["conditions"],
+    )
+
+
+def shared_setup(fields, decision):
+    if not isinstance(decision, dict) or decision.get("shared") is not True:
+        return False
+    reason = check_text(decision.get("reason"), 1200)
+    if not reason or not all(
+        not setup.get("setup_id")
+        and all(
+            setup.get(key) is None
+            for key in ("prepare", "finish", "setup_total")
+        )
+        for setup in fields["setups"]
+    ):
+        return False
+    package = shared_package(fields)
+    for setup in fields["setups"]:
+        setup["setup_id"] = "shared"
+        if package:
+            setup["setup_total"] = package[0]
+            setup["setup_reference"] = CITATION + " · " + package[1]
+    fields["time_basis"]["shared_setup"] = reason
+    fields["time_basis"]["references"].append(
+        "Допущение общей наладки · " + reason
+    )
+    if package:
+        fields["time_basis"]["references"].append(
+            f"{package[1]} · {package[0]} мин один раз на партию"
+        )
+    return True
 
 
 def read_action(key, expected, raw):
@@ -96,7 +138,13 @@ def actions_for(fields, proposal):
     if not isinstance(proposal, dict):
         return
     required = action_request(fields)
+    shared = len(fields["setups"]) > 1
+    if shared:
+        proposal = dict(proposal)
+        decision = proposal.pop("setup_plan", None)
     if not required or not set(proposal).issubset(required):
+        return
+    if shared and not shared_setup(fields, decision):
         return
     records = []
     for key, spec in required.items():
@@ -118,18 +166,19 @@ def actions_for(fields, proposal):
         if not needed or set(selected) != needed:
             continue
         if scope == "batch":
-            setup = fields["setups"][0]
-            setup["prepare"] = selected["prepare"] + selected["adjust"]
-            setup["finish"] = selected["finish"]
-            setup["setup_reference"] = (
-                "Оценка действий на одну наладку партии, проверить хронометражем"
-            )
+            for setup in fields["setups"]:
+                setup["prepare"] = selected["prepare"] + selected["adjust"]
+                setup["finish"] = selected["finish"]
+                setup["setup_reference"] = (
+                    "Оценка действий на одну наладку партии, проверить хронометражем"
+                )
         else:
             basis = fields["time_basis"]
             base = [basis["handling"]["net"]] if basis.get("handling") else []
-            for step in fields["setups"][0]["transitions"]:
-                if transition := transition_minutes(step):
-                    base.append(transition[0])
+            for setup in fields["setups"]:
+                for step in setup["transitions"]:
+                    if transition := transition_minutes(step):
+                        base.append(transition[0])
             fields["auxiliary"] = fsum([*base, *selected.values()])
             fields["piece_reference"] += (
                 " · Оценка недостающих действий, проверить хронометражем"

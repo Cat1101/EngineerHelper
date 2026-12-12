@@ -261,6 +261,10 @@ def check_table_edits(previous, fields):
             ):
                 raise ValueError(message)
     for old, new in zip(previous.get("setups", []), fields["setups"]):
+        if previous.get("time_basis", {}).get("shared_setup") and old.get(
+            "setup_id"
+        ) != new.get("setup_id"):
+            raise ValueError(message)
         for key in ("setup_total", "prepare", "finish"):
             if old.get(key) is not None and old[key] != new.get(key):
                 raise ValueError(message)

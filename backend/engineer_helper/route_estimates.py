@@ -540,6 +540,9 @@ def request_actions(ask, operations, stock):
                 "conditions": fields["conditions"],
                 "covered": fields["time_basis"]["references"],
                 "operation": operation.get("action"),
+                "setups": operation.get("setups", []),
+                "equipment": fields.get("machine_table", {}).get("model"),
+                "fixture": fields["time_basis"]["conditions"],
             }
     if not requests:
         return

@@ -907,6 +907,11 @@ def estimate_operations(
         legacy,
         retrieve=retrieve if retrieval else None,
     )
+    if retrieval:
+        for operation in operations:
+            fields = operation.get("calculation", {}).get("fields", {})
+            if fields.get("time_basis", {}).get("shared_setup"):
+                retrieval.nii.link(operation, stock or {})
     if any("calculation" not in op for op in operations):
         checks.append(
             "Часть операций без расчёта. Проверьте незавершённые запросы."
