@@ -2,7 +2,11 @@ import unittest
 from copy import deepcopy
 
 from engineer_helper.machining_time import calculate_operation
-from engineer_helper.time_actions import action_request, actions_for
+from engineer_helper.time_actions import (
+    action_request,
+    action_scenarios,
+    actions_for,
+)
 from engineer_helper.turning_norms import apply_turning_tables, model_profile
 
 
@@ -58,6 +62,38 @@ class ActionTests(unittest.TestCase):
         self.assertAlmostEqual(self.fields["setups"][0]["prepare"], 0.4)
         self.assertAlmostEqual(self.fields["setups"][0]["finish"], 0.2)
         self.assertFalse(action_request(self.fields))
+
+    def test_compare_only_complete_and_justified_action_sets(self):
+        self.fields.update(batch_size=10, batch_reference="Заказ")
+        step = self.fields["setups"][0]["transitions"][0]
+        step.update(
+            before=66,
+            speed=90,
+            diameter=66,
+            feed=0.1,
+            approach=2,
+            overrun=1,
+            mode_reference="Учебный режим",
+        )
+        options = {
+            "minimum": {
+                "basis": "Первый протокол",
+                "seconds": dict.fromkeys(self.proposal, 9),
+            },
+            "maximum": {
+                "basis": "Второй протокол",
+                "seconds": dict.fromkeys(self.proposal, 14),
+            },
+        }
+        proposal = {**self.proposal, "alternatives": options}
+        result = action_scenarios(self.fields, proposal)
+        self.assertLess(result["minimum"]["value"], result["main"]["value"])
+        self.assertLess(result["main"]["value"], result["maximum"]["value"])
+        self.assertAlmostEqual(result["maximum"]["totals"]["Тпз"], 0.7)
+        self.assertNotIn("actions", self.fields)
+        options["minimum"]["seconds"].pop("finish")
+        options["maximum"]["basis"] = ""
+        self.assertEqual(action_scenarios(self.fields, proposal), {})
 
     def test_two_mounts_but_one_confirmed_batch_setup(self):
         fields = self.fields

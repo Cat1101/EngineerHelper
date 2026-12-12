@@ -8,7 +8,7 @@ from .plant_resources import MODEL_ERRORS, check_text
 from .route_knowledge import questions
 from .route_plan import positive
 from .thread_labels import normalize_thread_text, thread_callout
-from .time_actions import action_request, actions_for
+from .time_actions import action_request, action_scenarios, actions_for
 from .time_coverage import CUTTING, final_interval
 from .time_supplements import chain_inputs
 from .transition_resources import apply_machine, tool_review
@@ -561,5 +561,14 @@ def request_actions(ask, operations, stock):
         fields = operation["calculation"]["fields"]
         raw = reply.get(number)
         operation["action_proposal"] = raw
+        if isinstance(raw, dict) and "alternatives" in raw:
+            bounds = action_scenarios(fields, raw)
+            if bounds:
+                fields["action_scenarios"] = bounds
+            raw = {
+                key: value
+                for key, value in raw.items()
+                if key != "alternatives"
+            }
         actions_for(fields, raw)
         operation["calculation"] = calculate_operation(fields)

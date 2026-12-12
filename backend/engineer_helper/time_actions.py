@@ -1,7 +1,10 @@
 """Account for non-overlapping manual actions when a checked table is partial."""
 
+from copy import deepcopy
 from math import fsum
 
+from .machining_time import calculate_operation
+from .parameters import compare_scenarios
 from .plant_resources import check_text
 from .route_plan import positive
 from .turning_norms import CITATION, setup_minutes, transition_minutes
@@ -183,3 +186,58 @@ def actions_for(fields, proposal):
             fields["piece_reference"] += (
                 " · Оценка недостающих действий, проверить хронометражем"
             )
+
+
+def action_scenarios(fields, proposal):
+    """Compare complete alternatives supplied together for the same operation."""
+    if not isinstance(proposal, dict):
+        return {}
+    main = dict(proposal)
+    alternatives = main.pop("alternatives", {})
+    if not isinstance(alternatives, dict):
+        alternatives = {}
+    required = action_request(fields)
+    if not required:
+        return {}
+    candidates = {}
+    for key in ("main", "minimum", "maximum"):
+        candidate = deepcopy(main)
+        basis = fields.get("conditions")
+        if key != "main":
+            alternative = alternatives.get(key)
+            if not isinstance(alternative, dict):
+                continue
+            basis = check_text(alternative.get("basis"), 600)
+            durations = alternative.get("seconds")
+            if (
+                not basis
+                or not isinstance(durations, dict)
+                or set(durations) != set(required)
+            ):
+                continue
+            for name in required:
+                if isinstance(candidate.get(name), dict):
+                    candidate[name]["seconds"] = durations[name]
+        inputs = deepcopy(fields)
+        actions_for(inputs, candidate)
+        if len(inputs.get("actions", [])) != len(required):
+            continue
+        calculated = calculate_operation(inputs)
+        totals = {row["name"]: row["value"] for row in calculated["summary"]}
+        if calculated["missing"] or totals["Тшт-к"] is None:
+            continue
+        candidates[key] = {
+            "basis": basis,
+            "work_id": sorted(required),
+            "method": calculated["method"],
+            "unit": "мин/шт.",
+            "value": totals["Тшт-к"],
+            "totals": totals,
+            "status": "estimate",
+            "batch_size": fields["batch_size"],
+            "actions": inputs["actions"],
+        }
+    if "main" not in candidates:
+        return {}
+    options = compare_scenarios(candidates)
+    return options if len(options) > 1 else {}

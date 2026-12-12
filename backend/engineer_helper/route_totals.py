@@ -327,12 +327,17 @@ def update_time(payload):
         raise ValueError("Обновите состав переходов")
     previous = operation.get("calculation", {}).get("fields", {})
     check_table_edits(previous, fields)
+    if fields != previous:
+        fields.pop("action_scenarios", None)
+        operation.pop("action_proposal", None)
     operation["calculation"] = calculate_operation(fields)
     if fields.get("batch_size") != previous.get("batch_size"):
         for other in operations:
             if other is operation or not other.get("calculation"):
                 continue
             inputs = other["calculation"]["fields"]
+            inputs.pop("action_scenarios", None)
+            other.pop("action_proposal", None)
             inputs["batch_assumption"] = fields.get(
                 "batch_assumption", fields.get("scenario", False)
             )

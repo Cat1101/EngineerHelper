@@ -173,6 +173,7 @@ def replace_source(store, operation, stock, payload):
                 fields.get("piece_reference", "").replace(text, "").strip(" ·")
             )
     apply_choice(fields, selected)
+    fields.pop("action_scenarios", None)
     operation["calculation"] = calculate_operation(fields)
 
 

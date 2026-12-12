@@ -95,6 +95,12 @@ export function evidenceLines(op) {
     "…" + profile.limits.rpm_limit + " об/мин");
   if (profile?.url) result.push(profile.url);
   if (fields?.conditions) result.push("Условия · " + fields.conditions);
+  if (op.calculation?.status === "estimate" && fields?.action_scenarios) {
+    for (const [key, scenario] of Object.entries(fields.action_scenarios)) {
+      const label = { main: "Основной вариант", minimum: "Минимум", maximum: "Максимум" }[key];
+      result.push(label + " · оценка Тшт-к " + number(scenario.value) + " мин/шт. · " + scenario.basis);
+    }
+  }
   const basis = fields?.time_basis;
   if (basis) result.push(basis.method, basis.document, basis.url, ...basis.references);
   for (const norm of fields?.norms || []) {

@@ -356,6 +356,19 @@ def operation_details(op, row):
                 body += listing([profile["url"]])
         if data.get("conditions"):
             body += listing([data["conditions"]])
+        if calc["status"] == "estimate" and data.get("action_scenarios"):
+            titles = {
+                "main": "Основной",
+                "minimum": "Минимум",
+                "maximum": "Максимум",
+            }
+            body += table(
+                ["Вариант", "Оценка Тшт-к, мин/шт.", "Основание"],
+                (
+                    [titles[key], item["value"], item["basis"]]
+                    for key, item in data["action_scenarios"].items()
+                ),
+            )
         if basis := data.get("time_basis"):
             body += listing(
                 [
