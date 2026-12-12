@@ -30,9 +30,15 @@ def callouts(draft):
 
 
 def label_matches(expected, text):
+    fit = re.search(r"(?<=\d)[hHнНkKкКfF]\d{1,2}", expected)
+    if fit:
+        letters = str.maketrans("НнКк", "HhKk")
+        if fit[0].translate(letters) not in text.translate(letters):
+            return False
     token = normalize(expected)
     suffix = r"(?![\d.])" if token[-1].isdigit() else ""
-    return bool(re.search(re.escape(token) + suffix, normalize(text)))
+    prefix = r"(?<![\d.])" if token[0].isdigit() else ""
+    return bool(re.search(prefix + re.escape(token) + suffix, normalize(text)))
 
 
 def evaluate(draft, spec):
@@ -77,7 +83,7 @@ def evaluate(draft, spec):
             )
         if not any(op["kind"] == "inspection" for op in linked):
             gaps.append(f"{key} · {label} · нет привязки контроля")
-        if "k6" in label or "h8" in label and "x9g" not in label:
+        if ("k6" in label or "h8" in label) and "x9g" not in normalize(label):
             sequence = [op["kind"] for op in linked if op["kind"] in CUTTING]
             if not sequence or sequence[0] != "turning":
                 gaps.append(f"{key} · проверить порядок обработки ступени")
@@ -91,7 +97,13 @@ def evaluate(draft, spec):
         ):
             gaps.append(f"Проверить чужое исполнение · {value}")
     for value in spec.get("process", []):
-        if normalize(value) not in normalize(actions):
+        if value == "пор":
+            found = re.search(
+                r"\bпор(?:а|ы|у|ой|ами|ах|ам|ист\w*)?\b", actions.casefold()
+            )
+        else:
+            found = normalize(value) in normalize(actions)
+        if not found:
             gaps.append(f"Нет явного действия · {value}")
     stock = draft.get("stock", {})
     if normalize(spec.get("material", "")) not in normalize(
@@ -143,6 +155,15 @@ def evaluate(draft, spec):
     return {"matched": matches, "open": gaps}
 
 
+def assigned_sources(op):
+    ids = set(op["machines"] + op["tools"])
+    for _, step, _ in input_steps(op.get("calculation", {})):
+        tool = step.get("resource", {}).get("tool_id")
+        if tool:
+            ids.add(tool)
+    return [item for item in op["sources"] if item["id"] in ids]
+
+
 def signatures(draft):
     surfaces = {
         row["id"]: ",".join(sorted(row["dimension_refs"]))
@@ -167,9 +188,7 @@ def signatures(draft):
         if not op.get("work"):
             ids = sorted(surfaces[key] for key in op["surface_ids"])
             signatures["Переходы"].append(f"{kind} · {' / '.join(ids)}")
-        for item in op["sources"]:
-            if item["id"] not in op["machines"] + op["tools"]:
-                continue
+        for item in assigned_sources(op):
             location = item.get("source", item)
             key = location.get("row") or location.get("page")
             name = item.get("name") or item.get("text")
@@ -209,12 +228,23 @@ def durations(directory):
     return dict(elapsed)
 
 
+def recorded_rubles(directory):
+    path = directory / "calls.json"
+    if not path.exists():
+        return None
+    amounts = [row.get("usage", {}).get("cost_rub") for row in read(path)]
+    if not amounts or None in amounts:
+        return None
+    return sum(map(float, amounts))
+
+
 def collect(directory, spec):
     meta = read(directory / "run.json")
     record = {
         "meta": meta,
         "manifest": read(directory.parent / "manifest.json"),
         "durations": durations(directory),
+        "rubles": recorded_rubles(directory),
         "path": str(directory.resolve()),
     }
     if not (directory / "draft.json").is_file():

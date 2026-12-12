@@ -7,6 +7,9 @@ class AcceptanceTest(unittest.TestCase):
     def test_exact_diameter_and_distinct_callouts(self):
         self.assertFalse(label_matches("⌀10", "⌀100"))
         self.assertFalse(label_matches("⌀10", "⌀10,2"))
+        self.assertFalse(label_matches("⌀35h8", "⌀35H8"))
+        self.assertFalse(label_matches("7 отв. M5", "17 отв. M5"))
+        self.assertTrue(label_matches("⌀35H8", "⌀35Н8"))
         self.assertTrue(label_matches("М18×1,5", "2 отв. M18х1,5-6Н"))
         draft = {
             "surfaces": [{"id": "S01", "dimension_refs": ["a", "a"]}],

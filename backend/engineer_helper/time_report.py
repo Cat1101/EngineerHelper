@@ -4,7 +4,7 @@ import json
 from html import escape
 from pathlib import Path
 
-from .time_acceptance import compare
+from .time_acceptance import assigned_sources, compare
 
 STYLE = """
 body {max-width:1280px;margin:2em auto;padding:0 3vw;color:#173633;background:#f8faf9;
@@ -104,9 +104,7 @@ def overview(title, index, trial):
 
 def sources(operation):
     items = []
-    for row in operation["sources"]:
-        if row["id"] not in operation["machines"] + operation["tools"]:
-            continue
+    for row in assigned_sources(operation):
         ref = row.get("source", row)
         items.append(
             [
@@ -197,6 +195,31 @@ def operation_details(op, row):
     calc = op.get("calculation")
     if calc:
         data = calc["fields"]
+        if data.get("norms"):
+            body += table(
+                [
+                    "Справочник",
+                    "Страница",
+                    "Таблица",
+                    "Установка",
+                    "Величина",
+                    "Ед.",
+                ],
+                (
+                    [
+                        item[key]
+                        for key in (
+                            "document",
+                            "page",
+                            "table",
+                            "fixture",
+                            "value",
+                            "unit",
+                        )
+                    ]
+                    for item in data["norms"]
+                ),
+            )
         profile = data.get("machine_table")
         if profile:
             body += listing(
@@ -272,7 +295,11 @@ def summary_rows(standard):
         standard["batch_size"],
         totals["batch"],
         totals["unit"],
-        "Оценка" if standard["estimate"] else "См. ограничения",
+        "Оценка"
+        if standard["estimate"]
+        else "См. ограничения"
+        if standard["partial"]
+        else "По источникам",
     ]
 
 
@@ -389,6 +416,40 @@ def route(trial, index):
             rows,
         ),
     )
+    chain_rows = []
+    for identity, chains in standard["coverage"]["chains"].items():
+        for chain in chains:
+            for step in chain["steps"]:
+                chain_rows.append(
+                    [
+                        identity,
+                        step["drawing_ref"],
+                        step["key"],
+                        step["before"],
+                        step["after"],
+                        step["side_mm"],
+                        step["diameter_mm"],
+                        chain["change_mm"],
+                        step["basis"],
+                    ]
+                )
+    body += details(
+        "Размеры и съём по переходам, мм",
+        table(
+            [
+                "ID",
+                "Выноска",
+                "Переход",
+                "До",
+                "После",
+                "На сторону",
+                "На диаметр",
+                "Съём за цепочку",
+                "Основание",
+            ],
+            chain_rows,
+        ),
+    )
     for op, row in zip(draft["operations"], standard["rows"]):
         body += operation_details(op, row)
     return body
@@ -485,6 +546,37 @@ def write_reports(root, parts, criteria, baseline=()):
         page(root / file, title, report)
     summary = note + "<p>" + " &nbsp; · &nbsp; ".join(links) + "</p>"
     summary += table(COLUMNS, all_rows)
+    trials = [trial for runs in parts.values() for trial in runs]
+    if trials and all(trial["rubles"] is not None for trial in trials):
+        amount = sum(trial["rubles"] for trial in trials)
+        summary += (
+            f"<p>По usage.cost_rub за текущую серию · {text(amount)} ₽.</p>"
+        )
+    summary += "<h2>Проверка по независимому перечню</h2>"
+    summary += "<p>Замечания и несовпадения требуют сверки. Один вопрос может касаться нескольких переходов. Число ошибок технолог подтверждает отдельно.</p>"
+    summary += table(
+        [
+            "Деталь",
+            "Серия",
+            "Привязки",
+            "Вопросы сверки",
+            "Замечания маршрута",
+            "Внесено правок карточки",
+        ],
+        (
+            [
+                criteria[index]["title"],
+                number,
+                f"{len(trial['evaluation']['matched'])}/{len(criteria[index]['labels'])}",
+                len(trial["evaluation"]["open"]),
+                len(trial["draft"]["findings"]),
+                trial["draft"].get("corrections"),
+            ]
+            for index, runs in parts.items()
+            for number, trial in enumerate(runs, 1)
+            if "draft" in trial
+        ),
+    )
     if len(parts) != len(criteria) or any(
         len(runs) != 3 for runs in parts.values()
     ):
