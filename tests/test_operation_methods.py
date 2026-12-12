@@ -50,6 +50,12 @@ class MethodTests(unittest.TestCase):
         self.assertEqual(transition(self.step)["minutes"], 3)
         self.step["parallel"] = "A"
         self.setup["transitions"].append({**self.step, "minutes": 20})
+        result = calculate_operation(self.data)
+        self.assertEqual(result["summary"][0]["value"], 6)
+        step = result["setups"][0]["transitions"][0]
+        self.assertEqual(step["minutes"], 3.6)
+        self.assertEqual(step["metrics"][2]["value"], 270)
+        self.data["batch_size"] = 12
         self.assertEqual(
             calculate_operation(self.data)["summary"][0]["value"], 5
         )

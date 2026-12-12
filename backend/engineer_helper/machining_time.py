@@ -203,11 +203,12 @@ def cutting(row, method, missing):
     return metrics, minutes
 
 
-def direct_time(row, method, missing):
+def direct_time(row, method, missing, batch):
     duration = number(row, "minutes", "Основное время, мин", missing)
     count = number(row, "count", "Повторения", missing, integer=True)
     metrics = []
     load = 1
+    cycle = None
     if method == "heat_treatment" or row.get("load"):
         load = number(row, "load", "Размер загрузки", missing, integer=True)
         cycle = number(row, "cycle", "Цикл оборудования, мин", missing)
@@ -223,13 +224,28 @@ def direct_time(row, method, missing):
         return metrics, None
     minutes = duration * count / load
     formula = TIMED[method] + " · То = t × k"
-    if load > 1:
+    if batch and (load > 1 or cycle):
+        loads = math.ceil(batch / load) * count
+        minutes = duration * loads / batch
+        formula = TIMED[method] + " · То = t × загрузки / N"
+        metrics.extend(
+            [
+                measure("Загрузки", loads, "шт.", "⌈N / размер загрузки⌉ × k"),
+                measure(
+                    "Занятость оборудования",
+                    cycle * loads if cycle else None,
+                    "мин/партию",
+                    "Цикл × загрузки",
+                ),
+            ]
+        )
+    elif load > 1:
         formula += " / размер загрузки"
     metrics.append(measure("Основное время", minutes, "мин", formula))
     return metrics, minutes
 
 
-def transition(row):
+def transition(row, batch=None):
     missing = []
     method = row.get("method")
     if method not in METHODS:
@@ -238,7 +254,7 @@ def transition(row):
         row, "mode_reference", "Источник режима и хода", missing
     )
     if method in TIMED:
-        metrics, minutes = direct_time(row, method, missing)
+        metrics, minutes = direct_time(row, method, missing, batch)
     else:
         metrics, minutes = cutting(row, method, missing)
     return {
@@ -249,7 +265,7 @@ def transition(row):
     }
 
 
-def setup_time(row):
+def setup_time(row, batch=None):
     missing = []
     reference = source(row, "setup_reference", "Источник Тпз", missing)
     prepare = number(row, "prepare", "Подготовка, мин", missing, zero=True)
@@ -268,7 +284,7 @@ def setup_time(row):
         "reference": reference,
         "missing": missing,
         "minutes": setup_minutes,
-        "transitions": [transition(step) for step in transitions],
+        "transitions": [transition(step, batch) for step in transitions],
     }
 
 
@@ -316,8 +332,9 @@ def calculate_operation(fields):
     rows = fields.get("setups")
     if not isinstance(rows, list) or not 1 <= len(rows) <= 20:
         raise ValueError("Требуется от 1 до 20 установов.")
-    setups = [setup_time(row) for row in rows]
     missing = []
+    batch = number(fields, "batch_size", "Партия, шт.", missing, integer=True)
+    setups = [setup_time(row, batch) for row in rows]
     for index, setup in enumerate(setups, 1):
         missing.extend(
             f"Установ {index} · {item}" for item in setup["missing"]
@@ -357,7 +374,6 @@ def calculate_operation(fields):
         additions = [service, rest]
     if 0 in [auxiliary, *additions]:
         source(fields, "zero_reason", "Обоснование нулевого времени", missing)
-    batch = number(fields, "batch_size", "Партия, шт.", missing, integer=True)
     source(fields, "piece_reference", "Источник составляющих Тшт", missing)
     source(fields, "batch_reference", "Источник объёма партии", missing)
     piece = total([main, auxiliary, *additions])
