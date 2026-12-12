@@ -3,6 +3,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from engineer_helper.knowledge_cli import benchmark
 from engineer_helper.knowledge_import import import_document
 from engineer_helper.knowledge_store import KnowledgeStore
 from engineer_helper.knowledge_tables import (
@@ -121,6 +122,38 @@ class CellTests(unittest.TestCase):
             self.choose(key, [key])
         with self.assertRaises(ValueError):
             self.choose(new["id"], [key])
+
+    def test_control_questions_include_empty_cell_and_unknown_mass(self):
+        self.publish("0,58")
+        base = {
+            "question": "Установка В патроне",
+            "unit": "мин/шт.",
+            "conditions": self.conditions,
+            "parameter": "handling",
+        }
+        cases = [
+            {
+                "request": base,
+                "expected": {
+                    "row": 2,
+                    "column": 2,
+                    "unit": "мин/шт.",
+                    "value": 0.58,
+                },
+            },
+            {"request": {**base, "parameter": "removal"}, "expected": None},
+            {"request": {**base, "conditions": {}}, "expected": None},
+        ]
+        result = benchmark(self.store, cases, None)
+        metrics = result["tables"]["metrics"]
+        self.assertEqual(metrics["cell"], {"correct": 1, "total": 1})
+        self.assertEqual(metrics["refusal"], {"correct": 2, "total": 2})
+        with self.store.connect() as db:
+            requests = db.execute("SELECT request FROM queries").fetchall()
+            self.assertEqual(len(requests), 9)
+            self.assertTrue(
+                all("expected" not in row["request"] for row in requests)
+            )
 
     def test_missing_and_conflicting_conditions(self):
         self.publish("0,58")
