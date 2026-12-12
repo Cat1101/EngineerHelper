@@ -8,6 +8,7 @@ from zipfile import ZipFile
 import pdfplumber
 
 from .knowledge_store import canonical, digest
+from .knowledge_tables import with_cells
 
 NUMBER = re.compile(r"[+−-]?\d+(?:[.,]\d+)?")
 
@@ -198,6 +199,8 @@ def import_document(store, meta, original, *, exported=None, options=None):
     return store.stage(
         metadata,
         original,
-        lambda data: extract(data, meta["format"], options),
+        lambda data: with_cells(
+            extract(data, meta["format"], options), options.get("tables")
+        ),
         exported=exported,
     )
