@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
@@ -40,6 +41,32 @@ class Trace:
     def __init__(self, directory):
         self.directory = directory
         self.calls = []
+        self.local_seconds = {}
+
+    @contextmanager
+    def measure(self, server, name, method):
+        target = getattr(server, name)
+        original = getattr(target, method)
+
+        def timed(*args, **kwargs):
+            started = perf_counter()
+            try:
+                return original(*args, **kwargs)
+            finally:
+                elapsed = perf_counter() - started
+                self.local_seconds[method] = (
+                    self.local_seconds.get(method, 0) + elapsed
+                )
+
+        class Measured:
+            def __getattr__(self, attr):
+                return timed if attr == method else getattr(target, attr)
+
+        setattr(server, name, Measured())
+        try:
+            yield
+        finally:
+            setattr(server, name, target)
 
     def client(self):
         client = QwenClient()
@@ -81,9 +108,13 @@ def run_case(server, pdf, variant, directory):
     }
     save(directory / "run.json", meta)
     try:
-        result = server.process_draft(
-            pdf.read_bytes(), 1, variant, client=trace.client()
-        )
+        with (
+            trace.measure(server, "plant_documents", "search"),
+            trace.measure(server, "catalog", "find_inventory"),
+        ):
+            result = server.process_draft(
+                pdf.read_bytes(), 1, variant, client=trace.client()
+            )
         save(directory / "draft.json", result)
         meta["operations"] = len(result["operations"])
         meta["surfaces"] = len(result["surfaces"])
@@ -92,6 +123,7 @@ def run_case(server, pdf, variant, directory):
     finally:
         meta["seconds"] = perf_counter() - started
         meta["requests"] = len(trace.calls)
+        meta["local_seconds"] = trace.local_seconds
         costs = [call["cost"] for call in trace.calls]
         if costs and None not in costs:
             meta["cost"] = sum(float(value) for value in costs)
