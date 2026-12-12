@@ -6,9 +6,11 @@ from .pdf_dimensions import extract_sheet
 from .qwen import TITLE_FIELDS
 
 
-def build_pdf_card(pdf_path, page, size):
+def build_pdf_card(pdf_path, page, size, *, layout=None):
     try:
-        regions, dimensions = extract_sheet(pdf_path, page, size)
+        regions, dimensions = extract_sheet(
+            pdf_path, page, size, layout=layout
+        )
     except (OSError, ValueError, IndexError, PDFSyntaxError) as error:
         logging.getLogger(__name__).warning(
             "PDF text layer unavailable: %s", type(error).__name__

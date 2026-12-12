@@ -5,6 +5,8 @@ import logging
 import os
 import shutil
 import sqlite3
+from email.parser import BytesParser
+from email.policy import default
 from hashlib import sha256
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,6 +20,7 @@ import requests
 from PIL import Image, ImageOps
 
 from .casting import Foundry, casting_check
+from .drawing_variants import drawing_variants, select_variant
 from .operation_draft import create_draft
 from .pdf_card import build_pdf_card
 from .pdf_geometry import review_pdf_geometry
@@ -56,6 +59,36 @@ ASSET_TYPES = {
 
 class AnalysisUnavailable(RuntimeError):
     pass
+
+
+def process_upload(content_type, data):
+    header = f"Content-Type: {content_type}\r\n\r\n".encode("latin-1")
+    message = BytesParser(policy=default).parsebytes(header + data)
+    parts = list(message.iter_parts())
+    fields = {
+        part.get_param("name", header="content-disposition"): part.get_payload(
+            decode=True
+        )
+        for part in parts
+    }
+    if (
+        len(parts) != 2
+        or set(fields) != {"pdf", "changes"}
+        or not all(fields.values())
+    ):
+        raise ValueError("Для пересборки нужны PDF и правки карточки.")
+    if (
+        len(fields["pdf"]) > MAX_UPLOAD_BYTES
+        or len(fields["changes"]) > MAX_CARD_BYTES
+    ):
+        raise ValueError("Превышен размер PDF или правок карточки.")
+    changes = json.loads(fields["changes"])
+    if (
+        not isinstance(changes, dict)
+        or not {"records", "removed"} <= changes.keys()
+    ):
+        raise ValueError("Проверьте формат правок карточки.")
+    return fields["pdf"], changes
 
 
 def save_upload(data, content_type, path):
@@ -186,9 +219,20 @@ class AnalysisServer(ThreadingHTTPServer):
     def pdf_card(self, path, source, preview):
         if source is None:
             return None
-        return build_pdf_card(
-            path.with_suffix(".pdf"), source["page"], preview["size"]
+        layout = {"raster": path}
+        native = build_pdf_card(
+            path.with_suffix(".pdf"),
+            source["page"],
+            preview["size"],
+            layout=layout,
         )
+        if native:
+            variants = drawing_variants(source, layout)
+            native["layout_issue"] = layout["issue"] if not variants else ""
+            native["process_variants"] = [
+                variant.public() for variant in variants
+            ]
+        return native
 
     def pdf_geometry(self, data, page, selected):
         if not os.getenv("QWEN_API_KEY", "").strip():
@@ -212,7 +256,7 @@ class AnalysisServer(ThreadingHTTPServer):
                 "source": source,
             }
 
-    def process_draft(self, data, page):
+    def process_draft(self, data, page, identity=None, changes=None):
         if not os.getenv("QWEN_API_KEY", "").strip():
             raise AnalysisUnavailable(
                 "Настройте подключение к Qwen для техпроцесса."
@@ -224,13 +268,23 @@ class AnalysisServer(ThreadingHTTPServer):
             source = render_pdf(data, path, page=page)
             with Image.open(path) as image:
                 size = image.size
-            native = build_pdf_card(path.with_suffix(".pdf"), page, size)
+            layout = {"raster": path}
+            native = build_pdf_card(
+                path.with_suffix(".pdf"), page, size, layout=layout
+            )
             if not native:
                 raise ValueError(
                     "Для маршрута нужен PDF с пригодным текстовым слоем."
                 )
+            variant = select_variant(source, identity, layout)
             result = build_process_draft(
-                path, native, page, self.plant_documents, self.catalog
+                path,
+                native,
+                page,
+                self.plant_documents,
+                self.catalog,
+                variant=variant,
+                changes=changes,
             )
             return {**result, "source": source}
 
@@ -265,6 +319,19 @@ class DrawingHandler(BaseHTTPRequestHandler):
             return
         if route == "/api/plant-inventory":
             self.open_plant_inventory(parse_qs(url.query))
+            return
+        if route == "/api/process-variants":
+            try:
+                page = self.upload_page(PDF_TYPE)
+            except ValueError as error:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+                return
+            identity = parse_qs(url.query).get("sha256", [""])[0]
+            variants = drawing_variants({"page": page, "sha256": identity})
+            self.send_json(
+                HTTPStatus.OK,
+                {"variants": [variant.public() for variant in variants]},
+            )
             return
         asset = STATIC_ASSETS.get(route)
         if asset is None:
@@ -486,6 +553,9 @@ class DrawingHandler(BaseHTTPRequestHandler):
 
     def analyze_drawing(self, *, preview=False, geometry=False, process=False):
         content_type = self.headers.get_content_type()
+        multipart = process and content_type == "multipart/form-data"
+        if multipart:
+            content_type = PDF_TYPE
         length = self.headers.get("Content-Length", "")
         if content_type not in IMAGE_TYPES and content_type != PDF_TYPE:
             self.send_json(
@@ -505,7 +575,12 @@ class DrawingHandler(BaseHTTPRequestHandler):
             )
             return
         length = int(length)
-        if length == 0 or length > MAX_UPLOAD_BYTES:
+        limit = (
+            MAX_UPLOAD_BYTES + MAX_CARD_BYTES + 4096
+            if multipart
+            else MAX_UPLOAD_BYTES
+        )
+        if length == 0 or length > limit:
             self.send_json(
                 HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
                 {"error": "Размер файла должен быть от 1 байта до 16 МБ."},
@@ -557,7 +632,24 @@ class DrawingHandler(BaseHTTPRequestHandler):
                     data, page, list(dict.fromkeys(selected))
                 )
             elif process:
-                result = self.server.process_draft(data, page)
+                changes = None
+                if multipart:
+                    data, changes = process_upload(
+                        self.headers["Content-Type"], data
+                    )
+                    if (
+                        changes.get("sha256") != sha256(data).hexdigest()
+                        or changes.get("page") != page
+                    ):
+                        raise ValueError("Правки относятся к другому листу.")
+                identities = parse_qs(
+                    urlsplit(self.path).query, keep_blank_values=True
+                ).get("variant", [])
+                if len(identities) > 1:
+                    raise ValueError("Выберите одно исполнение чертежа.")
+                result = self.server.process_draft(
+                    data, page, identities[0] if identities else None, changes
+                )
             elif content_type == PDF_TYPE:
                 mode = parse_qs(urlsplit(self.path).query).get("mode", [])
                 if mode == ["vision"]:

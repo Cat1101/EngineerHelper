@@ -102,6 +102,7 @@ export function applyEdit(card, { section, index }, values) {
     return edited;
   }
   const item = { ...items[index], raw: values.raw, region: items[index]?.region || "", source: "engineer" };
+  if (item.region.startsWith("pdf")) item.original_region = item.region;
   if (values.region) item.region = values.region;
   if (item.raw !== items[index]?.raw || values.region) delete item.pdf_association;
   if (item.pdf_raw && item.raw !== items[index]?.raw) item.text_status = "engineer_reviewed";
@@ -117,6 +118,38 @@ export function applyEdit(card, { section, index }, values) {
   if (index === null) items.push(item);
   else items[index] = item;
   return edited;
+}
+
+export function processChanges(drawing) {
+  const { card, original_card: original, regions, source } = drawing;
+  if (!original) return null;
+  const retained = new Set(card.dimensions.filter(item => item.source !== "engineer").map(item => item.region));
+  const removed = original.dimensions
+    .filter(item => item.source === "pdf_text" && !retained.has(item.region))
+    .map(({ region, raw }) => ({ region, raw }));
+  const records = [];
+  for (const section of Object.keys(RECORD_GROUPS)) {
+    for (const item of card[section] || []) {
+      if (item.source !== "engineer") continue;
+      const { raw, kind, feature, deviations, region, original_region } = item;
+      const box = regions[region]?.box;
+      records.push({ section, raw, kind, feature, deviations, region, original_region, box });
+    }
+  }
+  for (const [field, item] of Object.entries(card.title)) {
+    if (item?.source === "engineer") records.push({ section: field, raw: item.raw });
+  }
+  if (card.stock?.source === "engineer") {
+    const { raw, form, cast_mass_kg } = card.stock;
+    records.push({ section: "stock", raw, form, cast_mass_kg });
+  }
+  if (card.gear_table?.source === "engineer") {
+    for (const [field, raw] of Object.entries(card.gear_table.fields)) {
+      records.push({ section: field, raw });
+    }
+  }
+  if (!removed.length && !records.length) return null;
+  return { sha256: source.sha256, page: source.page, removed, records };
 }
 
 export function dimensionDescription(item) {

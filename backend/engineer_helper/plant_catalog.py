@@ -39,6 +39,25 @@ class Catalog:
         return cls(machines, inventory_taps(inventory), inventory)
 
     def find_inventory(self, query, *, thread=None, limit=6):
+        requested = re.search(
+            r"(?<!\w)[MМ]\s*\d{1,3}(?:\s*[xх×]\s*\d+(?:[,.]\d+)?)?(?:\s*-\s*\d+[HН])?(?!\w)",
+            query,
+            re.IGNORECASE,
+        )
+        if requested and (thread or "метчик" in query.casefold()):
+            code = thread_callout(re.sub(r"\s+", "", requested[0]).upper())
+            if code:
+                merged = dict(thread or code)
+                for key in ("diameter_mm", "pitch_mm", "tolerance"):
+                    if code[key] is None:
+                        continue
+                    if merged[key] is not None and merged[key] != code[key]:
+                        return []
+                    merged[key] = code[key]
+                thread = merged
+                query = (
+                    query[: requested.start()] + " " + query[requested.end() :]
+                )
         tokens = inventory_tokens(query)
         if not tokens and thread is None:
             return []
@@ -200,6 +219,9 @@ def inventory_tokens(text):
     text = re.sub(r"\bм(?=\d)", "m", text)
     text = re.sub(r"(?<=\d)[х×](?=\d)", "x", text)
     text = re.sub(r"(?<=\d),(?=\d)", ".", text)
+    text = re.sub(r"\bшлиц(?:евые|евой|евая|евых|ев|ы)?\b", "шлиц", text)
+    text = re.sub(r"\bфрез(?:ы|у|ой)\b", "фреза", text)
+    text = re.sub(r"\bметчик(?:и|а|ов)\b", "метчик", text)
     tokens = re.findall(r"[^\W_]+(?:[./-]\d+)*", text)
     return {
         token.rstrip("0").rstrip(".")

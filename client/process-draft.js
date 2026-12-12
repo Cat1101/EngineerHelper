@@ -41,7 +41,8 @@ function operationEntry(operation, draft, review, controls) {
   if (operation.drawing_refs.length) {
     const strip = node("div", "", "actions process-evidence");
     for (const key of operation.drawing_refs) {
-      strip.append(button(draft.evidence[key].label, () => controls.openEvidence(key)));
+      const item = draft.evidence[key];
+      strip.append(item.box ? button(item.label, () => controls.openEvidence(key)) : node("span", item.label));
     }
     body.append(strip);
   }
@@ -97,10 +98,33 @@ export function processPanel(draft, review, controls) {
   header.append(intro, run);
   panel.append(header);
 
+  if (controls.variants.length) {
+    const field = node("label", "Исполнение", "editor-field process-variant-field");
+    field.htmlFor = "process-variant";
+    const select = node("select");
+    select.id = "process-variant";
+    const placeholder = node("option", "Выберите исполнение");
+    placeholder.value = "";
+    select.append(placeholder);
+    for (const item of controls.variants) {
+      const option = node("option", item.name);
+      option.value = item.id;
+      select.append(option);
+    }
+    select.value = controls.variant?.id || "";
+    select.disabled = controls.pending;
+    select.addEventListener("change", () => controls.choose(select.value));
+    field.append(select);
+    panel.append(field);
+    if (controls.variant) panel.append(node("p", controls.variant.description, "operation-message process-variant-description"));
+    if (controls.variant?.view_box) panel.append(button("Показать вид", controls.showView));
+  }
+
   const messages = [
     controls.pending ? "Qwen читает лист, строит маршрут и ищет ресурсы…" : "",
     controls.error,
-    controls.stale ? "Карточка изменилась. Сверьте черновик с правками. Пересборка читает исходный PDF." : "",
+    controls.stale ? "Карточка изменилась. Пересоберите маршрут с правками инженера." : "",
+    !controls.stale && draft?.corrections ? `Учтено правок инженера · ${draft.corrections}` : "",
     !controls.available ? controls.unavailableMessage : "",
     draft?.warning,
   ].filter(Boolean);
@@ -110,6 +134,38 @@ export function processPanel(draft, review, controls) {
     panel.append(status);
   }
   if (!draft) return panel;
+
+  if (draft.variant?.lengths.length) {
+    const dimensions = node("div", "", "actions process-variant-length");
+    for (const dimension of draft.variant.lengths) {
+      dimensions.append(button(`Номинальная длина · ${dimension.label} мм`, () => controls.openEvidence(dimension.id)));
+    }
+    panel.append(dimensions);
+  }
+
+  if (draft.bound_refs?.length) {
+    const anchors = node("details", "", "process-sheet-checks process-bound-annotations");
+    anchors.append(node("summary", `Размерные линии и выноски · ${draft.bound_refs.length}`));
+    const items = node("ul");
+    const leaderNumbers = new Map();
+    for (const key of draft.bound_refs) {
+      const { label, binding } = draft.evidence[key];
+      let category = binding.kind === "diameter" ? "диаметр" : "линейный размер";
+      if (binding.kind === "thread_leader") {
+        const number = (leaderNumbers.get(label) || 0) + 1;
+        leaderNumbers.set(label, number);
+        category = `выноска ${number}`;
+      }
+      const item = node("li");
+      const link = button(`${label} · ${category}`, () => controls.openEvidence(key));
+      link.dataset.region = key;
+      link.setAttribute("aria-pressed", "false");
+      item.append(link);
+      items.append(item);
+    }
+    anchors.append(items);
+    panel.append(anchors);
+  }
 
   const missing = [];
   if (!draft.sources_loaded.equipment) missing.push("PDF оборудования");

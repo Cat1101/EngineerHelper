@@ -1,4 +1,4 @@
-import { applyEdit, dimensionDescription, editorFields, GEAR_FIELDS, RECORD_GROUPS, TITLE_FIELDS } from "./card-editor.js";
+import { applyEdit, dimensionDescription, editorFields, GEAR_FIELDS, processChanges, RECORD_GROUPS, TITLE_FIELDS } from "./card-editor.js";
 import { readDraft, saveDraft } from "./draft.js";
 import { operationForm, operationSummary } from "./operation.js";
 import { plantLookup } from "./plant-resources.js";
@@ -186,6 +186,7 @@ function show(result, filename) {
   renderCardHeader();
   setTab("dimensions");
   selectRegion(null, false);
+  if (current.pdf_text && !current.process_variants) loadProcessVariants(current);
 }
 
 function renderCardHeader() {
@@ -430,6 +431,17 @@ async function attachPdf(file) {
       reviewNotice("Выбран другой PDF. Укажите исходный файл этой карточки.");
       return;
     }
+    if (drawing.layout_issue === undefined) {
+      const preview = await json(`./api/preview?page=${drawing.source.page}`, {
+        method: "POST", headers: { "Content-Type": "application/pdf" }, body: file,
+      });
+      if (current !== drawing) return;
+      drawing.process_variants = preview.process_variants || [];
+      drawing.layout_issue = preview.layout_issue || "";
+      if (!drawing.process_variants.some(item => item.id === drawing.process_variant)) {
+        drawing.process_variant = "";
+      }
+    }
     pdfFile = file;
     ui.pdfPage.value = drawing.source.page;
     ui.pdfPageForm.hidden = false;
@@ -482,23 +494,38 @@ async function findPlantResources(drawing, panel, question, useQwen) {
 async function buildProcess(drawing) {
   if (!pdfFile || processRequests.has(drawing) || drawing !== current) return;
   const { page, sha256 } = drawing.source;
+  const variant = drawing.process_variant;
+  if (drawing.process_variants?.length && !variant) return;
   processRequests.add(drawing);
   processErrors.delete(drawing);
   renderDetails();
   try {
     const query = new URLSearchParams({ page });
-    const result = await json(`./api/process-draft?${query}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/pdf" },
-      body: pdfFile,
-    });
+    if (variant) query.set("variant", variant);
+    const changes = processChanges(drawing);
+    const request = { method: "POST", body: pdfFile };
+    if (changes) {
+      request.body = new FormData();
+      request.body.append("pdf", pdfFile);
+      request.body.append("changes", JSON.stringify(changes));
+    } else {
+      request.headers = { "Content-Type": "application/pdf" };
+    }
+    const result = await json(`./api/process-draft?${query}`, request);
     if (drawing !== current) return;
     if (result.source.sha256 !== sha256 || result.source.page !== page) {
       throw new Error("Черновик относится к другому листу. Подключите исходный PDF.");
     }
-    drawing.process_draft = result;
-    drawing.process_review = {};
-    drawing.process_stale = false;
+    if ((result.variant?.id || "") !== (variant || "")) {
+      throw new Error("Ответ относится к другому исполнению. Повторите построение.");
+    }
+    if (variant) {
+      drawing.process_runs = { ...drawing.process_runs, [variant]: { draft: result, review: {}, stale: false } };
+    } else {
+      drawing.process_draft = result;
+      drawing.process_review = {};
+      drawing.process_stale = false;
+    }
     await persistDraft();
   } catch (error) {
     processErrors.set(drawing, error.message);
@@ -508,23 +535,79 @@ async function buildProcess(drawing) {
   }
 }
 
+async function loadProcessVariants(drawing) {
+  const { page, sha256 } = drawing.source;
+  try {
+    const query = new URLSearchParams({ page, sha256 });
+    const result = await json(`./api/process-variants?${query}`);
+    if (drawing !== current) return;
+    drawing.process_variants = result.variants;
+  } catch (error) {
+    processErrors.set(drawing, error.message);
+  } finally {
+    if (drawing === current && activeTab === "process") renderDetails();
+  }
+}
+
+function activeProcess(drawing) {
+  if (drawing.pdf_text && !drawing.process_variants) return {};
+  if (drawing.process_variants?.length) return drawing.process_runs?.[drawing.process_variant] || {};
+  return { draft: drawing.process_draft, review: drawing.process_review, stale: drawing.process_stale };
+}
+
+function staleProcessRuns(runs) {
+  if (!runs) return runs;
+  return Object.fromEntries(Object.entries(runs).map(([id, run]) => [id, { ...run, review: {}, stale: true }]));
+}
+
 function renderProcess(drawing) {
   const hasText = Boolean(drawing.pdf_text && drawing.source?.format === "pdf");
-  return processPanel(drawing.process_draft, drawing.process_review || {}, {
-    available: hasText && Boolean(pdfFile),
+  const variant = drawing.process_variants?.find((item) => item.id === drawing.process_variant);
+  const run = activeProcess(drawing);
+  const chooseVariant = Boolean(drawing.process_variants?.length && !variant);
+  return processPanel(run.draft, run.review || {}, {
+    available: hasText && Boolean(pdfFile) && Boolean(drawing.process_variants) && !chooseVariant && !drawing.layout_issue,
     pending: processRequests.has(drawing),
-    error: processErrors.get(drawing),
-    stale: Boolean(drawing.process_stale),
-    unavailableMessage: hasText ? "Для пересборки подключите исходный PDF."
+    error: processErrors.get(drawing) || drawing.layout_issue,
+    stale: Boolean(run.stale),
+    unavailableMessage: drawing.layout_issue ? "" : chooseVariant ? "Выберите исполнение для построения маршрута."
+      : hasText && !drawing.process_variants ? "Проверяем исполнения листа."
+      : hasText ? "Для пересборки подключите исходный PDF."
       : "Для черновика откройте PDF чертежа с текстовым слоем.",
+    variants: drawing.process_variants || [],
+    variant,
+    showView: () => highlightView(variant),
+    choose: (identity) => {
+      drawing.process_variant = identity;
+      processErrors.delete(drawing);
+      renderDetails();
+      selectRegion(null, false);
+      highlightView(drawing.process_variants.find(item => item.id === identity));
+      ui.details.querySelector("#process-variant")?.focus();
+      persistDraft();
+    },
     start: () => buildProcess(drawing),
     openEvidence: selectRegion,
     check: (number, checked) => {
-      if (current !== drawing || drawing.process_stale) return;
-      drawing.process_review = { ...drawing.process_review, [number]: checked };
+      if (current !== drawing || run.stale) return;
+      const review = { ...run.review, [number]: checked };
+      if (variant) {
+        run.review = review;
+      } else {
+        drawing.process_review = review;
+        run.review = review;
+      }
       persistDraft();
     },
   });
+}
+
+function highlightView(variant) {
+  if (!variant?.view_box) return;
+  const [width, height] = current.size;
+  const box = variant.view_box.map((edge, index) => edge * (index % 2 ? height / 1698 : width / 2400));
+  paintSelection(box);
+  ui.caption.textContent = `Основной вид · ${variant.name}`;
 }
 
 function renderDetails() {
@@ -719,6 +802,7 @@ async function saveEdit(remove = false) {
       plant_lookup_stale: Boolean(current.plant_lookup),
       process_stale: Boolean(current.process_draft),
       process_review: {},
+      process_runs: staleProcessRuns(current.process_runs),
       review_state: { ...current.review_state, checked: false },
     };
     const oldFocus = edit.trigger;
@@ -749,6 +833,7 @@ async function undoEdit() {
     plant_lookup_stale: Boolean(current.plant_lookup),
     process_stale: Boolean(current.process_draft),
     process_review: {},
+    process_runs: staleProcessRuns(current.process_runs),
     review_state: { ...current.review_state, checked: false },
   };
   previous = null;
@@ -845,20 +930,31 @@ function selectRegion(region, scroll = true) {
   for (const entry of ui.details.querySelectorAll("[data-region]")) {
     entry.setAttribute("aria-pressed", String(entry.dataset.region === region));
   }
-  const processEvidence = current?.process_draft?.evidence[region];
-  const selectedBox = processEvidence?.box || current?.regions[region]?.box;
+  const processEvidence = current ? activeProcess(current).draft?.evidence[region] : undefined;
+  const nativeEvidence = current?.regions[region];
+  const binding = processEvidence?.binding || nativeEvidence?.binding;
+  const selectedBox = binding?.box || processEvidence?.box || nativeEvidence?.box;
   if (!selectedBox) {
     ui.selection.hidden = true;
     ui.caption.textContent = "Выберите запись в карточке, чтобы увидеть её на листе.";
     return;
   }
   paintSelection(selectedBox);
+  if (binding) paintBinding(binding.path);
   const value = ui.details.querySelector('[aria-pressed="true"] .record-value');
   const label = value?.textContent || processEvidence?.label;
   ui.caption.textContent = label ? `Выделено на чертеже · ${label}` : "Выделена область на чертеже.";
   if (scroll) {
     const a = ui.viewport.getBoundingClientRect();
-    const b = ui.selection.getBoundingClientRect();
+    const sheet = ui.sheet.getBoundingClientRect();
+    const [width, height] = current.size;
+    const [left, top, right, bottom] = selectedBox;
+    const b = {
+      left: sheet.left + left * sheet.width / width,
+      right: sheet.left + right * sheet.width / width,
+      top: sheet.top + top * sheet.height / height,
+      bottom: sheet.top + bottom * sheet.height / height,
+    };
     if (b.left < a.left || b.right > a.right || b.top < a.top || b.bottom > a.bottom) {
       ui.viewport.scrollBy({
         left: b.left + b.width / 2 - a.left - a.width / 2,
@@ -876,7 +972,35 @@ function paintSelection(box) {
     left: percent(left, width), top: percent(top, height),
     width: percent(right - left, width), height: percent(bottom - top, height),
   });
+  ui.selection.replaceChildren();
+  ui.selection.classList.remove("selection-vector");
   ui.selection.hidden = false;
+}
+
+function paintBinding(path) {
+  const [canvasWidth, canvasHeight] = current.size;
+  ui.selection.classList.add("selection-vector");
+  Object.assign(ui.selection.style, { left: "0", top: "0", width: "100%", height: "100%" });
+  for (let index = 1; index < path.length; index += 1) {
+    const [x, y] = path[index - 1];
+    const [endX, endY] = path[index];
+    const dx = endX - x;
+    const dy = endY - y;
+    const stroke = node("span", "selection-line");
+    Object.assign(stroke.style, {
+      left: `${100 * x / canvasWidth}%`,
+      top: `${100 * y / canvasHeight}%`,
+      width: `${100 * Math.hypot(dx, dy) / canvasWidth}%`,
+      transform: `rotate(${Math.atan2(dy, dx)}rad)`,
+    });
+    ui.selection.append(stroke);
+  }
+  for (const [x, y] of [path[0], path[path.length - 1]]) {
+    const point = node("span", "selection-point");
+    point.style.left = `${100 * x / canvasWidth}%`;
+    point.style.top = `${100 * y / canvasHeight}%`;
+    ui.selection.append(point);
+  }
 }
 
 function setZoom(value) {

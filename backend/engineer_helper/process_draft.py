@@ -7,7 +7,16 @@ from pathlib import Path
 import pdfplumber
 from PIL import Image
 
+from .drawing_variants import REFERENCE_SIZE, mask_image, overlaps, project_box
+from .pdf_dimensions import (
+    DEVIATION,
+    FIT,
+    NUMBER,
+    page_labels,
+    spline_signatures,
+)
 from .plant_resources import MODEL_ERRORS, check_text, find_sources
+from .process_changes import scoped_changes
 from .qwen import QwenClient, parse_response
 from .thread_labels import normalize_thread_text, thread_callout
 from .vision import encode_image
@@ -20,7 +29,7 @@ KINDS = {
     "drilling": ("Сверлильная", "вертикально сверлил"),
     "boring": ("Расточная", "расточн"),
     "threading": ("Резьбонарезная", "сверлильн"),
-    "splines": ("Обработка шлицев", "шлицев"),
+    "splines": ("Обработка шлицев", "шлиц"),
     "fitting": ("Доводочная", "доводочн"),
     "heat_treatment": ("Термическая", "термическ"),
     "grinding": ("Шлифовальная", "круглошлифовальн"),
@@ -32,6 +41,50 @@ KINDS = {
 RESOURCE_TOOLS = {"search_equipment", "search_warehouse"}
 LAYER_LIMIT = re.compile(
     r"\b(hv|h)\s*([<>≤≥=]=?)\s*(\d+(?:[,.]\d+)?)", re.IGNORECASE
+)
+DIAMETER_FIT = re.compile(
+    r"[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)\s*([A-Za-zА-Яа-я]{1,2})\s*(\d{1,2})(?!\d)",
+    re.IGNORECASE,
+)
+DIAMETER_LABEL = re.compile(r"[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)", re.IGNORECASE)
+MEASUREMENT = re.compile(
+    r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(?:мм|кг)\b", re.IGNORECASE
+)
+THREAD_SPEC = re.compile(r"\bm(\d{1,3})(?:\s*x\s*(\d+(?:\.\d+)?))?(?!\d)")
+FIT_ALIASES = str.maketrans("НнКк", "HhKk")
+DIAMETER_DEVIATIONS = re.compile(
+    rf"[⌀Ø∅]\s*({NUMBER})\s*({FIT})\s*"
+    rf"\(\s*({DEVIATION})(?:\s*/\s*({DEVIATION}))?\s*\)"
+)
+EXECUTION_NOTE = re.compile(
+    r"\bдля\s+исполнения\s+[^.;\n]{0,80}?[-–‑](\d{2})\b", re.IGNORECASE
+)
+CENTRAL_HOLE = re.compile(
+    rf"(?:центральн|осев)\w*\s+отверсти\w*\s*[⌀Ø∅]\s*({NUMBER})", re.IGNORECASE
+)
+EXTERNAL_THREAD_SURFACE = re.compile(
+    rf"наружн\w*\s+резьб\w*\s+[МM](\d+)(?:[×xх]{NUMBER})?(?:[-–]\d+[a-z])?"
+    rf"\s+на\s+(?:ступени|поверхности|шейке)\s*[⌀Ø∅]\s*({NUMBER})",
+    re.IGNORECASE,
+)
+PILOT_HOLE = re.compile(
+    rf"[⌀Ø∅]\s*({NUMBER})\s*(?:мм\s*)?под\s+(?:резьбу\s*)?[МM](\d+)",
+    re.IGNORECASE,
+)
+THREAD_TOTAL = re.compile(
+    r"\b(\d+)\s*(?:резьбов\w*\s+)?(?:отверсти[йя]|отв\.?)\s+[MМ]\s*(\d+)\b",
+    re.IGNORECASE,
+)
+NITRIDING_STEP = re.compile(
+    r"(?:^|[:.!?;]\s*|\b(?:провести|выполнить|затем|далее)\s+)азотирование\b|\bазотировать\b",
+    re.IGNORECASE,
+)
+ACTION_SENTENCE_END = re.compile(
+    r"(?<!отв\.)(?<!п\.)(?<=[.!?])\s+(?=[А-ЯЁA-Z])"
+)
+UNSAFE_LAYER_REMOVAL = re.compile(
+    r"\b(?:снять|удалить)\s+(?:весь\s+)?(?:азотированный|упрочн[её]нный)\s+слой",
+    re.IGNORECASE,
 )
 SURFACE_REMOVAL = {
     "turning",
@@ -54,50 +107,111 @@ def process_skill():
     return path.read_text(encoding="utf-8")
 
 
-def sheet_text(path, page):
+def sheet_text(path, page, variant=None, *, suppressed=(), size=None):
     with pdfplumber.open(path) as document:
-        text = document.pages[page - 1].extract_text() or ""
-    lines = dict.fromkeys(
-        line.strip() for line in text.splitlines() if line.strip()
-    )
-    compact = "\n".join(lines).replace("\uf0c7", "⌀").replace("\uf0c6", "⌀")
-    if len(compact) <= 4600:
-        return compact
-    return compact[:1500] + "\n…\n" + compact[-3000:]
+        sheet = document.pages[page - 1]
+        if variant or suppressed:
+            scale = (
+                sheet.width / REFERENCE_SIZE[0],
+                sheet.height / REFERENCE_SIZE[1],
+            )
+            masks = [
+                tuple(
+                    edge * scale[index % 2] for index, edge in enumerate(box)
+                )
+                for box in (variant.masks if variant else ())
+            ]
+            for box in suppressed:
+                masks.append(
+                    tuple(
+                        edge * (sheet.width, sheet.height)[i % 2] / size[i % 2]
+                        for i, edge in enumerate(box)
+                    )
+                )
+
+            def retained(item):
+                if item["object_type"] != "char":
+                    return True
+                box = (item["x0"], item["top"], item["x1"], item["bottom"])
+                return not any(overlaps(box, mask) for mask in masks)
+
+            sheet = sheet.filter(retained)
+        labels = sorted(
+            page_labels(sheet), key=lambda item: (item.box[1], item.box[0])
+        )
+    compact = "\n".join(item.text for item in labels)
+    if len(compact) > 4600:
+        compact = compact[:1500] + "\n…\n" + compact[-3000:]
+    if variant and variant.extra_text:
+        compact += "\n" + variant.extra_text
+    return compact
 
 
-def sheet_inputs(raster, native, page):
-    evidence = {}
+def sheet_inputs(raster, native, page, variant=None, changes=None):
+    with Image.open(raster) as original:
+        size = original.size
+        masks = (
+            [project_box(box, size) for box in variant.masks]
+            if variant
+            else []
+        )
+        suppressed, updates = scoped_changes(changes, native, size, masks)
+        image = mask_image(original, [*masks, *suppressed.values()])
+    evidence = dict(updates)
     candidates = native["card"]["dimensions"]
     ordered = sorted(
         candidates, key=lambda item: item["text_status"] != "extracted"
     )
-    for item in ordered[:180]:
+    for item in ordered:
         key = item["region"]
+        if key in suppressed:
+            continue
+        box = native["regions"][key]["box"]
+        if any(overlaps(box, mask) for mask in masks):
+            continue
         evidence[key] = {
             "label": item["raw"],
-            "box": native["regions"][key]["box"],
+            "box": box,
             "status": item["text_status"],
         }
+        binding = native["regions"][key].get("binding")
+        if binding and not any(
+            overlaps(binding["box"], mask) for mask in masks
+        ):
+            evidence[key]["binding"] = binding
 
-    with Image.open(raster) as image:
-        width, height = image.size
+    with image:
         visuals = [
-            {"type": "text", "text": "Общий вид листа"},
+            {
+                "type": "text",
+                "text": "Лист в пределах выбранного исполнения"
+                if variant
+                else "Общий вид листа",
+            },
             encode_image(image, max_side=3000, png=True),
         ]
-        zones = (
+        default_zones = (
             ("Верхняя левая часть", (0, 0, 0.60, 0.60)),
             ("Верхняя правая часть", (0.48, 0, 1, 0.60)),
             ("Нижняя левая часть", (0, 0.48, 0.60, 1)),
             ("Нижняя правая часть", (0.48, 0.48, 1, 1)),
         )
-        for index, (label, limits) in enumerate(zones, 1):
-            key = f"sheet{index}"
-            dimensions = (width, height, width, height)
-            box = [
-                round(edge * size) for edge, size in zip(limits, dimensions)
+        zones = (
+            [(label, project_box(box, size)) for label, box in variant.zones]
+            if variant
+            else [
+                (
+                    label,
+                    tuple(
+                        round(edge * size[index % 2])
+                        for index, edge in enumerate(limits)
+                    ),
+                )
+                for label, limits in default_zones
             ]
+        )
+        for index, (label, box) in enumerate(zones, 1):
+            key = f"sheet{index}"
             evidence[key] = {"label": label, "box": box, "status": "zone"}
             visuals.extend(
                 [
@@ -111,21 +225,235 @@ def sheet_inputs(raster, native, page):
         {
             "stage": "plan",
             "page": page,
-            "sheet_text": sheet_text(raster.with_suffix(".pdf"), page),
-            "drawing_evidence": {
-                key: {
-                    "label": item["label"],
-                    "status": item["status"],
-                    "box": item["box"],
-                }
-                for key, item in evidence.items()
-            },
+            "sheet_text": sheet_text(
+                raster.with_suffix(".pdf"),
+                page,
+                variant,
+                suppressed=list(suppressed.values()),
+                size=size,
+            ),
+            "engineer_records": updates,
+            "removed_regions": list(suppressed),
+            "drawing_evidence": evidence,
             "allowed_operations": {
                 key: title for key, (title, _) in KINDS.items()
             },
         },
         visuals,
     )
+
+
+def variant_preview(variant, evidence, raster):
+    if not variant.length_box:
+        return {**variant.public(), "lengths": []}
+    with Image.open(raster) as image:
+        length_box = project_box(variant.length_box, image.size)
+    lengths = [
+        {"id": key, "label": item["label"]}
+        for key, item in evidence.items()
+        if item["status"] != "zone"
+        and item["box"]
+        and overlaps(item["box"], length_box)
+    ]
+    return {**variant.public(), "lengths": lengths}
+
+
+def fit_signatures(text):
+    return {
+        (match[1].replace(",", "."), match[2].translate(FIT_ALIASES), match[3])
+        for match in DIAMETER_FIT.finditer(text)
+    }
+
+
+def deviation_signatures(text):
+    normalized = (
+        text.translate(FIT_ALIASES).replace(",", ".").replace("−", "-")
+    )
+    return {
+        match.groups() for match in DIAMETER_DEVIATIONS.finditer(normalized)
+    }
+
+
+def validate_variant_plan(
+    operations, checks, variant, evidence=None, sheet_text=""
+):
+    fits = fit_signatures(sheet_text)
+    splines = spline_signatures(sheet_text)
+    diameters = {
+        value.replace(",", ".") for value in DIAMETER_LABEL.findall(sheet_text)
+    }
+    source_text = "\n".join(
+        [sheet_text, *(item["label"] for item in (evidence or {}).values())]
+    )
+    numbers = {
+        n.replace(",", ".")
+        for n in re.findall(r"\d+(?:[.,]\d+)?", source_text)
+    }
+    threads = set(THREAD_SPEC.findall(normalize_thread_text(source_text)))
+    deviations = deviation_signatures(sheet_text)
+    verified_holes = set()
+    counts = {}
+    for spec in (evidence or {}).values():
+        label = spec["label"]
+        if spec.get("source") == "engineer" and spec.get("deviations"):
+            rows = spec["deviations"]
+            values = "/".join(
+                value for value in (rows["upper"], rows["lower"]) if value
+            )
+            label = f"{label.split('(')[0]}({values})"
+        deviations.update(deviation_signatures(label))
+        if (
+            spec.get("kind") == "hole_diameter"
+            and spec.get("source") == "engineer"
+        ):
+            verified_holes.update(DIAMETER_LABEL.findall(label))
+        splines.update(spline_signatures(label))
+        fits.update(fit_signatures(label))
+        diameters.update(
+            value.replace(",", ".") for value in DIAMETER_LABEL.findall(label)
+        )
+        thread = (
+            thread_callout(spec["label"])
+            if spec["status"] == "extracted"
+            and spec.get("section", "dimensions") == "dimensions"
+            else None
+        )
+        if thread and thread["count"]:
+            key = thread["diameter_mm"]
+            counts[key] = max(counts.get(key, 0), thread["count"])
+
+    def unverified(text):
+        if not source_text.strip():
+            return False
+        if any(
+            float(diameter.replace(",", ".")) < int(nominal)
+            for nominal, diameter in EXTERNAL_THREAD_SURFACE.findall(text)
+        ):
+            return True
+        if any(
+            n.replace(",", ".") not in numbers
+            for n in MEASUREMENT.findall(text)
+        ):
+            return True
+        for nominal, pitch in THREAD_SPEC.findall(normalize_thread_text(text)):
+            if not any(
+                nominal == n and (not pitch or pitch == p) for n, p in threads
+            ):
+                return True
+        if spline_signatures(text) - splines:
+            return True
+        if deviation_signatures(text) - deviations:
+            return True
+        if (
+            set(CENTRAL_HOLE.findall(text))
+            - verified_holes
+            - set(CENTRAL_HOLE.findall(sheet_text))
+        ):
+            return True
+        if set(PILOT_HOLE.findall(text)) - set(
+            PILOT_HOLE.findall(source_text)
+        ):
+            return True
+        if fit_signatures(text) - fits:
+            return True
+        claimed = {
+            value.replace(",", ".") for value in DIAMETER_LABEL.findall(text)
+        }
+        if claimed - diameters:
+            return True
+        proposed = {}
+        for match in THREAD_TOTAL.finditer(text):
+            diameter = int(match[2])
+            proposed[diameter] = proposed.get(diameter, 0) + int(match[1])
+        return any(
+            diameter in counts and count > counts[diameter]
+            for diameter, count in proposed.items()
+        )
+
+    def foreign_variant(text):
+        if not variant:
+            return False
+        return variant.conflicts(text) or any(
+            not variant.name.endswith("-" + suffix)
+            for suffix in EXECUTION_NOTE.findall(text)
+        )
+
+    findings = []
+    for operation in operations:
+        action = operation["action"]
+        if operation.get("kind") in {"drilling", "boring"} or re.search(
+            r"\bрасточ\w*", action, re.IGNORECASE
+        ):
+            unresolved = set(DIAMETER_LABEL.findall(action)) - verified_holes
+            if unresolved:
+                labels = ", ".join(f"⌀{value}" for value in sorted(unresolved))
+                operation["hold"] = (
+                    f"Подтвердите назначение {labels}. Диаметр на виде может "
+                    "относиться к окружности расположения или наружной поверхности."
+                )
+                operation["searches"] = [
+                    search
+                    for search in operation["searches"]
+                    if search[0] == "search_equipment" or search[2] is not None
+                ]
+        foreign = foreign_variant(operation["action"])
+        if foreign or unverified(operation["action"]):
+            sentences = ACTION_SENTENCE_END.split(operation["action"])
+            retained = [
+                text
+                for text in sentences
+                if not foreign_variant(text) and not unverified(text)
+            ]
+            if unverified(" ".join(retained)):
+                retained = [
+                    text for text in retained if not THREAD_TOTAL.search(text)
+                ]
+            if not retained and operation.get("kind") == "inspection":
+                retained = [
+                    "Провести окончательный контроль по подтверждённым требованиям выбранного исполнения."
+                ]
+            operation["action"] = (
+                " ".join(retained)
+                or "Переход требует сверки по выбранному исполнению."
+            )
+            operation["hold"] = (
+                "Qwen предложила обозначение соседнего исполнения. Сверить переход по выделенному виду."
+                if foreign
+                else "Сверить числовой параметр с размерной линией или отдельной выноской."
+            )
+            operation["searches"] = [
+                search
+                for search in operation["searches"]
+                if not foreign
+                and (
+                    search[2] is not None
+                    or (
+                        search[0] == "search_equipment"
+                        and not re.search(r"\d", search[1])
+                    )
+                )
+            ]
+            findings.append(operation["number"])
+        else:
+            operation["searches"] = [
+                search
+                for search in operation["searches"]
+                if not foreign_variant(search[1])
+            ]
+        operation["checks"] = [
+            text
+            for text in operation["checks"]
+            if not foreign_variant(text) and not unverified(text)
+        ]
+    checks[:] = [
+        text
+        for text in checks
+        if not foreign_variant(text) and not unverified(text)
+    ]
+    if findings:
+        checks.append(
+            f"В операциях {', '.join(findings)} требуется сверка переходов с видом выбранного исполнения."
+        )
 
 
 def text_list(value, limit=4):
@@ -156,7 +484,10 @@ def thread_references(action, evidence):
     )
     verified = {}
     for key, item in evidence.items():
-        if item["status"] != "extracted":
+        if (
+            item["status"] != "extracted"
+            or item.get("section", "dimensions") != "dimensions"
+        ):
             continue
         thread = thread_callout(item["label"])
         if thread and str(thread["diameter_mm"]) in nominal:
@@ -165,7 +496,13 @@ def thread_references(action, evidence):
                 thread["pitch_mm"],
                 thread["tolerance"],
             )
-            verified.setdefault(code, key)
+            binding = item.get("binding") or {}
+            target = (
+                tuple(binding["path"][-1])
+                if binding.get("kind") == "thread_leader"
+                else None
+            )
+            verified.setdefault((*code, target), key)
     return list(verified.values())
 
 
@@ -213,6 +550,15 @@ def searches_for(operation, kind, evidence):
     default = ("search_equipment", KINDS[kind][1], None)
     if default[1] and default not in searches:
         searches.append(default)
+    if kind == "splines" or (
+        kind == "milling" and "шлиц" in operation["action"].casefold()
+    ):
+        for fallback in (
+            ("search_equipment", "шлиц", None),
+            ("search_warehouse", "фреза шлицевая", None),
+        ):
+            if fallback not in searches:
+                searches.append(fallback)
     if kind == "threading":
         for key in known_ids(operation.get("drawing_refs"), evidence):
             label = evidence[key]
@@ -261,9 +607,8 @@ def require_nitrided_layer_review(operations, sheet_text, sheet_checks=None):
     for operation in operations:
         if operation["kind"] in {"heat_treatment", "inspection"}:
             operation["action"] = restore_limits(operation["action"])
-        if (
-            operation["kind"] == "heat_treatment"
-            and "азотир" in operation["action"].casefold()
+        if operation["kind"] == "heat_treatment" and NITRIDING_STEP.search(
+            operation["action"]
         ):
             treated = True
             found = True
@@ -271,9 +616,22 @@ def require_nitrided_layer_review(operations, sheet_text, sheet_checks=None):
             if search not in operation["searches"]:
                 operation["searches"].append(search)
         elif treated and operation["kind"] in SURFACE_REMOVAL:
-            operation["hold"] = (
-                "До снятия материала согласовать поверхность, припуск и контроль "
-                "остаточной глубины азотированного слоя."
+            sentences = ACTION_SENTENCE_END.split(operation["action"])
+            retained = [
+                sentence
+                for sentence in sentences
+                if not UNSAFE_LAYER_REMOVAL.search(sentence)
+            ]
+            operation["action"] = (
+                " ".join(retained)
+                or "Согласовать допустимый переход по упрочнённой поверхности."
+            )
+            operation.setdefault(
+                "hold",
+                (
+                    "До снятия материала согласовать поверхность, припуск и контроль "
+                    "остаточной глубины азотированного слоя."
+                ),
             )
     if not found:
         return [
@@ -394,7 +752,15 @@ def source_selections(answer, operations):
 
 
 def build_process_draft(
-    raster, native, page, documents, catalog, *, client=None
+    raster,
+    native,
+    page,
+    documents,
+    catalog,
+    *,
+    client=None,
+    variant=None,
+    changes=None,
 ):
     if client is None:
         client = QwenClient()
@@ -403,22 +769,42 @@ def build_process_draft(
             or os.getenv("QWEN_PLANT_MODEL")
             or client.model
         )
-    evidence, inputs, images = sheet_inputs(raster, native, page)
+    evidence, inputs, images = sheet_inputs(
+        raster, native, page, variant, changes
+    )
+    updates = inputs.get("engineer_records", {})
+    removed = inputs.get("removed_regions", [])
+    bound_refs = [key for key, item in evidence.items() if item.get("binding")]
+    variant_info = (
+        variant_preview(variant, evidence, raster) if variant else None
+    )
+    if variant_info:
+        inputs["drawing_variant"] = variant_info
     try:
         visual_input = {
             "stage": "observe",
             "page": page,
             "sheet_text": inputs["sheet_text"],
+            "engineer_records": updates,
+            "removed_regions": removed,
             "zones": {
                 key: item["label"]
                 for key, item in evidence.items()
                 if item["status"] == "zone"
             },
+            "bound_annotations": {key: evidence[key] for key in bound_refs},
         }
+        if variant_info:
+            visual_input["drawing_variant"] = variant_info
         visual = model_json(
             client, visual_input, images=images, max_tokens=11000
         )
-        inputs["visual_observations"] = design_observations(visual, evidence)
+        observations = design_observations(visual, evidence)
+        inputs["visual_observations"] = [
+            item
+            for item in observations
+            if not variant or not variant.conflicts(item["text"])
+        ]
         plan = model_json(client, inputs, max_tokens=10000)
         operations, checks = normalize_plan(plan, evidence)
     except MODEL_ERRORS as error:
@@ -426,8 +812,24 @@ def build_process_draft(
             "Qwen не собрала маршрут. Повторите построение."
         ) from error
 
+    validate_variant_plan(
+        operations, checks, variant, evidence, inputs["sheet_text"]
+    )
+    if variant and not variant.length_box:
+        checks.append(
+            "Сверьте общие поверхности, сечения и применимость технических требований к выбранному исполнению."
+        )
+    requirements = [
+        item["label"]
+        for item in updates.values()
+        if item["section"] == "requirements"
+    ]
     checks.extend(
-        require_nitrided_layer_review(operations, inputs["sheet_text"], checks)
+        require_nitrided_layer_review(
+            operations,
+            "\n".join([inputs["sheet_text"], *requirements]),
+            checks,
+        )
     )
 
     for operation in operations:
@@ -470,10 +872,17 @@ def build_process_draft(
     refs = {
         key for operation in operations for key in operation["drawing_refs"]
     }
+    if variant_info:
+        refs.update(item["id"] for item in variant_info["lengths"])
+    refs.update(bound_refs)
+    refs.update(updates)
     return {
         "status": "draft",
+        "corrections": len(set(removed) | set(updates)),
         "model": client.model,
+        "variant": variant_info,
         "operations": operations,
+        "bound_refs": bound_refs,
         "evidence": {
             key: item for key, item in evidence.items() if key in refs
         },
