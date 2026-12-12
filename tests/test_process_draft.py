@@ -187,6 +187,88 @@ class ProcessDraftTest(unittest.TestCase):
         self.assertEqual(operations[0]["machines"], ["005/S1"])
         self.assertEqual(operations[0]["tools"], ["005/S2"])
 
+    def test_single_run_links_decisions_audit_and_catalog_sources(self):
+        documents = Mock()
+        documents.search.return_value = [
+            {"text": "Участок А · станок", "document": "a.pdf", "page": 3},
+            {"text": "Участок Б · станок", "document": "a.pdf", "page": 4},
+        ]
+        decision = {"issue": "Группа", "note": "Сверять отдельно"}
+        self.plan["operations"][0]["surface_ids"] = ["S01"]
+        replies = [
+            {
+                "observations": [{"text": "Размер", "drawing_refs": ["pdf8"]}],
+                "surfaces": [
+                    {
+                        "name": "Резьба",
+                        "dimension_refs": ["pdf8"],
+                        "requirement_refs": ["sheet1"],
+                        "nitriding_refs": ["sheet1", "unknown"],
+                    }
+                ],
+            },
+            self.plan,
+            {
+                "findings": [
+                    {
+                        "kind": "conflict",
+                        "title": "Сверить шаг",
+                        "impact": "Уточнить выбор метчика",
+                        "surface_ids": ["S01"],
+                        "operation_numbers": ["005"],
+                        "drawing_refs": ["pdf8", "pdf9"],
+                    }
+                ]
+            },
+            {
+                "selections": {
+                    "005": {
+                        "machines": ["005/S1"],
+                        "alternatives": ["005/S2"],
+                        "shop": "Участок А",
+                    }
+                }
+            },
+        ]
+        client = Mock(model="qwen")
+        client.complete.side_effect = [
+            {"content": json.dumps(answer)} for answer in replies
+        ]
+        with patch(
+            "engineer_helper.process_draft.sheet_inputs",
+            return_value=(
+                self.evidence,
+                {"stage": "plan", "sheet_text": ""},
+                [],
+            ),
+        ):
+            result = build_process_draft(
+                Path("drawing.png"),
+                {},
+                1,
+                documents,
+                Catalog(),
+                client=client,
+                changes={"decisions": [decision], "variant": ""},
+            )
+        tasks = [
+            json.loads(call.args[0][1]["content"])
+            for call in client.complete.call_args_list
+        ]
+        self.assertEqual(
+            [task["stage"] for task in tasks],
+            ["observe", "plan", "audit", "select"],
+        )
+        for task in tasks[:3]:
+            self.assertEqual(task["engineer_decisions"], [decision])
+        self.assertEqual(result["audit_status"], "reviewed")
+        self.assertEqual(result["surfaces"][0]["nitriding_refs"], ["sheet1"])
+        self.assertIn("азотирование", result["findings"][0]["title"])
+        self.assertIn("pdf9", result["evidence"])
+        assessment = result["operations"][0]["feasibility"]
+        self.assertEqual(assessment["shop"], "Участок А")
+        self.assertEqual(assessment["alternatives"], ["005/S2"])
+
     def test_keeps_generated_operations_and_local_sources_if_selection_fails(
         self,
     ):

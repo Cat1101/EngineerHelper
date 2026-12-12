@@ -161,7 +161,7 @@ def review_decisions(changes, variant):
     return result
 
 
-def route_gaps(surfaces, operations):
+def route_gaps(surfaces, operations, *, nitriding_numbers=()):
     gaps = []
     by_number = {op["number"]: op for op in operations}
     for surface in surfaces:
@@ -176,6 +176,12 @@ def route_gaps(surfaces, operations):
             missing.append("обработка")
         if "inspection" not in kinds:
             missing.append("контроль")
+        missing_layer = surface.get("nitriding_refs") and not any(
+            number in nitriding_numbers and not by_number[number].get("hold")
+            for number in numbers
+        )
+        if missing_layer:
+            missing.append("азотирование")
         if missing:
             gaps.append(
                 {

@@ -68,6 +68,17 @@ def callout_type(item):
     return None
 
 
+def has_tolerance(item):
+    label = item["label"]
+    thread = thread_callout(label)
+    return bool(
+        item.get("deviations")
+        or FIT_CALLOUT.match(label)
+        or EXTERNAL_THREAD.fullmatch(label)
+        or (thread and thread["tolerance"])
+    )
+
+
 def surface_map(answer, evidence, variant):
     raw = answer.get("surfaces")
     if not isinstance(raw, list):
@@ -85,11 +96,21 @@ def surface_map(answer, evidence, variant):
         }
         if not refs["dimension_refs"]:
             continue
+        for key in refs["dimension_refs"]:
+            if (
+                has_tolerance(evidence[key])
+                and key not in refs["tolerance_refs"]
+            ):
+                refs["tolerance_refs"].append(key)
+        nitriding = known_ids(
+            row.get("nitriding_refs"), refs["requirement_refs"]
+        )
         surfaces.append(
             {
                 "id": f"S{len(surfaces) + 1:02}",
                 "name": name,
                 "source": "qwen",
+                "nitriding_refs": nitriding,
                 "status": "needs_review",
                 **refs,
             }
@@ -105,7 +126,8 @@ def surface_map(answer, evidence, variant):
                 "name": name,
                 "source": "callout",
                 "dimension_refs": [key],
-                "tolerance_refs": [key] if item.get("deviations") else [],
+                "tolerance_refs": [key] if has_tolerance(item) else [],
+                "nitriding_refs": [],
                 "roughness_refs": [],
                 "requirement_refs": [],
                 "status": "needs_review",

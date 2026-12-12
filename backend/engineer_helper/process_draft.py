@@ -904,7 +904,15 @@ def build_process_draft(
         )
     )
 
-    findings = route_gaps(surfaces, operations)
+    nitriding_numbers = {
+        op["number"]
+        for op in operations
+        if op["kind"] == "heat_treatment"
+        and NITRIDING_STEP.search(op["action"])
+    }
+    findings = route_gaps(
+        surfaces, operations, nitriding_numbers=nitriding_numbers
+    )
     findings.extend(group_conflicts(evidence, surfaces))
     audit_status = "unavailable"
     try:

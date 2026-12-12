@@ -40,6 +40,7 @@ class ProcessAuditTest(unittest.TestCase):
         spheres, thread = self.surfaces
         self.assertEqual(thread["dimension_refs"], ["c"])
         self.assertEqual(thread["source"], "callout")
+        self.assertEqual(thread["tolerance_refs"], ["c"])
         self.assertEqual(spheres["requirement_refs"], ["b"])
 
     def test_generic_inspection_and_held_transition_do_not_close_gaps(self):
@@ -55,6 +56,23 @@ class ProcessAuditTest(unittest.TestCase):
         self.assertEqual(len(route_gaps(self.surfaces, self.operations)), 1)
         self.operations[0]["hold"] = "Сверить"
         self.assertEqual(len(route_gaps(self.surfaces, self.operations)), 2)
+
+    def test_nitriding_of_another_surface_cannot_cover_this_one(self):
+        surface = self.surfaces[0]
+        surface["nitriding_refs"] = ["b"]
+        surface["operation_numbers"] = ["005", "010"]
+        operations = [
+            *self.operations,
+            {"number": "015", "kind": "heat_treatment"},
+        ]
+        [issue] = route_gaps([surface], operations, nitriding_numbers={"015"})
+        self.assertIn("азотирование", issue["title"])
+        self.assertIn("b", issue["drawing_refs"])
+        surface["operation_numbers"].append("015")
+        self.assertTrue(route_gaps([surface], operations))
+        self.assertFalse(
+            route_gaps([surface], operations, nitriding_numbers={"015"})
+        )
 
     def test_conflict_retains_both_sources_and_only_current_operations(self):
         conflict = {
