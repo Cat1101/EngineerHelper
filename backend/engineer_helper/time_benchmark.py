@@ -11,6 +11,7 @@ from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
 
+from .norm_sources import norm_sources
 from .plant_catalog import Catalog
 from .plant_documents import PlantDocuments
 from .qwen import QwenClient, load_environment
@@ -104,6 +105,8 @@ def main():
     parser.add_argument("--model", required=True)
     parser.add_argument("--equipment", type=Path, required=True)
     parser.add_argument("--tools", type=Path, required=True)
+    parser.add_argument("--capabilities", type=Path)
+    parser.add_argument("--handbook", type=Path)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument(
         "--variant",
@@ -119,6 +122,12 @@ def main():
     root = args.out
     root.mkdir(parents=True)
     paths = [args.equipment, args.tools, *args.drawings]
+    documents = [args.equipment]
+    if args.capabilities:
+        documents.append(args.capabilities)
+        paths.append(args.capabilities)
+    if args.handbook:
+        paths.append(args.handbook)
     hashes = archive_sources(paths, root / "sources")
     version = subprocess.check_output(
         [
@@ -144,9 +153,8 @@ def main():
     )
     settings = SimpleNamespace(
         client_dir=Path("client"),
-        plant_documents=PlantDocuments(
-            root / "index.sqlite3", [args.equipment]
-        ),
+        plant_documents=PlantDocuments(root / "index.sqlite3", documents),
+        norms=norm_sources(args.capabilities, args.handbook),
         plant_catalog=Catalog.from_paths(None, args.tools),
     )
     with AnalysisServer(("127.0.0.1", 0), settings) as server:

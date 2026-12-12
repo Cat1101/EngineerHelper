@@ -966,6 +966,7 @@ def build_process_draft(
     catalog,
     *,
     client=None,
+    norms=None,
     variant=None,
     changes=None,
 ):
@@ -982,6 +983,7 @@ def build_process_draft(
     updates = inputs.get("engineer_records", {})
     decisions = review_decisions(changes, variant)
     inputs["engineer_decisions"] = decisions
+    inputs["stock_sources"] = (norms or {}).get("stock", {})
     prior = (changes or {}).get("route")
     if prior is not None:
         if (

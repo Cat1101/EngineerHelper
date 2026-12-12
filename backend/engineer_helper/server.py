@@ -22,6 +22,7 @@ from PIL import Image, ImageOps
 from .casting import Foundry, casting_check
 from .drawing_variants import drawing_variants, select_variant
 from .machining_time import calculate_operation
+from .norm_sources import norm_sources
 from .operation_draft import create_draft
 from .pdf_card import build_pdf_card
 from .pdf_geometry import review_pdf_geometry
@@ -136,6 +137,7 @@ class AnalysisServer(ThreadingHTTPServer):
         self.catalog = getattr(settings, "plant_catalog", Catalog())
         self.plant_documents = getattr(settings, "plant_documents", None)
         self.foundry = getattr(settings, "foundry", None)
+        self.norms = getattr(settings, "norms", {})
 
     def check_stock(self, card):
         stock = card.get("stock") or {}
@@ -290,6 +292,7 @@ class AnalysisServer(ThreadingHTTPServer):
                 self.plant_documents,
                 self.catalog,
                 client=client,
+                norms=self.norms,
                 variant=variant,
                 changes=changes,
             )
@@ -738,6 +741,8 @@ def main():
     parser.add_argument("--weights", type=Path, default=root / "weights")
     parser.add_argument("--machine-catalog", type=Path)
     parser.add_argument("--tool-inventory", type=Path)
+    parser.add_argument("--capabilities", type=Path)
+    parser.add_argument("--handbook", type=Path)
     parser.add_argument("--plant-pdf", type=Path, action="append", default=[])
     parser.add_argument(
         "--plant-index",
@@ -757,6 +762,9 @@ def main():
         settings.plant_catalog = Catalog.from_paths(
             settings.machine_catalog, settings.tool_inventory
         )
+        settings.norms = norm_sources(settings.capabilities, settings.handbook)
+        if settings.capabilities:
+            settings.plant_pdf.append(settings.capabilities)
         if settings.plant_pdf:
             settings.plant_documents = PlantDocuments(
                 settings.plant_index, settings.plant_pdf
