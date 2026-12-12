@@ -6,6 +6,8 @@ const measures = ["piece", "setup", "batch_size", "batch", "unit"];
 const modeTitles = { sources: "Только источники", assistant: "Помощник" };
 const labels = { piece: "Тшт", setup: "Тпз", batch: "Партия", unit: "Тшт-к" };
 const parameters = { ...labels, batch_size: "Партия", auxiliary: "Тв", service: "Обслуживание",
+  service_percent: "Обслуживание", rest_percent: "Отдых", handling_gross: "Установка и снятие с добавками",
+  transition_time: "Вспомогательное время на проход",
   rest: "Отдых", service_rest_percent: "Обслуживание и отдых", prepare: "Подготовка",
   finish: "Завершение", setup_total: "Комплекс Тпз", before: "До обработки", after: "После обработки",
   length: "Длина", diameter: "Диаметр", approach: "Подвод", overrun: "Перебег", passes: "Проходы",

@@ -121,9 +121,18 @@ class RouteSearchTests(unittest.TestCase):
 
     def test_unavailable_private_source(self):
         self.stage(external=False)
-        RouteSearch(self.store).run(self.consult, self.operation, {})
+        search = RouteSearch(self.store)
+        search.run(self.consult, self.operation, {})
+        self.assertEqual(search.requests, 0)
         self.assertFalse(self.operation["retrieval"]["sent"])
         self.assertNotIn("auxiliary", self.operation["calculation"]["fields"])
+
+    def test_local_only_does_not_consult_model_even_if_sharing_allowed(self):
+        self.stage()
+        search = RouteSearch(self.store, use_model=False)
+        search.run(None, self.operation, {})
+        self.assertEqual(search.report()["requests"], 0)
+        self.assertIn("Локальный", self.operation["retrieval"]["stop"])
 
     def test_gross_card_rejected(self):
         self.stage(gross=True)

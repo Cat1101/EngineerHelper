@@ -299,13 +299,12 @@ class AnalysisServer(ThreadingHTTPServer):
                 )
             variant = select_variant(source, identity, layout)
             retrieval = None
-            if self.knowledge and getattr(
-                self.settings, "knowledge_qwen", False
-            ):
+            if self.knowledge:
                 retrieval = RouteSearch(
                     self.knowledge,
                     self.encoder,
                     getattr(self.settings, "knowledge_limits", None),
+                    use_model=getattr(self.settings, "knowledge_qwen", False),
                 )
             result = build_process_draft(
                 path,

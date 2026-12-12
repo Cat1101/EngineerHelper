@@ -1,5 +1,6 @@
 """Rebuild dependencies for a versioned operation from its saved inputs."""
 
+from .nii_links import link_dependencies
 from .parameters import derive, parameter, status_of
 from .route_plan import positive
 from .time_coverage import CUTTING, input_steps
@@ -276,7 +277,10 @@ def trace_operation(operation, evidence, gaps):
     action_graph(graph, fields)
     for selected in fields.get("source_inputs", {}).values():
         key = selected["scope"] + "." + selected["parameter"]
-        if key in graph and graph[key]["value"] == selected["value"]:
+        if key not in graph:
+            link_dependencies(graph, selected)
+            continue
+        if graph[key]["value"] == selected["value"]:
             graph[key] = {**selected, "affects": []}
             if scenario:
                 graph[key]["status"] = "estimate"

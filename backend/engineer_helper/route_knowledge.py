@@ -10,6 +10,7 @@ from .knowledge_store import KnowledgeStore, canonical
 from .knowledge_tables import choose_cell
 from .knowledge_vectors import index_version
 from .machining_time import calculate_operation
+from .nii_links import NiiIndex
 from .plant_resources import MODEL_ERRORS, check_text
 from .source_regions import open_source_region
 
@@ -126,7 +127,8 @@ def apply_choice(fields, selected):
 
 
 class RouteSearch:
-    def __init__(self, store, encoder=None, limits=None):
+    def __init__(self, store, encoder=None, limits=None, *, use_model=True):
+        self.nii = NiiIndex(store)
         self.store = KnowledgeStore(
             store.path, access=store.access, external=True
         )
@@ -138,6 +140,7 @@ class RouteSearch:
         self.unpriced = False
         self.started = None
         self.version = index_version(self.store, encoder)
+        self.use_model = use_model and bool(self.store.editions())
 
     def exhausted(self):
         return (
@@ -161,6 +164,7 @@ class RouteSearch:
     def report(self):
         return {
             "index": self.version,
+            "local_nii_revision": self.nii.revision,
             "requests": self.requests,
             "tokens": self.tokens,
             "cost_rub": None if self.unpriced else self.rubles,
@@ -226,6 +230,7 @@ class RouteSearch:
     def run(self, ask, operation, stock):
         try:
             self.search_operation(ask, operation, stock)
+            self.nii.link(operation, stock)
         finally:
             self.elapsed = perf_counter() - self.started
 
@@ -247,6 +252,10 @@ class RouteSearch:
         }
         operation["retrieval"] = log
         fields = calculation.get("fields", {})
+        if not self.use_model:
+            log["stop"] = "Локальный режим поиска по справочникам"
+            log["remaining"] = initial
+            return
         if not initial or not missing_targets(fields):
             log["stop"] = "Нет открытых вопросов для подключённых методик"
             log["remaining"] = initial

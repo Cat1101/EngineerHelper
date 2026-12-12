@@ -2,10 +2,51 @@ import unittest
 from unittest.mock import patch
 
 from engineer_helper.knowledge_import import extract
+from engineer_helper.nii_links import components, link_dependencies
 from engineer_helper.nii_tables import display_nii, table_specs
+from engineer_helper.turning_norms import apply_turning_tables, model_profile
 
 
 class NiiTableTests(unittest.TestCase):
+    def test_turning_cell_context_and_dependency(self):
+        fields = {
+            "conditions": "Один станок",
+            "machine_table": model_profile("1К625"),
+            "setups": [{"transitions": []}],
+        }
+        inputs = {
+            "fixture": "chuck",
+            "tool_count": 2,
+            "complexity": "simple",
+            "change_fixture": False,
+            "single_tool_cut": True,
+            "single_machine": True,
+            "clamping": "key_no_alignment",
+        }
+        stock = {"round_mass": {"kg": 3}}
+        apply_turning_tables(fields, inputs, stock)
+        records = {
+            name: (value, context)
+            for name, _, value, context in components(fields, stock)
+        }
+        self.assertEqual(records["setup_total"][0], 9)
+        self.assertTrue(records["setup_total"][1]["power_kw_in_range"])
+        self.assertEqual(records["handling_gross"][0], 0.58)
+        graph = {
+            "operation.auxiliary": {"depends": [], "status": "incomplete"}
+        }
+        link_dependencies(
+            graph, {"scope": "operation", "parameter": "handling_gross"}
+        )
+        self.assertEqual(
+            graph["operation.auxiliary"]["depends"],
+            ["operation.handling_gross"],
+        )
+        self.assertEqual(graph["operation.auxiliary"]["status"], "incomplete")
+        self.assertEqual(
+            graph["operation.handling_gross"]["status"], "estimate"
+        )
+
     def test_require_exact_edition(self):
         with self.assertRaisesRegex(ValueError, "сверки"):
             list(extract(b"<div>123</div>", "nii_html", {}))
