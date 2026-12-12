@@ -108,6 +108,14 @@ class TurningTests(unittest.TestCase):
         self.proposal["single_machine"] = None
         self.assertNotIn("service_rest_percent", self.inputs())
 
+    def test_tailstock_uses_separate_rows_and_length_limit(self):
+        conditions = {**self.proposal, "fixture": "chuck_centre"}
+        self.assertIsNone(handling_minutes(13, conditions))
+        self.assertIsNone(handling_minutes(13, conditions, 501))
+        self.assertEqual(handling_minutes(13, conditions, 185)[0], 1.03)
+        conditions["clamping"] = "key_alignment_01"
+        self.assertEqual(handling_minutes(13, conditions, 185)[0], 1.65)
+
     def test_model_cannot_supply_noncutting_times(self):
         self.operation["kind"] = "heat_treatment"
         self.proposal["steps"]["1.1"].update(minutes=50, cycle=150, load=10)

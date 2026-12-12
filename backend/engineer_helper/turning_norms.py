@@ -136,16 +136,23 @@ def setup_minutes(swing, conditions):
     return None
 
 
-def handling_minutes(mass, conditions):
-    if conditions.get("fixture") != "chuck":
-        return None
+def handling_minutes(mass, conditions, length=None):
+    fixture = conditions.get("fixture")
     key = conditions.get("clamping")
-    if not isinstance(key, str) or key not in HANDLING:
-        return None
     index = column(mass, MASS_BANDS)
     if index is None:
         return None
-    position, values = HANDLING[key]
+    if fixture == "chuck" and isinstance(key, str) and key in HANDLING:
+        position, values = HANDLING[key]
+    elif fixture == "chuck_centre" and length and 0 < length <= 500:
+        if key == "key_no_alignment":
+            position, values = 4, (0.32, 0.44, 0.60, 0.69, 0.83, 1.03)
+        elif key == "key_alignment_01":
+            position, values = 8, (0.53, 0.73, 0.98, 1.10, 1.35, 1.65)
+        else:
+            return None
+    else:
+        return None
     return values[
         index
     ], f"карта 3, лист 1, поз. {position}, до {MASS_BANDS[index]} кг"
@@ -221,7 +228,9 @@ def apply_turning_tables(fields, conditions, stock):
         )
     if not stock or not stock.get("round_mass"):
         return
-    handling = handling_minutes(stock["round_mass"]["kg"], conditions)
+    handling = handling_minutes(
+        stock["round_mass"]["kg"], conditions, stock.get("length")
+    )
     if not handling:
         return
     gross, basis = handling
