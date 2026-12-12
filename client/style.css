@@ -378,6 +378,11 @@ button.record:hover { background: #f0f7f3; }
 .knowledge-dialog .source-cell { background: #ffe3a2; font-weight: 700; }
 .source-list { display: grid; gap: 8px; margin-top: 12px; }
 .source-list .button { white-space: normal; text-align: left; justify-content: flex-start; }
+.knowledge-dialog .knowledge-upload { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); align-items: end; }
+.knowledge-upload label { display: grid; gap: 5px; font-size: .85rem; }
+.knowledge-upload :is(select, textarea) { padding: .5em; border: 1px solid var(--border); border-radius: 6px; }
+.knowledge-upload textarea { grid-column: 1 / -1; }
+.knowledge-upload input[type="checkbox"] { min-width: 0; justify-self: start; }
 .standard-table small { display: block; font-size: .85em; font-weight: 500; }
 .standard-table td[data-status="estimate"] small { color: #88500c; }
 .standard-table td[data-status="calculated"] small { color: var(--green); }

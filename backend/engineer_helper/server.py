@@ -15,15 +15,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
 from urllib.parse import parse_qs, quote, urlsplit
+from zipfile import BadZipFile
 
 import requests
 from PIL import Image, ImageOps
 
 from .casting import Foundry, casting_check
 from .drawing_variants import drawing_variants, select_variant
+from .knowledge_import import import_document
 from .knowledge_search import search_knowledge
 from .knowledge_store import KnowledgeStore
-from .knowledge_vectors import LocalEncoder
+from .knowledge_vectors import LocalEncoder, build_vectors
 from .machining_time import calculate_operation
 from .norm_sources import norm_sources
 from .operation_draft import create_draft
@@ -406,8 +408,64 @@ class DrawingHandler(BaseHTTPRequestHandler):
             self.process_action(update_time)
         elif route == "/api/knowledge" and self.server.knowledge:
             self.process_action(self.knowledge_action)
+        elif route == "/api/knowledge-upload" and self.server.knowledge:
+            self.upload_knowledge()
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
+
+    def upload_knowledge(self):
+        length = self.headers.get("Content-Length", "")
+        if (
+            self.headers.get_content_type() != "multipart/form-data"
+            or self.headers.get("X-Engineer-Upload") != "knowledge"
+            or not length.isascii()
+            or not length.isdecimal()
+            or len(length) > 10
+            or not 0 < int(length) <= 64 * 1024 * 1024
+        ):
+            self.send_json(
+                400, {"error": "Выберите справочник и описание до 64 МБ"}
+            )
+            return
+        try:
+            self.connection.settimeout(45)
+            header = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n"
+            message = BytesParser(policy=default).parsebytes(
+                header.encode("latin-1") + self.rfile.read(int(length))
+            )
+            parts = {
+                part.get_param(
+                    "name", header="content-disposition"
+                ): part.get_payload(decode=True)
+                for part in message.iter_parts()
+            }
+            metadata = json.loads(parts["metadata"])
+            options = json.loads(parts.get("options", b"{}"))
+            if not isinstance(metadata, dict) or not isinstance(options, dict):
+                raise TypeError("Проверьте описание редакции и структуру")
+            revision = import_document(
+                self.server.knowledge,
+                metadata,
+                parts["original"],
+                exported=parts.get("export"),
+                options=options,
+            )
+        except PermissionError:
+            self.send_json(403, {"error": "Недоступная область хранения"})
+        except (
+            ValueError,
+            KeyError,
+            TypeError,
+            OSError,
+            AttributeError,
+            IndexError,
+            BadZipFile,
+        ) as error:
+            self.send_json(
+                400, {"error": f"Проверьте файл и описание · {error}"}
+            )
+        else:
+            self.send_json(201, {"id": revision})
 
     def knowledge_action(self, payload):
         store = self.server.knowledge
@@ -440,6 +498,8 @@ class DrawingHandler(BaseHTTPRequestHandler):
         if action == "activate":
             store.activate(payload["id"], payload["author"])
             return {"active": store.editions()}
+        if action == "vectors" and self.server.encoder:
+            return {"indexed": build_vectors(store, self.server.encoder)}
         raise ValueError("Неизвестное действие со справочником")
 
     def process_action(self, action):

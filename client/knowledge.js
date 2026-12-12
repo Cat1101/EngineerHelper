@@ -114,6 +114,76 @@ async function editions(body) {
   }
 }
 
+function uploadForm(rows) {
+  const form = element("form", "", "knowledge-upload");
+  function input(name, title, type = "text", required = true) {
+    const label = element("label", title);
+    const control = element("input");
+    control.name = name;
+    control.type = type;
+    control.required = required;
+    label.append(control);
+    form.append(label);
+    return control;
+  }
+  function choices(title, values) {
+    const label = element("label", title);
+    const select = element("select");
+    for (const [value, text] of Object.entries(values)) select.add(new Option(text, value));
+    label.append(select);
+    form.append(label);
+    return select;
+  }
+  const original = input("original", "Справочник", "file");
+  original.accept = ".pdf,.xlsx,.doc,.djvu";
+  const exported = input("export", "Экспорт DOC в PDF", "file", false);
+  exported.accept = ".pdf";
+  const id = input("document_id", "Постоянный ID латиницей");
+  id.pattern = "[a-z0-9][a-z0-9._\\-]{0,80}";
+  const title = input("title", "Название");
+  const edition = input("edition", "Редакция");
+  const effective = input("effective", "Действует с", "date", false);
+  const kind = choices("Вид", { handbook: "Справочник", standard: "Норматив",
+    equipment: "Оборудование", inventory: "Склад", capability: "Возможности участка",
+    passport: "Паспорт", plant_card: "Заводская карта", tool_catalog: "Каталог инструмента" });
+  const access = choices("Доступ", { plant: "Предприятие", general: "Общий" });
+  const rights = input("rights", "Права использования");
+  const external = input("external", "Разрешить фрагменты для внешнего API", "checkbox", false);
+  const layout = element("textarea");
+  layout.placeholder = "Описание таблиц, заголовков и связей в JSON (необязательно)";
+  layout.rows = 5;
+  const submit = element("button", "Загрузить для проверки", "button primary");
+  const status = element("p");
+  form.append(layout, submit, status);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    status.textContent = "Извлечение данных…";
+    try {
+      const data = new FormData();
+      const file = original.files[0];
+      data.set("original", file);
+      if (exported.files.length) data.set("export", exported.files[0]);
+      data.set("metadata", JSON.stringify({ document_id: id.value, title: title.value,
+        format: file.name.split(".").pop().toLowerCase(), edition: edition.value,
+        effective: effective.value || null, access: access.value, rights: rights.value,
+        external: external.checked, kind: kind.value }));
+      if (layout.value.trim()) data.set("options", JSON.stringify(JSON.parse(layout.value)));
+      const response = await fetch("/api/knowledge-upload", { method: "POST",
+        headers: { "X-Engineer-Upload": "knowledge" }, body: data });
+      const item = await response.json();
+      if (!response.ok) throw new Error(item.error);
+      await editions(rows);
+      rows.prepend(element("p", "Загружено для сверки · " + item.id));
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  };
+  rows.replaceChildren(form);
+}
+
 function openLibrary() {
   const body = dialog("Справочники");
   const search = element("form");
@@ -123,7 +193,8 @@ function openLibrary() {
   query.required = true;
   const submit = element("button", "Искать", "button primary");
   const rows = element("div", "", "source-list");
-  search.append(query, submit, button("Редакции", () => editions(rows)));
+  search.append(query, submit, button("Редакции", () => editions(rows)),
+    button("Загрузить", () => uploadForm(rows)));
   search.onsubmit = async event => {
     event.preventDefault();
     rows.textContent = "Поиск…";
