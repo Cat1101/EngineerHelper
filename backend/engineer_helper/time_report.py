@@ -1,6 +1,7 @@
 """Generate self-contained HTML and the comparison sheet from saved runs."""
 
 import json
+from hashlib import sha256
 from html import escape
 from pathlib import Path
 
@@ -522,6 +523,23 @@ def labor_rows(parts, criteria):
             ]
 
 
+def labor_form(parts, criteria):
+    template = (
+        Path(__file__).with_name("labor.html").read_text(encoding="utf-8")
+    )
+    runs = [
+        row["meta"]["started"] for series in parts.values() for row in series
+    ]
+    identity = sha256(json.dumps(runs).encode()).hexdigest()
+    sections = "".join(
+        f"<section><h2>{text(criteria[i]['title'])}</h2></section>"
+        for i in parts
+    )
+    return template.replace(
+        "<main></main>", f'<main data-series="{identity}">{sections}</main>'
+    )
+
+
 def write_reports(root, parts, criteria, baseline=()):
     root.mkdir(exist_ok=True, parents=True)
     links = []
@@ -591,6 +609,12 @@ def write_reports(root, parts, criteria, baseline=()):
         summary += "<h2>До изменения алгоритма</h2>" + table(COLUMNS, previous)
         summary += listing(item["meta"].get("error") for item in baseline)
     summary += "<h2>Продолжительность этапов, с</h2>"
+    page(
+        root / "labor.html",
+        "Хронометраж работы технолога",
+        labor_form(parts, criteria),
+    )
+    summary += '<p><a href="labor.html">Сравнить трудозатраты вручную и с помощником</a></p>'
     summary += "<p>Время запросов Qwen и локальных поисков. Общее время также включает подготовку PDF и вычисления. Поиск кандидатов измерен отдельно от их совместной оценки. Аудит выполняется до выбора ресурсов. Это машинное время. Для оценки экономии нужен независимый ручной хронометраж технолога на тех же листах.</p>"
     summary += table(
         [
