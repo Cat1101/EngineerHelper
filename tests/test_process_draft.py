@@ -14,6 +14,48 @@ from engineer_helper.process_draft import (
 
 
 class ProcessDraftTest(unittest.TestCase):
+    def test_rejects_transferred_deviations_and_unsupported_hole_purpose(self):
+        actions = [
+            "Проверить ⌀23,5H6 (+0,013).",
+            "Проверить ⌀6,3 (+0,013).",
+            "Довести ⌀23,5H6(+0,013/-0,002).",
+            "Сверлить центральное отверстие ⌀38,6.",
+            "Сверлить ⌀6,3 под резьбу M5.",
+            "Нарезать наружную резьбу M48×1,5-6g на ступени ⌀45h8.",
+        ]
+        operations = [
+            {"number": str(i), "action": text, "checks": [], "searches": []}
+            for i, text in enumerate(actions)
+        ]
+        validate_variant_plan(
+            operations,
+            [],
+            None,
+            {},
+            "⌀23,5Н6(+0,013)\n⌀6,3\n⌀38,6\nM5-6Н\nM48х1,5-6g\n⌀45h8",
+        )
+        self.assertNotIn("hold", operations[0])
+        for item in operations[1:]:
+            self.assertIn("hold", item)
+
+    def test_confirmed_hole_role_controls_drill_selection(self):
+        evidence = {"pdf1": {"status": "extracted", "label": "⌀12"}}
+        for confirmed in (False, True):
+            operation = {
+                "kind": "drilling",
+                "number": "005",
+                "action": "Сверлить отверстие ⌀12.",
+                "checks": [],
+                "searches": [("search_warehouse", "сверло 12", None)],
+            }
+            if confirmed:
+                evidence["pdf1"].update(
+                    source="engineer", kind="hole_diameter"
+                )
+            validate_variant_plan([operation], [], None, evidence)
+            self.assertEqual("hold" not in operation, confirmed)
+            self.assertEqual(bool(operation["searches"]), confirmed)
+
     def test_numeric_claims_on_an_unprofiled_page(self):
         actions = [
             "Шлицы 40×h8×2×9g.",

@@ -112,6 +112,17 @@ class DrawingVariantsTest(unittest.TestCase):
         self.assertEqual(operations[1]["searches"], queries)
         self.assertNotIn("hold", operations[2])
 
+    def test_removes_conditional_mark_for_another_execution(self):
+        operation = {
+            "number": "005",
+            "action": "Маркировать отверстия. Клеймить для исполнения вала ABC-02.",
+            "checks": [],
+            "searches": [],
+        }
+        validate_variant_plan([operation], [], self.primary)
+        self.assertEqual(operation["action"], "Маркировать отверстия.")
+        self.assertTrue(operation["hold"])
+
     def test_preliminary_heat_treatment_does_not_activate_the_nitriding_hold(
         self,
     ):

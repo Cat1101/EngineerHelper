@@ -8,7 +8,13 @@ import pdfplumber
 from PIL import Image
 
 from .drawing_variants import REFERENCE_SIZE, mask_image, overlaps, project_box
-from .pdf_dimensions import page_labels, spline_signatures
+from .pdf_dimensions import (
+    DEVIATION,
+    FIT,
+    NUMBER,
+    page_labels,
+    spline_signatures,
+)
 from .plant_resources import MODEL_ERRORS, check_text, find_sources
 from .process_changes import scoped_changes
 from .qwen import QwenClient, parse_response
@@ -46,6 +52,25 @@ MEASUREMENT = re.compile(
 )
 THREAD_SPEC = re.compile(r"\bm(\d{1,3})(?:\s*x\s*(\d+(?:\.\d+)?))?(?!\d)")
 FIT_ALIASES = str.maketrans("НнКк", "HhKk")
+DIAMETER_DEVIATIONS = re.compile(
+    rf"[⌀Ø∅]\s*({NUMBER})\s*({FIT})\s*"
+    rf"\(\s*({DEVIATION})(?:\s*/\s*({DEVIATION}))?\s*\)"
+)
+EXECUTION_NOTE = re.compile(
+    r"\bдля\s+исполнения\s+[^.;\n]{0,80}?[-–‑](\d{2})\b", re.IGNORECASE
+)
+CENTRAL_HOLE = re.compile(
+    rf"(?:центральн|осев)\w*\s+отверсти\w*\s*[⌀Ø∅]\s*({NUMBER})", re.IGNORECASE
+)
+EXTERNAL_THREAD_SURFACE = re.compile(
+    rf"наружн\w*\s+резьб\w*\s+[МM](\d+)(?:[×xх]{NUMBER})?(?:[-–]\d+[a-z])?"
+    rf"\s+на\s+(?:ступени|поверхности|шейке)\s*[⌀Ø∅]\s*({NUMBER})",
+    re.IGNORECASE,
+)
+PILOT_HOLE = re.compile(
+    rf"[⌀Ø∅]\s*({NUMBER})\s*(?:мм\s*)?под\s+(?:резьбу\s*)?[МM](\d+)",
+    re.IGNORECASE,
+)
 THREAD_TOTAL = re.compile(
     r"\b(\d+)\s*(?:резьбов\w*\s+)?(?:отверсти[йя]|отв\.?)\s+[MМ]\s*(\d+)\b",
     re.IGNORECASE,
@@ -240,6 +265,15 @@ def fit_signatures(text):
     }
 
 
+def deviation_signatures(text):
+    normalized = (
+        text.translate(FIT_ALIASES).replace(",", ".").replace("−", "-")
+    )
+    return {
+        match.groups() for match in DIAMETER_DEVIATIONS.finditer(normalized)
+    }
+
+
 def validate_variant_plan(
     operations, checks, variant, evidence=None, sheet_text=""
 ):
@@ -256,9 +290,23 @@ def validate_variant_plan(
         for n in re.findall(r"\d+(?:[.,]\d+)?", source_text)
     }
     threads = set(THREAD_SPEC.findall(normalize_thread_text(source_text)))
+    deviations = deviation_signatures(sheet_text)
+    verified_holes = set()
     counts = {}
     for spec in (evidence or {}).values():
         label = spec["label"]
+        if spec.get("source") == "engineer" and spec.get("deviations"):
+            rows = spec["deviations"]
+            values = "/".join(
+                value for value in (rows["upper"], rows["lower"]) if value
+            )
+            label = f"{label.split('(')[0]}({values})"
+        deviations.update(deviation_signatures(label))
+        if (
+            spec.get("kind") == "hole_diameter"
+            and spec.get("source") == "engineer"
+        ):
+            verified_holes.update(DIAMETER_LABEL.findall(label))
         splines.update(spline_signatures(label))
         fits.update(fit_signatures(label))
         diameters.update(
@@ -278,6 +326,11 @@ def validate_variant_plan(
         if not source_text.strip():
             return False
         if any(
+            float(diameter.replace(",", ".")) < int(nominal)
+            for nominal, diameter in EXTERNAL_THREAD_SURFACE.findall(text)
+        ):
+            return True
+        if any(
             n.replace(",", ".") not in numbers
             for n in MEASUREMENT.findall(text)
         ):
@@ -288,6 +341,18 @@ def validate_variant_plan(
             ):
                 return True
         if spline_signatures(text) - splines:
+            return True
+        if deviation_signatures(text) - deviations:
+            return True
+        if (
+            set(CENTRAL_HOLE.findall(text))
+            - verified_holes
+            - set(CENTRAL_HOLE.findall(sheet_text))
+        ):
+            return True
+        if set(PILOT_HOLE.findall(text)) - set(
+            PILOT_HOLE.findall(source_text)
+        ):
             return True
         if fit_signatures(text) - fits:
             return True
@@ -306,10 +371,31 @@ def validate_variant_plan(
         )
 
     def foreign_variant(text):
-        return bool(variant and variant.conflicts(text))
+        if not variant:
+            return False
+        return variant.conflicts(text) or any(
+            not variant.name.endswith("-" + suffix)
+            for suffix in EXECUTION_NOTE.findall(text)
+        )
 
     findings = []
     for operation in operations:
+        action = operation["action"]
+        if operation.get("kind") in {"drilling", "boring"} or re.search(
+            r"\bрасточ\w*", action, re.IGNORECASE
+        ):
+            unresolved = set(DIAMETER_LABEL.findall(action)) - verified_holes
+            if unresolved:
+                labels = ", ".join(f"⌀{value}" for value in sorted(unresolved))
+                operation["hold"] = (
+                    f"Подтвердите назначение {labels}. Диаметр на виде может "
+                    "относиться к окружности расположения или наружной поверхности."
+                )
+                operation["searches"] = [
+                    search
+                    for search in operation["searches"]
+                    if search[0] == "search_equipment" or search[2] is not None
+                ]
         foreign = foreign_variant(operation["action"])
         if foreign or unverified(operation["action"]):
             sentences = ACTION_SENTENCE_END.split(operation["action"])
@@ -464,10 +550,15 @@ def searches_for(operation, kind, evidence):
     default = ("search_equipment", KINDS[kind][1], None)
     if default[1] and default not in searches:
         searches.append(default)
-    if kind == "splines":
-        fallback = ("search_warehouse", "фреза шлицевая", None)
-        if fallback not in searches:
-            searches.append(fallback)
+    if kind == "splines" or (
+        kind == "milling" and "шлиц" in operation["action"].casefold()
+    ):
+        for fallback in (
+            ("search_equipment", "шлиц", None),
+            ("search_warehouse", "фреза шлицевая", None),
+        ):
+            if fallback not in searches:
+                searches.append(fallback)
     if kind == "threading":
         for key in known_ids(operation.get("drawing_refs"), evidence):
             label = evidence[key]
