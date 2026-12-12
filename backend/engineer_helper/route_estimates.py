@@ -7,6 +7,7 @@ from .plant_resources import MODEL_ERRORS, check_text
 from .route_plan import positive
 from .thread_labels import normalize_thread_text, thread_callout
 from .time_coverage import CUTTING
+from .time_supplements import supplement_times
 from .transition_resources import apply_machine, tool_review
 
 NUMERIC = (
@@ -100,6 +101,8 @@ def validate_geometry(step, request):
         field = "before" if method == "threading" else "after"
         if positive(step.get(field)) not in diameters:
             step[field] = None
+            if method == "drilling":
+                step["diameter"] = None
             issues.append("Нет отдельной выноски диаметра подготовки резьбы")
     if group and method == "threading" and group["pitch_mm"]:
         step["feed"] = group["pitch_mm"]
@@ -291,3 +294,4 @@ def estimate_route(
             for step in setup["transitions"]
             if step.get("after") is not None
         ]
+    supplement_times(operations, stock, ask)

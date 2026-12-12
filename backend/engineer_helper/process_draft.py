@@ -713,6 +713,17 @@ def normalize_plan(answer, evidence):
     return operations, text_list(answer.get("sheet_checks"), limit=7)
 
 
+def stage_instructions(stage):
+    instructions = process_skill()
+    common, _, estimates = instructions.partition("## Этап estimate")
+    if stage not in {"estimate", "supplement"}:
+        return common
+    header = common.partition("## Границы исполнения")[0]
+    estimate, _, supplement = estimates.partition("## Этап supplement")
+    section = estimate if stage == "estimate" else supplement
+    return header + "## Этап " + stage + section
+
+
 def model_json(client, task, *, images=(), max_tokens):
     content = json.dumps(task, ensure_ascii=False)
     if images:
@@ -722,7 +733,10 @@ def model_json(client, task, *, images=(), max_tokens):
         effort = "none"
     reply = client.complete(
         [
-            {"role": "system", "content": process_skill()},
+            {
+                "role": "system",
+                "content": stage_instructions(task.get("stage")),
+            },
             {"role": "user", "content": content},
         ],
         max_tokens=max_tokens,

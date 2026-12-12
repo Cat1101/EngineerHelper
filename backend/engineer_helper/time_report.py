@@ -210,6 +210,15 @@ def operation_details(op, row):
         body += metrics(calc["summary"]) + listing(
             [calc["method"], data["batch_reference"], data["piece_reference"]]
         )
+        if extra := data.get("supplement"):
+            body += listing(
+                [
+                    "Допущения по "
+                    + ", ".join(extra["fields"])
+                    + " · "
+                    + extra["reason"]
+                ]
+            )
         body += table(
             ["Тв, мин", "Тобс, мин", "Тотд, мин", "Суммарно, %"],
             [
@@ -444,7 +453,9 @@ def labor_rows(parts, criteria):
                 local.get("find_inventory"),
                 times.get("select"),
                 times.get("plan"),
-                times.get("estimate"),
+                times["estimate"] + times.get("supplement", 0)
+                if "estimate" in times
+                else None,
                 times.get("audit"),
                 trial["meta"].get("seconds"),
             ]

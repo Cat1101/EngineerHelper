@@ -1,6 +1,6 @@
 import unittest
 
-from engineer_helper.route_estimates import estimate_route
+from engineer_helper.route_estimates import estimate_route, read_step
 from engineer_helper.transition_resources import incompatibility
 
 
@@ -31,6 +31,70 @@ def proposal(request):
 
 
 class EstimateTests(unittest.TestCase):
+    def test_recover_only_missing_time_and_chain_same_callout(self):
+        operations = [
+            {
+                "number": number,
+                "kind": "turning",
+                "surface_ids": ["S01"],
+                "sources": [],
+                "setups": [{"name": "А", "transitions": ["Точить"]}],
+                "work": [[{"surface_id": "S01", "drawing_ref": ref}]],
+            }
+            for number, ref in [("005", "a"), ("010", "a"), ("015", "b")]
+        ]
+
+        def ask(task):
+            if task["stage"] == "supplement":
+                self.assertEqual(task["operations"][0]["fields"], ["rest"])
+                return {
+                    "005": {"rest": 0.3, "service": 10, "reason": "Допущение"},
+                    "010": {"rest": 0.2},
+                }
+            answers = {}
+            for row, size in zip(task["operations"], [54, 50, 48]):
+                answer = proposal(row)
+                answer["rest"] = None
+                answer["steps"]["1.1"].update(before=None, after=size)
+                answers[row["number"]] = answer
+            return {"estimates": answers}
+
+        estimate_route(
+            ask,
+            operations,
+            [{"id": "S01", "dimension_refs": ["a", "b"]}],
+            {"a": {"label": "⌀50"}, "b": {"label": "⌀48"}},
+            "",
+            {"form": "round", "diameter": 56},
+            None,
+            None,
+        )
+        inputs = [op["calculation"]["fields"] for op in operations]
+        self.assertEqual(inputs[0]["rest"], 0.3)
+        self.assertEqual(inputs[0]["service"], 0.2)
+        self.assertEqual(inputs[0]["supplement"]["fields"], ["rest"])
+        self.assertIsNone(inputs[1]["rest"])
+        sizes = [
+            data["setups"][0]["transitions"][0].get("before")
+            for data in inputs
+        ]
+        self.assertEqual(sizes, [56, 54, None])
+
+    def test_unknown_pilot_diameter_cannot_drive_rpm(self):
+        request = {
+            "drawing_ref": "a",
+            "labels": {"a": "М18×1,5"},
+            "surface_id": "S01",
+            "count": 1,
+        }
+        step = read_step(
+            {"kind": "drilling", "sources": []},
+            request,
+            {"diameter": 16.5, "after": 16.5},
+        )
+        self.assertIsNone(step["diameter"])
+        self.assertIsNone(step["after"])
+
     def test_only_failed_operations_repeat_and_final_step_survives(self):
         operations = [
             {

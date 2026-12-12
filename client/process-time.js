@@ -204,6 +204,9 @@ export function calculationPanel(op, draft, controls) {
       element("p", "Мелкосерийное производство · загрузка 0,75 · партия " + (data.batch_size || "—") + " шт."),
       element("p", "Партия · " + (data.batch_reference || "Источник не указан")),
       element("p", "Составляющие Тшт · " + (data.piece_reference || "Источник не указан")));
+    if (data.supplement) {
+      details.append(element("p", "Допущения по " + data.supplement.fields.join(", ") + " · " + data.supplement.reason));
+    }
     for (const text of timeInputs(data)) details.append(element("p", text, "audit-muted"));
     result.setups.forEach((setup, i) => {
       details.append(element("strong", op.setups[i].name), element("p", "Наладка · " + (setup.reference || "Источник не указан")));
