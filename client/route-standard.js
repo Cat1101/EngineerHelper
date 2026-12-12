@@ -40,8 +40,17 @@ export function searchLines(op) {
   const search = op.retrieval;
   if (!search) return [];
   const lines = ["Поиск · " + search.stop];
+  if (search.requests != null) {
+    lines.push([search.requests + " запросов", search.tokens + " токенов",
+      search.cost_rub == null ? "Стоимость неизвестна" : number(search.cost_rub) + " ₽",
+      number(search.seconds) + " с"].join(" · "));
+  }
+  for (const [question, scope] of Object.entries(search.remaining || {})) {
+    lines.push("Уточнить · " + question + " · " + scope.join(", "));
+  }
   for (const row of search.events.flat()) {
     if (row.result.error) lines.push(row.result.error);
+    lines.push(...(row.result.issues || []));
     for (const key of ["matches", "unknown", "rejected"]) {
       for (const hit of row.result[key] || []) {
         const status = { matches: "Кандидат", unknown: "Уточнить", rejected: "Отклонено" }[key];

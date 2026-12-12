@@ -1,5 +1,6 @@
 """Bounded read-only retrieval with server-side selection and local replay."""
 
+import math
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
@@ -36,6 +37,25 @@ class SearchLimits:
     rubles: float = 4
     rounds: int = 3
     visuals: int = 2
+
+    def __post_init__(self):
+        for value in (self.seconds, self.tokens, self.rubles):
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(
+                    "Нужны конечные неотрицательные лимиты поиска"
+                )
+        if not 0 <= self.rounds <= 3 or not 0 <= self.visuals <= 2:
+            raise ValueError("Разрешены до трёх раундов и двух сверок")
+
+
+def outgoing_links(results):
+    for event in results:
+        output = event["result"]
+        if output.get("id"):
+            yield output["id"]
+        for group in ("matches", "unknown", "rejected"):
+            for hit in output.get(group, []):
+                yield hit["id"]
 
 
 def questions(calculation):
@@ -186,7 +206,6 @@ class RouteSearch:
                 images.append(
                     {"type": "image_url", "image_url": {"url": view["image"]}}
                 )
-            log["sent"].append(key)
             return region
         target = command.get("parameter")
         if tool in {
@@ -221,18 +240,31 @@ class RouteSearch:
             parameter=target if table else None,
             unit=TARGETS[target][0] if table else None,
         )
+        remaining = 5
         for group in ("matches", "unknown", "rejected"):
+            result[group] = result[group][:remaining]
+            remaining -= len(result[group])
             for hit in result[group]:
                 offered.add(hit["id"])
-                log["sent"].append(hit["id"])
         return result
 
     def run(self, ask, operation, stock):
+        before = self.requests, self.tokens, self.rubles
+        started = perf_counter()
         try:
             self.search_operation(ask, operation, stock)
             self.nii.link(operation, stock)
         finally:
-            self.elapsed = perf_counter() - self.started
+            now = perf_counter()
+            self.elapsed = now - self.started
+            operation["retrieval"].update(
+                requests=self.requests - before[0],
+                tokens=self.tokens - before[1],
+                cost_rub=None
+                if self.unpriced and self.requests > before[0]
+                else self.rubles - before[2],
+                seconds=now - started,
+            )
 
     def search_operation(self, ask, operation, stock):
         if self.started is None:
@@ -280,6 +312,7 @@ class RouteSearch:
                 "parameters": missing_targets(fields),
                 "results": results,
             }
+            log["sent"].extend(outgoing_links(results))
             self.requests += 1
             try:
                 reply, usage = ask(
@@ -297,6 +330,19 @@ class RouteSearch:
                 commands = []
             for command in commands[:5]:
                 if not isinstance(command, dict):
+                    continue
+                if (
+                    command.get("tool") == "check_candidate"
+                    and command.get("evidence_id") not in log["sent"]
+                ):
+                    results.append(
+                        {
+                            "call": command,
+                            "result": {
+                                "error": "Ссылка вне отправленной выдачи"
+                            },
+                        }
+                    )
                     continue
                 signature = canonical(
                     {

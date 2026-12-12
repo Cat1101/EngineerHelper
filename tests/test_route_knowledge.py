@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from engineer_helper.knowledge_store import KnowledgeStore
 from engineer_helper.machining_time import calculate_operation
@@ -16,6 +17,42 @@ LOOKUP = {
 
 
 class RouteSearchTests(unittest.TestCase):
+    def test_limit_counts_all_groups_and_only_actual_outgoing_references(self):
+        self.stage()
+        search = RouteSearch(self.store)
+        hits = [{"id": str(number)} for number in range(10)]
+        result = {
+            "matches": hits[:2],
+            "unknown": hits[2:4],
+            "rejected": hits[4:],
+        }
+        with patch(
+            "engineer_helper.route_knowledge.search_knowledge",
+            return_value=result,
+        ):
+            search.run(
+                lambda *args: ({"calls": [LOOKUP]}, USAGE), self.operation, {}
+            )
+        log = self.operation["retrieval"]
+        self.assertEqual(log["sent"], ["0", "1", "2", "3", "4"])
+        self.assertEqual(log["requests"], 2)
+        self.assertAlmostEqual(log["cost_rub"], 0.2)
+
+    def test_budget_cutoff_does_not_log_untransmitted_results(self):
+        self.stage()
+        search = RouteSearch(self.store, limits=SearchLimits(rounds=1))
+        search.run(self.consult, self.operation, {})
+        log = self.operation["retrieval"]
+        self.assertFalse(log["sent"])
+        self.assertTrue(log["events"][0][0]["result"]["matches"])
+        for limits in (
+            {"rounds": 4},
+            {"visuals": 3},
+            {"rubles": float("nan")},
+        ):
+            with self.assertRaises(ValueError):
+                SearchLimits(**limits)
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)

@@ -217,9 +217,17 @@ def operation_details(op, row):
     body += sources(op)
     if search := op.get("retrieval"):
         lines = [search["stop"]]
+        if "requests" in search:
+            lines.append(
+                f"Запросов {search['requests']} · токенов {search['tokens']} · "
+                f"{text(search['cost_rub'])} ₽ · {text(search['seconds'])} с"
+            )
+        for question, scopes in search.get("remaining", {}).items():
+            lines.append(f"Уточнить · {question} · {', '.join(scopes)}")
         for events in search["events"]:
             for event in events:
                 output = event["result"]
+                lines.extend(output.get("issues", []))
                 if output.get("error"):
                     lines.append(output["error"])
                 for group, label in (
