@@ -959,7 +959,10 @@ def write_reports(root, parts, criteria, baseline=(), additional=()):
     if len(parts) != len(criteria) or any(
         len(runs) != 3 for runs in parts.values()
     ):
-        summary += '<p class="flag">Серия не соответствует требованию трёх запусков каждого листа.</p>'
+        summary += (
+            '<p class="flag">Неполная контрольная серия. Для проверки '
+            "повторяемости нужны три запуска каждого листа с одинаковыми настройками.</p>"
+        )
     previous = [
         overview(
             item["meta"]["drawing"], item["manifest"]["version"][:7], item
@@ -976,12 +979,13 @@ def write_reports(root, parts, criteria, baseline=(), additional=()):
             title = trial["meta"]["drawing"]
             revision = trial["manifest"]["version"][:7]
             row = overview(title, revision, trial)
+            sample = {trial["part_index"]: [trial]}
+            details = table(COLUMNS, [row]) + coverage_table(sample, criteria)
+            details += reference_table(sample, criteria)
             file = f"additional-{index}.html"
             summary += f'<a href="{file}">{text(title)} · {text(revision)}</a>'
-            summary += table(COLUMNS, [row])
-            page(
-                root / file, title, table(COLUMNS, [row]) + route(trial, index)
-            )
+            summary += details
+            page(root / file, title, note + details + route(trial, index))
     summary += "<h2>Продолжительность этапов, с</h2>"
     page(
         root / "labor.html",
@@ -1011,6 +1015,15 @@ def write_reports(root, parts, criteria, baseline=(), additional=()):
         json.dumps(
             {
                 "columns": COLUMNS,
+                "run_count": len(trials) + len(additional),
+                "additional_results": [
+                    {
+                        key: value
+                        for key, value in item.items()
+                        if key != "draft"
+                    }
+                    for item in additional
+                ],
                 "baseline": previous,
                 "additional": [
                     overview(

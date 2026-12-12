@@ -395,7 +395,9 @@ def supplemental_runs(roots, parts, criteria):
                 raise ValueError("Запуск не завершён")
             for index, group in parts.items():
                 if group[0]["meta"]["drawing"] == meta["drawing"]:
-                    yield collect(directory, criteria[index])
+                    record = collect(directory, criteria[index])
+                    record["part_index"] = index
+                    yield record
                     break
             else:
                 raise ValueError("В серии нет такого листа")
@@ -414,12 +416,12 @@ def main():
     args = parser.parse_args()
     criteria = read(args.criteria)
     parts = bundle(args.roots, criteria)
-    if args.recheck:
-        for runs in parts.values():
-            for record in runs:
-                recheck_route(record)
     baseline = list(supplemental_runs(args.baseline, parts, criteria))
     additional = list(supplemental_runs(args.additional, parts, criteria))
+    if args.recheck:
+        for runs in [*parts.values(), additional]:
+            for record in runs:
+                recheck_route(record)
     write_reports(args.out, parts, criteria, baseline, additional)
 
 
