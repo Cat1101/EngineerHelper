@@ -1,9 +1,31 @@
 import unittest
+from unittest.mock import patch
 
-from engineer_helper.time_acceptance import compare, evaluate, label_matches
+from engineer_helper.time_acceptance import (
+    compare,
+    evaluate,
+    label_matches,
+    recheck_route,
+)
 
 
 class AcceptanceTest(unittest.TestCase):
+    def test_recheck_keeps_unchanged_archive_and_failed_attempts(self):
+        previous = {"partial": False}
+        draft = {"standard": previous}
+        record = {"draft": draft, "standard": previous}
+        with patch(
+            "engineer_helper.time_acceptance.summarize",
+            return_value={"partial": True},
+        ):
+            recheck_route(record)
+            failed = {"meta": {"error": "API"}}
+            recheck_route(failed)
+        self.assertTrue(record["standard"]["partial"])
+        self.assertIs(record["recorded_standard"], previous)
+        self.assertIs(draft["standard"], previous)
+        self.assertNotIn("standard", failed)
+
     def test_exact_diameter_and_distinct_callouts(self):
         self.assertFalse(label_matches("⌀10", "⌀100"))
         self.assertFalse(label_matches("⌀10", "⌀10,2"))

@@ -238,6 +238,30 @@ def recorded_rubles(directory):
     return sum(map(float, amounts))
 
 
+def api_failures(directory):
+    failures = []
+    for path in sorted(directory.glob("call-*.response.json")):
+        try:
+            response = read(path)
+        except (ValueError, UnicodeError):
+            failures.append(f"{path.name} · нечитаемый ответ API")
+            continue
+        if not isinstance(response, dict) or not response.get("choices"):
+            failures.append(f"{path.name} · API не вернул варианты")
+        elif response["choices"][0].get("finish_reason") == "length":
+            failures.append(f"{path.name} · ответ оборван по лимиту токенов")
+    return failures
+
+
+def recheck_route(record):
+    if "draft" not in record:
+        return
+    updated = summarize(record["draft"])
+    if updated != record["standard"]:
+        record["recorded_standard"] = record["standard"]
+        record["standard"] = updated
+
+
 def collect(directory, spec):
     meta = read(directory / "run.json")
     record = {
@@ -245,6 +269,7 @@ def collect(directory, spec):
         "manifest": read(directory.parent / "manifest.json"),
         "durations": durations(directory),
         "rubles": recorded_rubles(directory),
+        "api_failures": api_failures(directory),
         "path": str(directory.resolve()),
     }
     if not (directory / "draft.json").is_file():
@@ -289,6 +314,20 @@ def bundle(roots, criteria):
     return parts
 
 
+def supplemental_runs(roots, parts, criteria):
+    for root in roots:
+        for directory in sorted(root.glob("part-*-run-*")):
+            meta = read(directory / "run.json")
+            if "seconds" not in meta:
+                raise ValueError("Запуск не завершён")
+            for index, group in parts.items():
+                if group[0]["meta"]["drawing"] == meta["drawing"]:
+                    yield collect(directory, criteria[index])
+                    break
+            else:
+                raise ValueError("В серии нет такого листа")
+
+
 def main():
     from .time_report import write_reports
 
@@ -296,21 +335,19 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--criteria", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, action="append", default=[])
+    parser.add_argument("--additional", type=Path, action="append", default=[])
+    parser.add_argument("--recheck", action="store_true")
     parser.add_argument("roots", type=Path, nargs="+")
     args = parser.parse_args()
     criteria = read(args.criteria)
     parts = bundle(args.roots, criteria)
-    baseline = []
-    for root in args.baseline:
-        for directory in sorted(root.glob("part-*-run-*")):
-            meta = read(directory / "run.json")
-            index = next(
-                key
-                for key, group in parts.items()
-                if group[0]["meta"]["drawing"] == meta["drawing"]
-            )
-            baseline.append(collect(directory, criteria[index]))
-    write_reports(args.out, parts, criteria, baseline)
+    if args.recheck:
+        for runs in parts.values():
+            for record in runs:
+                recheck_route(record)
+    baseline = list(supplemental_runs(args.baseline, parts, criteria))
+    additional = list(supplemental_runs(args.additional, parts, criteria))
+    write_reports(args.out, parts, criteria, baseline, additional)
 
 
 if __name__ == "__main__":

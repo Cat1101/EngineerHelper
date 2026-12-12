@@ -308,6 +308,13 @@ def route(trial, index):
     directory = Path(trial["path"])
     body = f'<h2 id="run-{index}">Прогон {index}</h2>'
     body += f'<a href="{directory.as_uri()}">Архив запросов и ответов</a>'
+    body += listing(trial.get("api_failures", []))
+    if "recorded_standard" in trial:
+        body += "<p>После повторной проверки изменился состав расчёта. Исходная строка до проверки</p>"
+        original = {**trial, "standard": trial["recorded_standard"]}
+        body += table(
+            COLUMNS, [overview(trial["meta"]["drawing"], index, original)]
+        )
     if "draft" not in trial:
         return body + listing([trial["meta"].get("error") or "Нет результата"])
     draft, standard = trial["draft"], trial["standard"]
@@ -540,7 +547,7 @@ def labor_form(parts, criteria):
     )
 
 
-def write_reports(root, parts, criteria, baseline=()):
+def write_reports(root, parts, criteria, baseline=(), additional=()):
     root.mkdir(exist_ok=True, parents=True)
     links = []
     all_rows = []
@@ -550,6 +557,10 @@ def write_reports(root, parts, criteria, baseline=()):
         "<p>¹ В минутах по включённым операциям. Это частичные суммы при пропусках. "
         "² Стоимость по usage.cost API. Прочерк означает нехватку данных.</p>"
     )
+    if any(
+        "recorded_standard" in run for group in parts.values() for run in group
+    ):
+        note += "<p>В сводке применена повторная локальная проверка исходных расчётов. Для изменившихся строк исходные показатели приведены рядом с архивом прогона. Ответы модели сохранены без правок.</p>"
     for index, runs in parts.items():
         title = criteria[index]["title"]
         manifest = runs[0]["manifest"]
@@ -608,6 +619,19 @@ def write_reports(root, parts, criteria, baseline=()):
     if previous:
         summary += "<h2>До изменения алгоритма</h2>" + table(COLUMNS, previous)
         summary += listing(item["meta"].get("error") for item in baseline)
+    if additional:
+        summary += "<h2>Дополнительные запуски вне серии</h2>"
+        summary += "<p>Сбои основной серии сохранены. Эти запуски не входят в её суммы и сравнение.</p>"
+        for index, trial in enumerate(additional, 1):
+            title = trial["meta"]["drawing"]
+            revision = trial["manifest"]["version"][:7]
+            row = overview(title, revision, trial)
+            file = f"additional-{index}.html"
+            summary += f'<a href="{file}">{text(title)} · {text(revision)}</a>'
+            summary += table(COLUMNS, [row])
+            page(
+                root / file, title, table(COLUMNS, [row]) + route(trial, index)
+            )
     summary += "<h2>Продолжительность этапов, с</h2>"
     page(
         root / "labor.html",
@@ -637,6 +661,14 @@ def write_reports(root, parts, criteria, baseline=()):
             {
                 "columns": COLUMNS,
                 "baseline": previous,
+                "additional": [
+                    overview(
+                        item["meta"]["drawing"],
+                        item["manifest"]["version"][:7],
+                        item,
+                    )
+                    for item in additional
+                ],
                 "runs": all_rows,
                 "seconds": list(labor_rows(parts, criteria)),
                 "parts": [
