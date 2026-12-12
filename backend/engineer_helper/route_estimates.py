@@ -2,7 +2,7 @@
 
 import re
 
-from .axial_lengths import check_length, length_candidates
+from .axial_lengths import axial_spans, check_length, length_candidates
 from .machining_time import METHODS, calculate_operation, transition
 from .plant_resources import MODEL_ERRORS, check_text
 from .route_plan import positive
@@ -258,6 +258,7 @@ def turning_feedback(request, fields, stock):
     for i, setup in enumerate(fields["setups"], 1):
         length = 0
         zones = set()
+        intervals = []
         for j, step in enumerate(setup["transitions"], 1):
             if not step.get("cut"):
                 continue
@@ -271,6 +272,18 @@ def turning_feedback(request, fields, stock):
             if identity and identity not in zones:
                 zones.add(identity)
                 length += positive(step.get("length")) or 0
+                source = step.get("length_source", {})
+                if source.get("ends"):
+                    left, right = source["ends"]
+                    for previous, axis, start, end in intervals:
+                        if (
+                            axis == source["axis"]
+                            and min(end, right) - max(start, left) > 2
+                        ):
+                            message = f"{marker} · осевая зона перекрывает {previous}, нужны границы отдельных ступеней"
+                            issues.append(message)
+                            step["issues"].append(message)
+                    intervals.append((marker, source["axis"], left, right))
         if stock.get("length") and length > stock["length"] + 1e-6:
             message = (
                 f"Установ {i} · сумма осевых длин отдельных ступеней {length:g} мм "
@@ -301,6 +314,9 @@ def request_batch(ask, common, group, by_number, book, legacy):
         for request in remaining:
             if "axial_dimensions" in request:
                 task["axial_dimensions"] = request["axial_dimensions"]
+                task["axial_spans"] = axial_spans(request["axial_dimensions"])[
+                    :120
+                ]
                 break
         if attempt:
             task["corrections"] = feedback

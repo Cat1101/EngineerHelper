@@ -1,6 +1,10 @@
 import unittest
 
-from engineer_helper.axial_lengths import length_candidates
+from engineer_helper.axial_lengths import (
+    axial_length,
+    axial_spans,
+    length_candidates,
+)
 from engineer_helper.route_estimates import (
     estimate_route,
     read_step,
@@ -36,6 +40,23 @@ def proposal(request):
 
 
 class EstimateTests(unittest.TestCase):
+    def test_only_subtract_bound_distances_from_same_datum(self):
+        values = {
+            "a": {"mm": 30, "ends": [100, 400], "axis": "horizontal"},
+            "b": {"mm": 10, "ends": [300, 400], "axis": "horizontal"},
+            "c": {"mm": 22, "ends": [200, 420], "axis": "horizontal"},
+            "d": {"mm": 17, "ends": [230, 400], "axis": "vertical"},
+        }
+        self.assertEqual(len(axial_spans(values)), 5)
+        raw = {"length_refs": ["a", "b"], "length_basis": "От правого торца"}
+        length = axial_length(raw, values)
+        self.assertEqual(length["mm"], 20)
+        self.assertEqual(length["ends"], [100, 300])
+        for key in ("c", "d"):
+            self.assertIsNone(
+                axial_length({**raw, "length_refs": ["a", key]}, values)
+            )
+
     def test_inconsistent_roughing_sizes_are_returned_for_correction(self):
         request = {
             "surface_id": "S01",
