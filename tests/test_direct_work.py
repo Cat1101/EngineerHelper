@@ -1,6 +1,7 @@
 import unittest
 
 from engineer_helper.direct_work import estimate_direct
+from engineer_helper.route_estimates import request_actions
 from engineer_helper.route_totals import summarize
 
 
@@ -79,3 +80,42 @@ class WorkTests(unittest.TestCase):
         graph = self.check_route()
         self.assertEqual(graph["main"]["status"], "incomplete")
         self.assertIn("Не учтены выноски", str(self.op["direct_issues"]))
+
+    def test_count_manual_handling_and_batch_actions_once(self):
+        self.check_route()
+        fields = self.op["calculation"]["fields"]
+        fields["service_rest_percent"] = 6
+
+        def ask(task):
+            requested = task["operations"]["300"]["actions"]
+            self.assertEqual(
+                set(requested),
+                {"mount", "remove", "prepare", "adjust", "finish"},
+            )
+            return {
+                "300": {
+                    name: {
+                        "scope": spec["scope"],
+                        "count": spec["count"],
+                        "seconds": 30,
+                        "reason": spec["name"],
+                        "alternative": "Тележка",
+                        "verify": "Хронометраж",
+                    }
+                    for name, spec in requested.items()
+                }
+            }
+
+        request_actions(ask, [self.op], {})
+        standard = summarize(
+            {
+                "operations": [self.op],
+                "parameter_version": 2,
+                "evidence": self.evidence,
+            }
+        )
+        row = standard["rows"][0]
+        self.assertAlmostEqual(row["piece"], (1.25 + 1) * 1.06)
+        self.assertEqual(row["setup"], 1.5)
+        self.assertAlmostEqual(row["unit"], row["piece"] + 0.15)
+        self.assertIsNone(standard["modes"]["sources"]["totals"]["piece"])

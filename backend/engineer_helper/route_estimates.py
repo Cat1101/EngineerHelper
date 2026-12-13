@@ -19,6 +19,7 @@ from .time_actions import (
     action_request,
     action_scenarios,
     actions_for,
+    element_basis,
     review_actions,
 )
 from .time_assumptions import TRAVEL, read_assumptions, resolve_modes
@@ -776,6 +777,7 @@ def plan_batches(ask, candidates):
 
 
 def action_inputs(operation):
+    element_basis(operation)
     fields = operation.get("calculation", {}).get("fields", {})
     required = action_request(fields)
     if not required:
@@ -830,6 +832,13 @@ def request_actions(ask, operations, stock):
             requests[number] = request
     if not requests:
         return
+    numbers = list(requests)
+    for start in range(0, len(numbers), 4):
+        group = {key: requests[key] for key in numbers[start : start + 4]}
+        collect_actions(ask, operations, stock, group)
+
+
+def collect_actions(ask, operations, stock, requests):
     try:
         reply = ask(
             {"stage": "actions", "operations": requests, "stock": stock}

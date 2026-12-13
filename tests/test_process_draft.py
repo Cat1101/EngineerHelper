@@ -258,7 +258,7 @@ class ProcessDraftTest(unittest.TestCase):
             },
         ]
         client = Mock(model="qwen")
-        replies.extend([{"estimates": {}}, {"estimates": {}}])
+        replies.extend([{}, {"estimates": {}}, {"estimates": {}}])
         client.complete.side_effect = [
             {"content": json.dumps(answer)} for answer in replies
         ]
@@ -285,7 +285,15 @@ class ProcessDraftTest(unittest.TestCase):
         ]
         self.assertEqual(
             [task["stage"] for task in tasks],
-            ["observe", "plan", "audit", "select", "estimate", "estimate"],
+            [
+                "observe",
+                "plan",
+                "audit",
+                "select",
+                "direct_work",
+                "estimate",
+                "estimate",
+            ],
         )
         for task in tasks[:3]:
             self.assertEqual(task["engineer_decisions"], [decision])
@@ -314,6 +322,7 @@ class ProcessDraftTest(unittest.TestCase):
             {"content": json.dumps(visual)},
             {"content": json.dumps(self.plan)},
             RuntimeError("audit unavailable"),
+            RuntimeError("direct work unavailable"),
             RuntimeError("network"),
             RuntimeError("network"),
             RuntimeError("network"),
