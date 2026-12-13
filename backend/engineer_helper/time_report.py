@@ -301,9 +301,18 @@ def operation_details(op, row):
                             else None,
                             item["reason"],
                             " · ".join(
-                                [item["verify"], *item["issues"]]
+                                [
+                                    item["verify"],
+                                    item.get("alternative", ""),
+                                    *item["issues"],
+                                ]
                             ).strip(" ·"),
-                            " · ".join(item["evidence_ids"]),
+                            " · ".join(
+                                [
+                                    *item["evidence_ids"],
+                                    *item.get("drawing_refs", []),
+                                ]
+                            ),
                         ]
                         for key, item in calc["parameters"].items()
                     ),

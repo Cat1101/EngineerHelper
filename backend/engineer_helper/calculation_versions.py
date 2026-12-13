@@ -9,6 +9,7 @@ FORMULA_MODULES = (
     "machining_time",
     "norm_sources",
     "parameters",
+    "parameter_details",
     "route_totals",
     "time_actions",
     "time_coverage",

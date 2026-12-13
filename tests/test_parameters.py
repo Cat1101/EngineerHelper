@@ -6,7 +6,7 @@ from engineer_helper.parameters import (
     document_input,
     parameter,
 )
-from engineer_helper.route_totals import summarize
+from engineer_helper.route_totals import summarize, update_time
 from engineer_helper.time_acceptance import recheck_route
 from engineer_helper.time_report import summary_rows
 
@@ -48,6 +48,27 @@ def inspection(
 
 
 class ParameterTests(unittest.TestCase):
+    def test_revision_attributes_changed_assumptions_to_the_engineer(self):
+        first = inspection("005", scenario=True)
+        second = inspection("010", scenario=True)
+        draft = {"operations": [first, second], "parameter_version": 2}
+        fields = {
+            **first["calculation"]["fields"],
+            "batch_size": 8,
+            "auxiliary": 2,
+        }
+        revised = update_time(
+            {"draft": draft, "number": "005", "fields": fields}
+        )
+        for op in revised["operations"]:
+            graph = op["calculation"]["parameters"]
+            self.assertEqual(graph["order.batch_size"]["origin"], "engineer")
+            self.assertEqual(graph["order.batch_size"]["status"], "estimate")
+            self.assertTrue(graph["order.batch_size"]["alternative"])
+            self.assertEqual(graph["operation.service"]["origin"], "model")
+        graph = revised["operations"][0]["calculation"]["parameters"]
+        self.assertEqual(graph["operation.auxiliary"]["origin"], "engineer")
+
     def test_replay_recomputes_metrics_and_graph_without_mutating_archive(
         self,
     ):

@@ -3,6 +3,7 @@ import unittest
 from copy import deepcopy
 
 from engineer_helper.machining_time import calculate_operation
+from engineer_helper.parameter_details import annotate_parameters
 from engineer_helper.route_estimates import proposed_inputs
 from engineer_helper.route_totals import check_table_edits
 from engineer_helper.time_parameters import trace_operation
@@ -202,6 +203,14 @@ class TurningTests(unittest.TestCase):
         self.assertEqual(graph["step.1.1.rpm_limit"]["origin"], "document")
         self.assertEqual(graph["step.1.1.feed"]["origin"], "derived")
         self.assertEqual(graph["step.1.1.before"]["origin"], "model")
+        annotate_parameters(op, graph, {})
+        self.assertEqual(graph["step.1.1.allowance"]["value"], 19.5)
+        self.assertEqual(graph["step.1.1.depth"]["value"], 4.875)
+        self.assertEqual(
+            graph["operation.service_rest_percent"]["origin"], "document"
+        )
+        self.assertIn("operation.service", graph["piece"]["depends"])
+        self.assertEqual(graph["operation.service"]["status"], "estimate")
         passes = step["mode_table"]["passes"]
         self.assertEqual(
             [item["rpm"] for item in passes], [630, 630, 800, 800]

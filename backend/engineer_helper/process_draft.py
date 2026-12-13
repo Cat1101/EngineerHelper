@@ -1288,7 +1288,7 @@ def build_process_draft(
     draft = finalize(
         {
             "status": "draft",
-            "parameter_version": 1,
+            "parameter_version": 2,
             "versions": calculation_versions(process_skill(), norms),
             "axial_profile": inputs.get("axial_profile", {}),
             "preliminary": preliminary,

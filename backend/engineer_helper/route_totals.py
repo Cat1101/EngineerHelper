@@ -4,6 +4,7 @@ from copy import deepcopy
 from math import fsum
 
 from .machining_time import calculate_operation
+from .parameter_details import annotate_parameters, record_edits
 from .parameters import MODES, permitted, status_of
 from .time_coverage import CUTTING, input_steps, route_coverage
 from .time_parameters import OUTPUTS, numeric, trace_operation
@@ -104,11 +105,13 @@ def final_checks(draft):
     return list(dict.fromkeys(problems))
 
 
-def traced_row(operation, row, evidence):
+def traced_row(operation, row, evidence, version):
     if not operation.get("calculation"):
         row["states"] = {key: "incomplete" for key in MEASURES}
         return
     graph = trace_operation(operation, evidence, row["missing"])
+    if version == 2:
+        annotate_parameters(operation, graph, evidence)
     if operation["kind"] in CUTTING and any(
         not message.startswith("Подтвердить допущения")
         for message in row["warnings"]
@@ -177,7 +180,12 @@ def summarize(draft):
         problems.append("Не все цепочки размеров подтверждены")
     if draft.get("parameter_version"):
         for operation, row in zip(draft["operations"], rows):
-            traced_row(operation, row, draft.get("evidence", {}))
+            traced_row(
+                operation,
+                row,
+                draft.get("evidence", {}),
+                draft["parameter_version"],
+            )
             if row["status"] == "incomplete":
                 coverage["times"]["gaps"][row["number"]] = row["missing"]
         coverage["times"]["complete"] = sum(
@@ -345,6 +353,8 @@ def update_time(payload):
     previous = operation.get("calculation", {}).get("fields", {})
     check_table_edits(previous, fields)
     if fields != previous:
+        if draft.get("parameter_version") == 2:
+            record_edits(operation, previous, fields)
         fields.pop("action_scenarios", None)
         operation.pop("action_proposal", None)
     operation["calculation"] = calculate_operation(fields)
@@ -353,6 +363,11 @@ def update_time(payload):
             if other is operation or not other.get("calculation"):
                 continue
             inputs = other["calculation"]["fields"]
+            if draft.get("parameter_version") == 2:
+                edited = set(other.get("engineer_inputs", []))
+                other["engineer_inputs"] = sorted(
+                    edited | {"order.batch_size"}
+                )
             inputs.pop("action_scenarios", None)
             other.pop("action_proposal", None)
             inputs["batch_assumption"] = fields.get(
