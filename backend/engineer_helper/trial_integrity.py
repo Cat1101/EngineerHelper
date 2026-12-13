@@ -23,13 +23,18 @@ def configuration(record):
     manifest = record["manifest"]
     draft = record.get("draft", {})
     retrieval = draft.get("retrieval") or {}
+    versions = dict(draft.get("versions") or {})
+    # Each part has its own PDF. Verify its digest against the manifest
+    # separately instead of demanding that different parts share a PDF.
+    versions.pop("drawing", None)
     return {
         "code": manifest["version"],
         "model": manifest["model"],
         "temperature": manifest["temperature"],
         "reasoning": manifest.get("reasoning_override"),
         "sources": manifest.get("sha256"),
-        "versions": draft.get("versions"),
+        "versions": versions,
+        "drawing_fingerprint": "drawing" in (draft.get("versions") or {}),
         "parameter_version": draft.get("parameter_version"),
         "retrieval": {
             name: retrieval.get(name)
@@ -52,10 +57,14 @@ def response_ids(directory, meta):
     return ids if len(ids) == meta.get("requests") else []
 
 
-def audit_series(parts, expected_parts):
+def audit_series(parts, expected_parts, *, selected=None):
     """Count only independently evidenced runs with the same configuration."""
     issues = []
-    if set(parts) != set(range(expected_parts)):
+    catalog = set(range(expected_parts))
+    expected = catalog if selected is None else set(selected)
+    if not expected or not expected.issubset(catalog):
+        raise ValueError("Проверьте состав контрольных листов")
+    if set(parts) != expected:
         issues.append("Не все контрольные листы представлены")
     settings = set()
     seen = set()
@@ -76,6 +85,13 @@ def audit_series(parts, expected_parts):
             root = directory.parent
             config = configuration(record)
             settings.add(json.dumps(config, sort_keys=True))
+            if config["drawing_fingerprint"]:
+                recorded = record["draft"]["versions"]["drawing"]
+                expected_hash = (config["sources"] or {}).get(meta["drawing"])
+                if not expected_hash or recorded != expected_hash:
+                    issues.append(
+                        f"{label} · чертёж не совпадает с манифестом"
+                    )
             if root not in verified:
                 issues.extend(source_issues(root, config["sources"]))
                 verified.add(root)
@@ -99,6 +115,8 @@ def audit_series(parts, expected_parts):
     if len(settings) > 1:
         issues.append("Различаются версии, условия запуска или индексы")
     return {
+        "selected_parts": [index + 1 for index in sorted(expected)],
+        "catalog_size": expected_parts,
         "runs": total,
         "distinct_responses": len(seen),
         "complete": total > 0 and not issues,

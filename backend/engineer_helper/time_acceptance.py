@@ -211,6 +211,16 @@ def assigned_sources(op):
     return [item for item in op["sources"] if item["id"] in ids]
 
 
+def transition_label(step):
+    zones = step.get("zones")
+    if zones:
+        refs = sorted(zone["drawing_ref"] for zone in zones)
+        name = "общий проход (" + ", ".join(refs) + ")"
+    else:
+        name = step["drawing_ref"]
+    return f"{name} × {step.get('count') or 1}"
+
+
 def signatures(draft):
     surfaces = {
         row["id"]: ",".join(sorted(row["dimension_refs"]))
@@ -230,7 +240,7 @@ def signatures(draft):
         for setup in op.get("work", []):
             for step in setup:
                 signatures["Переходы"].append(
-                    f"{kind} · {step['drawing_ref']} × {step.get('count') or 1}"
+                    f"{kind} · {transition_label(step)}"
                 )
         if not op.get("work"):
             ids = sorted(surfaces[key] for key in op["surface_ids"])
@@ -243,6 +253,76 @@ def signatures(draft):
                 f"{kind} · {location['document']} · {key} · {name}"
             )
     return signatures
+
+
+def timing_group(operation, surfaces):
+    """Compare only like work, preserving phase, setups and repetition counts."""
+    groups = [
+        ", ".join(sorted(transition_label(step) for step in setup))
+        for setup in operation.get("work", [])
+    ]
+    if not groups:
+        refs = [
+            ref
+            for identity in operation["surface_ids"]
+            for ref in surfaces[identity]["dimension_refs"]
+        ]
+        if not refs:
+            return None
+        groups = [", ".join(sorted(refs))]
+    phase = {"rough": "черновая", "finish": "чистовая"}.get(
+        operation.get("turning_phase")
+    )
+    title = operation.get("title") or operation["kind"]
+    return " · ".join(filter(None, (title, phase, " / ".join(groups))))
+
+
+def timing_comparison(runs):
+    series = {}
+    for index, trial in enumerate(runs):
+        draft = trial.get("draft")
+        if not draft:
+            continue
+        surfaces = {row["id"]: row for row in draft["surfaces"]}
+        grouped = defaultdict(list)
+        for operation, row in zip(
+            draft["operations"], trial["standard"]["rows"], strict=True
+        ):
+            key = timing_group(operation, surfaces)
+            if key:
+                grouped[key].append(row)
+        for key, rows in grouped.items():
+            # Multiple indistinguishable operations cannot be paired across runs.
+            if len(rows) != 1:
+                continue
+            row = rows[0]
+            for metric in ("piece", "setup"):
+                state = row.get("states", {}).get(metric, row["status"])
+                if (
+                    state not in {"calculated", "estimate"}
+                    or row[metric] is None
+                ):
+                    continue
+                data = series.setdefault((key, metric), [None] * len(runs))
+                data[index] = {
+                    "number": row["number"],
+                    "minutes": row[metric],
+                    "status": state,
+                }
+    comparison = []
+    for (group, metric), data in sorted(series.items()):
+        values = [entry["minutes"] for entry in data if entry is not None]
+        comparison.append(
+            {
+                "group": group,
+                "metric": metric,
+                "runs": data,
+                "spread": max(values) - min(values)
+                if len(values) > 1
+                else None,
+            }
+        )
+    return comparison
 
 
 def compare(runs):
@@ -405,11 +485,21 @@ def collect(directory, spec):
     return record
 
 
-def bundle(roots, criteria):
+def selected_parts(numbers, criteria):
+    if not numbers:
+        return set(range(len(criteria)))
+    if any(number < 1 or number > len(criteria) for number in numbers):
+        raise ValueError("Нет перечня для выбранного листа")
+    return {number - 1 for number in numbers}
+
+
+def bundle(roots, criteria, *, selected=None):
     parts = defaultdict(list)
     for root in roots:
         for directory in sorted(root.glob("part-*-run-*")):
             index = int(directory.name.split("-")[1]) - 1
+            if selected is not None and index not in selected:
+                continue
             if index >= len(criteria):
                 raise ValueError("Нет перечня для этого листа")
             parts[index].append(collect(directory, criteria[index]))
@@ -460,17 +550,26 @@ def main():
     parser.add_argument("--baseline", type=Path, action="append", default=[])
     parser.add_argument("--additional", type=Path, action="append", default=[])
     parser.add_argument("--recheck", action="store_true")
+    parser.add_argument(
+        "--part",
+        type=int,
+        action="append",
+        help="Номер листа в перечне, начиная с 1. Повторите для каждого листа серии.",
+    )
     parser.add_argument("roots", type=Path, nargs="+")
     args = parser.parse_args()
     criteria = read(args.criteria)
-    parts = bundle(args.roots, criteria)
+    selected = selected_parts(args.part, criteria)
+    parts = bundle(args.roots, criteria, selected=selected)
     baseline = list(supplemental_runs(args.baseline, parts, criteria))
     additional = list(supplemental_runs(args.additional, parts, criteria))
     if args.recheck:
         for runs in [*parts.values(), additional]:
             for record in runs:
                 recheck_route(record)
-    write_reports(args.out, parts, criteria, baseline, additional)
+    write_reports(
+        args.out, parts, criteria, baseline, additional, selected=selected
+    )
 
 
 if __name__ == "__main__":
