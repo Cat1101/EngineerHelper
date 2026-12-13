@@ -212,7 +212,7 @@ function showLocal() {
   ui.uploadButton.hidden = false;
   ui.shareWork.hidden = true;
   ui.name.textContent = "Рабочее место технолога";
-  ui.meta.textContent = "Загрузите PDF, PNG или JPEG до 16 МБ.";
+  ui.meta.textContent = "";
   ui.meta.hidden = false;
   notice();
   readDraft().then((draft) => {
