@@ -13,6 +13,7 @@ from .drawing_variants import REFERENCE_SIZE, mask_image, overlaps, project_box
 from .pdf_dimensions import (
     DEVIATION,
     FIT,
+    HOLES,
     NUMBER,
     page_labels,
     spline_signatures,
@@ -129,6 +130,25 @@ def process_skill():
     return path.read_text(encoding="utf-8")
 
 
+@lru_cache(maxsize=2)
+def handbook_skill(reading):
+    directory = Path(__file__).parent / "skills/process-draft"
+    filename = "handbook-reading.md" if reading else "handbook-search.md"
+    return (directory / filename).read_text(encoding="utf-8")
+
+
+@lru_cache(maxsize=1)
+def requirement_skill():
+    path = Path(__file__).parent / "skills/requirement-review/SKILL.md"
+    return path.read_text(encoding="utf-8")
+
+
+@lru_cache(maxsize=1)
+def tapping_skill():
+    path = Path(__file__).parent / "skills/process-draft/tapping.md"
+    return path.read_text(encoding="utf-8")
+
+
 def sheet_text(
     path, page, variant=None, *, suppressed=(), size=None, evidence=None
 ):
@@ -163,10 +183,13 @@ def sheet_text(
         labels = sorted(
             page_labels(sheet), key=lambda item: (item.box[1], item.box[0])
         )
-        if evidence is not None:
-            scale = size[0] / sheet.width, size[1] / sheet.height
-            add_surface_evidence(evidence, labels, scale)
-    compact = "\n".join(item.text for item in labels)
+        scale = (
+            (size[0] / sheet.width, size[1] / sheet.height) if size else (1, 1)
+        )
+        texts = add_surface_evidence(
+            evidence if evidence is not None else {}, labels, scale
+        )
+    compact = "\n".join(texts)
     if len(compact) > 4600:
         compact = compact[:1500] + "\n…\n" + compact[-3000:]
     if variant and variant.extra_text:
@@ -319,6 +342,34 @@ def deviation_signatures(text):
     }
 
 
+def grouped_hole_diameters(operation, evidence):
+    """Confirm only explicit grouped holes referenced by this drilling operation."""
+    if operation.get("kind") != "drilling":
+        return set()
+    confirmed = set()
+    for ref in operation.get("drawing_refs", []):
+        spec = evidence.get(ref, {})
+        label = spec.get("label", "").strip()
+        if (
+            spec.get("status") != "extracted"
+            or spec.get("section", "dimensions") != "dimensions"
+            or spec.get("kind") not in {None, "hole_diameter"}
+            or not HOLES.fullmatch(label)
+        ):
+            continue
+        count = int(re.match(r"\d+", label)[0])
+        diameter = DIAMETER_LABEL.search(label)[1]
+        pattern = (
+            rf"(?<!\d){count}\s*отв(?:ерсти(?:е|я|й)|\.)?\s*"
+            rf"[⌀Ø∅]\s*{re.escape(diameter)}(?!\d|[.,]\d)"
+        )
+        if count > 0 and re.search(
+            pattern, operation["action"], re.IGNORECASE
+        ):
+            confirmed.add(diameter)
+    return confirmed
+
+
 def validate_variant_plan(
     operations, checks, variant, evidence=None, sheet_text=""
 ):
@@ -430,6 +481,7 @@ def validate_variant_plan(
             r"\bрасточ\w*", action, re.IGNORECASE
         ):
             unresolved = set(DIAMETER_LABEL.findall(action)) - verified_holes
+            unresolved -= grouped_hole_diameters(operation, evidence or {})
             if unresolved:
                 labels = ", ".join(f"⌀{value}" for value in sorted(unresolved))
                 operation["hold"] = (
@@ -733,8 +785,36 @@ def normalize_plan(answer, evidence):
 
 def stage_instructions(stage):
     instructions = process_skill()
+    if stage == "estimate_tapping":
+        return (
+            instructions.partition("## Границы исполнения")[0]
+            + tapping_skill()
+        )
+    instructions, _, partition = instructions.partition("## Этап partition")
+    if stage == "partition":
+        return instructions.partition("## Границы исполнения")[0] + partition
+    instructions, _, repair = instructions.partition("## Этап repair_direct")
+    if stage == "repair_direct":
+        return instructions.partition("## Границы исполнения")[0] + repair
+    instructions, _, direct = instructions.partition("## Этап direct_work")
+    if stage == "direct_work":
+        return (
+            instructions.partition("## Границы исполнения")[0]
+            + "## Этап direct_work"
+            + direct
+        )
+    instructions, _, fill = instructions.partition(
+        "## Этап fill_missing_parameters"
+    )
+    if stage == "fill_missing_parameters":
+        header = instructions.partition("## Границы исполнения")[0]
+        return header + "## Этап fill_missing_parameters" + fill
     common, _, estimates = instructions.partition("## Этап estimate")
     common, _, scope = common.partition("## Этап turning_scope")
+    if stage in {"observe", "plan"}:
+        return common.replace(
+            "## Этап observe", requirement_skill() + "\n## Этап observe"
+        )
     scope, _, grip = scope.partition("## Этап grip_review")
     if stage == "grip_review":
         return (
@@ -768,7 +848,13 @@ def stage_instructions(stage):
         return header + "## Этап diameter_review" + diameters
     actions, _, knowledge = actions.partition("## Этап knowledge")
     if stage == "knowledge":
-        return header + "## Этап knowledge" + knowledge
+        return (
+            header
+            + "## Этап knowledge"
+            + knowledge
+            + "\n"
+            + handbook_skill(False)
+        )
     if stage == "actions":
         return header + "## Этап actions" + actions
     section = explanation if stage == "explain" else inputs
@@ -776,6 +862,8 @@ def stage_instructions(stage):
 
 
 def model_json(client, task, *, images=(), max_tokens):
+    if task.get("stage") == "direct_work" and task.get("repair"):
+        task = {**task, "stage": "repair_direct"}
     content = json.dumps(task, ensure_ascii=False)
     if images:
         content = [{"type": "text", "text": content}, *images]
@@ -783,6 +871,14 @@ def model_json(client, task, *, images=(), max_tokens):
     if effort is None and client.model == "qwen/qwen4-35b-a3b":
         effort = "none"
     instructions = stage_instructions(task.get("stage"))
+    if task.get("stage") == "estimate" and any(
+        step.get("phase") == "tap"
+        for operation in task.get("operations", [])
+        for step in operation.get("steps", [])
+    ):
+        instructions += "\n" + tapping_skill()
+    if task.get("stage") == "knowledge" and task.get("reading_pages"):
+        instructions += "\n" + handbook_skill(True)
 
     def request(system, limit):
         return client.complete(
@@ -905,6 +1001,8 @@ def estimate_operations(
     book=None,
     images=(),
     retrieval=None,
+    revision=None,
+    findings=None,
 ):
     labels = {
         row["id"]: [evidence[key]["label"] for key in row["dimension_refs"]]
@@ -912,7 +1010,10 @@ def estimate_operations(
     }
 
     def ask(task):
-        visuals = images[:2] if task.get("axial_dimensions") else ()
+        with_drawing = task.get("axial_dimensions") or task.get(
+            "travel_dimensions"
+        )
+        visuals = images[:2] if with_drawing else ()
         return model_json(client, task, images=visuals, max_tokens=8500)
 
     def legacy(row, operation):
@@ -925,6 +1026,8 @@ def estimate_operations(
 
         retrieval.run(consult, operation, stock or {})
 
+    if retrieval:
+        retrieval.prepare_references(operations, stock)
     estimate_route(
         ask,
         operations,
@@ -935,12 +1038,20 @@ def estimate_operations(
         book,
         legacy,
         retrieve=retrieve if retrieval else None,
+        usage=lambda: getattr(client, "last_usage", None),
+        revision=revision,
+        maximum=MAX_OPERATIONS,
+        findings=findings,
     )
     if retrieval:
         for operation in operations:
             fields = operation.get("calculation", {}).get("fields", {})
             basis = fields.get("time_basis", {})
-            if basis.get("shared_setup") or basis.get("batch_setups"):
+            if (
+                basis.get("shared_setup")
+                or basis.get("batch_setups")
+                or operation.get("partition")
+            ):
                 retrieval.nii.link(operation, stock or {})
     if any("calculation" not in op for op in operations):
         checks.append(
@@ -1068,7 +1179,8 @@ def build_process_draft(
                 evidence[key]["profile_candidates"] = zone["candidates"]
         plan = model_json(client, inputs, max_tokens=10000)
         operations, checks = normalize_plan(plan, evidence)
-        if not inputs.get("engineer_route"):
+        revision = {}
+        if not inputs.get("engineer_route") and not decisions and not updates:
             scope_audit = {}
             expanded = review_turning_plan(
                 lambda task: model_json(client, task, max_tokens=3000),
@@ -1078,6 +1190,8 @@ def build_process_draft(
                 variant,
                 MAX_OPERATIONS,
                 audit=scope_audit,
+                sources=inputs["stock_sources"],
+                revision=revision,
             )
             if expanded is not plan:
                 plan = expanded
@@ -1266,6 +1380,10 @@ def build_process_draft(
         book=(norms or {}).get("handbook"),
         images=images,
         retrieval=retrieval,
+        revision=None
+        if changes or inputs.get("engineer_route") or removed
+        else revision,
+        findings=findings,
     )
     for operation in operations:
         if operation["kind"] not in CUTTING or not operation.get(
@@ -1303,9 +1421,21 @@ def build_process_draft(
         {
             "status": "draft",
             "parameter_version": 2,
-            "versions": calculation_versions(process_skill(), norms),
+            "versions": calculation_versions(
+                "\n".join(
+                    [
+                        process_skill(),
+                        requirement_skill(),
+                        handbook_skill(False),
+                        handbook_skill(True),
+                        tapping_skill(),
+                    ]
+                ),
+                norms,
+            ),
             "axial_profile": inputs.get("axial_profile", {}),
             "preliminary": preliminary,
+            "route_review": revision,
             "stock": stock,
             "blank": blank,
             "operation_kinds": {

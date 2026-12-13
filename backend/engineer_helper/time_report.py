@@ -6,21 +6,22 @@ from html import escape
 from pathlib import Path
 
 from .acceptance_coverage import independent_coverage
+from .portable_report import VIEWER, engineer_page, portable_archive
 from .time_acceptance import assigned_sources, compare, timing_comparison
 from .trial_integrity import audit_series
 
 STYLE = """
-body {max-width:1280px;margin:2em auto;padding:0 3vw;color:#173633;background:#f8faf9;
-font:15px/1.48 system-ui,sans-serif}
-h1,h2,h3 {line-height:1.2;color:#07534c;break-after:avoid}
-h2 {border-top:1px solid #b5d4ce;padding-top:1em;margin-top:1.6em}
-a {color:#075b54} p,li {max-width:98ch;overflow-wrap:anywhere} summary {cursor:pointer;font-weight:650}
-details {border:1px solid #d2e2de;margin:.5em 0;padding:.85em;background:white;border-radius:8px}
+body {max-width:1280px;margin:2em auto;padding:0 3vw;color:#202b36;background:#f4f7fa;
+font:16px/1.45 "Segoe UI",sans-serif}
+h1,h2,h3 {line-height:1.2;color:#145fa8;break-after:avoid}
+h2 {border-top:1px solid #c6cfd9;padding-top:1em;margin-top:1.6em}
+a {color:#145fa8} p,li {max-width:98ch;overflow-wrap:anywhere} summary {cursor:pointer;font-weight:650}
+details {border:1px solid #c6cfd9;margin:.5em 0;padding:.85em;background:white;border-radius:3px}
 .scroll {overflow:auto} table {width:100%;border-collapse:collapse;font-size:.88em;background:white}
-td,th {border-bottom:1px solid #cfe0da;padding:7px;text-align:left;vertical-align:top}
-th {background:#dceee9} td {font-variant-numeric:tabular-nums;max-width:33em;overflow-wrap:anywhere}
+td,th {border-bottom:1px solid #d5dee8;padding:7px;text-align:left;vertical-align:top}
+th {background:#e4ebf3} td {font-variant-numeric:tabular-nums;max-width:33em;overflow-wrap:anywhere}
 tr {break-inside:avoid} .flag {padding:.8em;border-left:4px solid #a56512;background:#fff2dc}
-small {color:#4b6a65} @media print {body{margin:0;padding:0;font-size:10pt}.scroll{overflow:visible}
+small {color:#435971} @media print {body{margin:0;padding:0;font-size:10pt}.scroll{overflow:visible}
 table{font-size:8pt} details{border:0} details::details-content{content-visibility:visible}}
 """
 COLUMNS = [
@@ -38,8 +39,8 @@ COLUMNS = [
     "Стоимость²",
 ]
 STATUS = {
-    "estimate": "Оценка",
-    "incomplete": "Не подтверждено",
+    "estimate": "Инженерная оценка",
+    "incomplete": "Недостаточно данных",
     "calculated": "По источникам",
 }
 
@@ -266,9 +267,12 @@ def operation_details(op, row):
                             " · ".join(
                                 [
                                     label,
-                                    hit["document_id"],
-                                    hit["key"],
+                                    hit.get("document_id")
+                                    or hit.get("document", ""),
+                                    hit.get("key")
+                                    or f"с. {hit.get('page', '—')}",
                                     hit["text"],
+                                    *([hit["use"]] if hit.get("use") else []),
                                     *hit.get("rejected", []),
                                     *hit.get("missing", []),
                                 ]
@@ -298,6 +302,7 @@ def operation_details(op, row):
                         "Основание",
                         "Проверка",
                         "Источник",
+                        "Влияет на",
                     ],
                     (
                         [
@@ -326,6 +331,7 @@ def operation_details(op, row):
                                     *item.get("drawing_refs", []),
                                 ]
                             ),
+                            ", ".join(item.get("affects", [])),
                         ]
                         for key, item in calc["parameters"].items()
                     ),
@@ -541,10 +547,62 @@ def summary_rows(standard):
     ]
 
 
-def route(trial, index):
+def time_highlights(standard):
+    modes = standard.get("modes")
+    if not modes:
+        return ""
+    data = modes["assistant"]
+    total = len(standard["rows"])
+    title = "Частичная сумма" if data["partial"] else "Трудоёмкость детали"
+    rows = []
+    for key in ("piece", "setup", "unit", "batch"):
+        count = data["coverage"][key]
+        value = data["totals"][key]
+        state = (
+            "estimate"
+            if count > modes["sources"]["coverage"][key]
+            else "calculated"
+        )
+        rows.append(
+            [
+                MEASURE_LABELS[key],
+                value,
+                f"{count} из {total}",
+                STATUS[state if count else "incomplete"],
+                ", ".join(data["excluded"][key]),
+            ]
+        )
+    result = f"<h2>{title} · Помощник</h2>"
+    result += table(
+        ["Показатель", "Минуты", "Операции", "Статус", "Исключены"], rows
+    )
+    if components := data.get("components"):
+        result += "<p>Составляющие Тшт показаны отдельно. К итогам их повторно не прибавляют.</p>"
+        result += table(
+            ["Составляющая", "Мин/шт.", "Операции", "Статус", "Включены"],
+            (
+                [
+                    label,
+                    item["total"],
+                    f"{len(item['values'])} из {total}",
+                    STATUS[item["status"]],
+                    ", ".join(item["values"]),
+                ]
+                for key, label in (
+                    ("main", "То · основное"),
+                    ("operation.auxiliary", "Тв · вспомогательное"),
+                )
+                for item in [components[key]]
+            ),
+        )
+    return result
+
+
+def route(trial, index, *, portable=False):
     directory = Path(trial["path"])
     body = f'<h2 id="run-{index}">Прогон {index}</h2>'
-    body += f'<a href="{directory.as_uri()}">Архив запросов и ответов</a>'
+    if not portable:
+        body += f'<a href="{directory.as_uri()}">Архив запросов и ответов</a>'
     body += listing(trial.get("api_failures", []))
     if replay := trial.get("replay"):
         body += (
@@ -974,14 +1032,21 @@ def coverage_table(parts, criteria):
 
 
 def write_reports(
-    root, parts, criteria, baseline=(), additional=(), *, selected=None
+    root,
+    parts,
+    criteria,
+    baseline=(),
+    additional=(),
+    *,
+    selected=None,
+    portable=False,
 ):
     root.mkdir(exist_ok=True, parents=True)
     links = []
     all_rows = []
     note = (
         '<p class="flag">Автономные результаты. Согласования технолога нет. '
-        "Оценка при N = 10 основана на допущении. Показатели неполных операций исключены из суммы.</p>"
+        "Оценка при N = 10 основана на допущении. Охват каждого показателя рассчитан отдельно.</p>"
         "<p>¹ В минутах по включённым операциям. Это частичные суммы при пропусках. "
         "² Стоимость по usage.cost API. Прочерк означает нехватку данных.</p>"
     )
@@ -994,11 +1059,25 @@ def write_reports(
         manifest = runs[0]["manifest"]
         rows = [overview(title, i, run) for i, run in enumerate(runs, 1)]
         all_rows.extend(rows)
-        report = note + table(COLUMNS, rows)
+        highlights = (
+            time_highlights(runs[0]["standard"])
+            if len(runs) == 1 and "draft" in runs[0]
+            else ""
+        )
+        report = highlights + note + table(COLUMNS, rows)
         report += coverage_table({index: runs}, criteria)
         report += f"<p>{text(manifest['model'])} · температура {text(manifest['temperature'])} · {text(manifest['version'][:10])}</p>"
         report += variation(runs)
-        report += "".join(route(run, i) for i, run in enumerate(runs, 1))
+        if portable:
+            report += VIEWER
+        for i, run in enumerate(runs, 1):
+            if portable and "draft" in run:
+                if run["standard"].get("modes"):
+                    filename = f"engineer-{index + 1}-{i}.html"
+                    page(root / filename, title, engineer_page(run))
+                    report += f'<p><a href="{filename}">Отчёт для технолога · {text(title)}</a></p>'
+                report += portable_archive(run)
+            report += route(run, i, portable=portable)
         file = f"part-{index + 1}.html"
         links.append(f'<a href="{file}">{text(title)}</a>')
         page(root / file, title, report)
@@ -1016,7 +1095,7 @@ def write_reports(
         "<p>Число операций с табличными составляющими и пояснениями. "
         "Комплексы Тпз считаются по установам, карты режима и осевые длины по переходам. "
         "Отдельные значения могут быть доступны даже при разрыве цепочки размеров. "
-        "В итог неполная операция не входит.</p>"
+        "Для каждого итога учтены только доступные значения.</p>"
     )
     summary += reference_table(parts, criteria)
     summary += "<h2>Проверка по независимому перечню</h2>"
@@ -1085,7 +1164,19 @@ def write_reports(
             file = f"additional-{index}.html"
             summary += f'<a href="{file}">{text(title)} · {text(revision)}</a>'
             summary += details
-            page(root / file, title, note + details + route(trial, index))
+            embedded = (
+                VIEWER + portable_archive(trial)
+                if portable and "draft" in trial
+                else ""
+            )
+            page(
+                root / file,
+                title,
+                note
+                + details
+                + embedded
+                + route(trial, index, portable=portable),
+            )
     summary += "<h2>Продолжительность этапов, с</h2>"
     page(
         root / "labor.html",

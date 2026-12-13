@@ -9,9 +9,16 @@ from engineer_helper.route_estimates import (
     check_diameter_chain,
     estimate_route,
     mark_stock_entries,
+    merge_travel_retry,
     previous_sizes,
     read_step,
+    route_requests,
+    travel_feedback,
     turning_feedback,
+)
+from engineer_helper.thread_labels import (
+    external_thread_callout,
+    thread_callout,
 )
 from engineer_helper.transition_resources import incompatibility
 
@@ -217,6 +224,71 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(step["overrun"], 0)
         self.assertEqual(step["zero_reason"], raw["zero_reason"])
 
+    def test_external_pitch_does_not_authorize_taps_or_invent_preparation(
+        self,
+    ):
+        for label in ["M48х1,5-6g", "М48×1.5–6h"]:
+            self.assertIsNone(thread_callout(label))
+            external = external_thread_callout(label)
+            self.assertEqual(external["pitch_mm"], 1.5)
+            request = {
+                "labels": {"thread": label},
+                "count": 1,
+                "surface_id": "S01",
+                "drawing_ref": "thread",
+            }
+            tap = {"quantity": 1, "name": "Метчик", "thread": external}
+            self.assertIn(
+                "Метчик", incompatibility(tap, external, "threading", {})
+            )
+            step = read_step(
+                {"kind": "threading", "sources": []},
+                request,
+                {"diameter": 48, "before": 46.5, "internal": True},
+            )
+            self.assertEqual(step["feed"], 1.5)
+            self.assertIsNone(step["before"])
+            self.assertIn("Наружная", str(step["issues"]))
+            self.assertIn("подготовки", str(step["issues"]))
+        self.assertIsNone(external_thread_callout("M12-6H"))
+        self.assertIsNone(external_thread_callout("M48×1,5-6g постороннее"))
+
+    def test_travel_retry_preserves_accepted_geometry_and_machine(self):
+        first = {"length_refs": ["a"]}
+        steps = [{"length_source": {"refs": ["a"]}}, {"issues": ["Нет длины"]}]
+        operation = {
+            "proposal": {
+                "machine_id": "M",
+                "steps": {"1.1": first, "1.2": {}},
+            },
+            "calculation": {"fields": {"setups": [{"transitions": steps}]}},
+        }
+        request = {
+            "travel_dimensions": {"a": {}, "b": {}},
+            "steps": [{"id": "1.1"}, {"id": "1.2"}],
+        }
+        reply = {"steps": {"1.1": {}, "1.2": {"length_refs": ["b"]}}}
+        merged = merge_travel_retry(operation, request, reply)
+        self.assertEqual(merged["steps"]["1.1"], first)
+        self.assertEqual(merged["steps"]["1.2"], reply["steps"]["1.2"])
+        self.assertEqual(operation["proposal"]["steps"]["1.2"], {})
+        with self.assertRaises(ValueError):
+            merge_travel_retry(operation, request, dict(reply, machine_id="X"))
+
+    def test_travel_feedback_requires_drawn_options_and_no_hold(self):
+        request = {"kind": "drilling", "travel_dimensions": {"a": {"mm": 25}}}
+        step = {
+            "issues": [
+                "Не задана осевая длина ступени с привязкой к размерной линии"
+            ]
+        }
+        fields = {"setups": [{"transitions": [{}, step]}]}
+        self.assertIn("1.2 ·", travel_feedback(request, fields)[0])
+        self.assertFalse(
+            travel_feedback(dict(request, hold="Проверить"), fields)
+        )
+        self.assertFalse(travel_feedback({}, fields))
+
     def test_turning_feedback_requires_zero_reason(self):
         request = {"kind": "turning", "axial_dimensions": {}}
         step = {"cut": "skin", "approach": 2, "overrun": 0}
@@ -226,6 +298,38 @@ class EstimateTests(unittest.TestCase):
         )
         step["zero_reason"] = "Остановка у заплечика"
         self.assertFalse(turning_feedback(request, fields, {}))
+
+    def test_casting_has_local_length_candidates_but_no_round_stock_entry(
+        self,
+    ):
+        operation = {
+            "number": "010",
+            "kind": "turning",
+            "sources": [],
+            "work": [[{"surface_id": "surface", "drawing_ref": "radial"}]],
+        }
+        surfaces = [{"id": "surface", "dimension_refs": ["radial"]}]
+        evidence = {
+            "axial": {"label": "12", "box": [1, 2, 3, 4]},
+            "radial": {
+                "label": "⌀60",
+                "profile_candidates": [{"run": [1, 2]}],
+            },
+        }
+        stock = {"form": "casting", "diameter": 150}
+        _, requests = route_requests([operation], surfaces, evidence, stock)
+        request = requests[0]
+        self.assertNotIn("stock_entries", request)
+        self.assertEqual(request["axial_dimensions"]["axial"]["mm"], 12)
+        self.assertEqual(
+            request["steps"][0]["profile_candidates"],
+            evidence["radial"]["profile_candidates"],
+        )
+        step = {"cut": "precision", "before": 62, "diameter": 60}
+        fields = {"setups": [{"transitions": [step]}]}
+        self.assertIn("62 мм", str(turning_feedback(request, fields, stock)))
+        step["diameter"] = 62
+        self.assertFalse(turning_feedback(request, fields, stock))
 
     def test_only_subtract_bound_distances_from_same_datum(self):
         values = {

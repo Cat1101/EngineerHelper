@@ -289,22 +289,20 @@ class CoworkTest(unittest.TestCase):
                 store = web.server.works
                 snapshot = store.get(web.engineer, w["id"])["snapshot"]
                 snapshot["review_state"]["note"] = "Проверены источники."
-                store.change(
-                    web.engineer,
-                    w["id"],
-                    "save",
-                    {"snapshot": snapshot, "revision": 2},
+                response = web.change(
+                    web.engineer, w, "save", snapshot=snapshot, revision=2
                 )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertIn("d1", response.json()["cowork_operations"])
                 self.assertIn(
                     "d1", store.get(web.engineer, w["id"])["cowork_operations"]
                 )
                 snapshot["card"]["dimensions"][0]["raw"] = "M10"
-                store.change(
-                    web.engineer,
-                    w["id"],
-                    "save",
-                    {"snapshot": snapshot, "revision": 3},
+                response = web.change(
+                    web.engineer, w, "save", snapshot=snapshot, revision=3
                 )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertNotIn("d1", response.json()["cowork_operations"])
                 self.assertEqual(
                     (await call(senior, "affected_works", asset=asset))[0][
                         "selected"

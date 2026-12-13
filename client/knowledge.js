@@ -1,12 +1,14 @@
+import { api, senior } from "./api.js";
 import { button, element } from "./process-editor.js";
 
-let json;
-
-function request(action, payload = {}) {
-  return json("/api/knowledge", {
+async function request(action, payload = {}) {
+  const response = await api("/api/knowledge", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, ...payload }),
   });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Запрос не выполнен");
+  return result;
 }
 
 function dialog(title) {
@@ -93,12 +95,10 @@ async function editions(body) {
         }
       }
       group.append(button("Проверить структуру", () => view(0)));
-      if (!current) {
-        const author = element("input");
-        author.placeholder = "Кто сверил структуру";
-        group.append(author, button("Подтвердить и активировать", async () => {
+      if (!current && senior) {
+        group.append(button("Подтвердить и активировать", async () => {
           try {
-            await request("activate", { id: item.id, author: author.value });
+            await request("activate", { id: item.id });
             await editions(body);
           } catch (error) {
             rows.textContent = error.message;
@@ -169,8 +169,10 @@ function uploadForm(rows) {
         effective: effective.value || null, access: access.value, rights: rights.value,
         external: external.checked, kind: kind.value }));
       if (layout.value.trim()) data.set("options", JSON.stringify(JSON.parse(layout.value)));
-      const item = await json("/api/knowledge-upload", { method: "POST",
+      const response = await api("/api/knowledge-upload", { method: "POST",
         headers: { "X-Engineer-Upload": "knowledge" }, body: data });
+      const item = await response.json();
+      if (!response.ok) throw new Error(item.error);
       await editions(rows);
       rows.prepend(element("p", "Загружено для сверки · " + item.id));
     } catch (error) {
@@ -191,8 +193,8 @@ function openLibrary() {
   query.required = true;
   const submit = element("button", "Искать", "button primary");
   const rows = element("div", "", "source-list");
-  search.append(query, submit, button("Редакции", () => editions(rows)),
-    button("Загрузить", () => uploadForm(rows)));
+  search.append(query, submit, button("Редакции", () => editions(rows)));
+  if (senior) search.append(button("Загрузить", () => uploadForm(rows)));
   search.onsubmit = async event => {
     event.preventDefault();
     rows.textContent = "Поиск…";
@@ -209,9 +211,4 @@ function openLibrary() {
   query.focus();
 }
 
-export function configureKnowledge(requestJson, enabled) {
-  json = requestJson;
-  const launch = document.getElementById("knowledge-button");
-  launch.onclick = openLibrary;
-  launch.hidden = !enabled;
-}
+document.getElementById("knowledge-button").onclick = openLibrary;

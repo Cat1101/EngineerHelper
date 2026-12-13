@@ -11,12 +11,16 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import requests
-from PIL import Image
-
-from engineer_helper.auth import Account, Authentication, AuthSettings
+from engineer_helper.auth import (
+    Account,
+    Authentication,
+    AuthSettings,
+    ProviderUnavailable,
+)
 from engineer_helper.qwen import TITLE_FIELDS
 from engineer_helper.server import AnalysisServer
 from engineer_helper.work import WorkStore, identity
+from PIL import Image
 
 ISSUER = "http://localhost:8080/realms/test"
 
@@ -59,6 +63,7 @@ class WorkApiTest(unittest.TestCase):
         self.auth = Authentication(
             AuthSettings(self.origin, ISSUER, "test", "test-secret")
         )
+        self.auth.provider_endpoints = dict
         self.server.authentication = self.auth
         self.senior = Account(
             ISSUER, "principal", "Senior Engineer", ("senior_engineer",)
@@ -137,6 +142,69 @@ class WorkApiTest(unittest.TestCase):
     def open(self, account, work, suffix=""):
         return self.request(account, "GET", f"/api/work/{work['id']}{suffix}")
 
+    def test_provider_outage_blocks_data_but_allows_logout(self):
+        with patch.object(
+            self.auth, "provider_endpoints", side_effect=ProviderUnavailable
+        ):
+            response = self.request(self.engineer, "GET", "/api/work")
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json()["code"], "provider")
+            response = self.request(self.engineer, "POST", "/api/logout")
+            self.assertEqual(response.status_code, 200)
+
+    def test_archive_uses_only_approved_snapshot(self):
+        self.server.knowledge = unittest.mock.Mock()
+        work = self.created(self.engineer, draft=snapshot())
+        payload = {
+            "action": "archive",
+            "work_id": work["id"],
+            "revision": 1,
+            "author": "fake",
+            "roles": ["senior_engineer"],
+            "draft": {"status": "approved", "approval": {"author": "fake"}},
+        }
+        for account in (self.engineer, self.senior):
+            response = self.request(
+                account, "POST", "/api/experience", json=payload
+            )
+            self.assertEqual(response.status_code, 403)
+        forged = snapshot()
+        forged["process_draft"].update(payload["draft"])
+        self.assertEqual(
+            self.change(
+                self.engineer, work, "save", snapshot=forged
+            ).status_code,
+            400,
+        )
+        work = self.changed(self.engineer, work, "submit")
+        work = self.changed(self.senior, work, "approve")
+        payload["revision"] = work["revision"]
+        with patch(
+            "engineer_helper.server.experience", return_value={}
+        ) as archive:
+            response = self.request(
+                self.senior, "POST", "/api/experience", json=payload
+            )
+            self.assertEqual(response.status_code, 200)
+            saved = archive.call_args.args[1]
+            self.assertEqual(
+                saved["draft"]["approval"]["author"], self.senior.display_name
+            )
+            self.assertEqual(saved["draft"]["operations"], [])
+        payload.update(action="activate", id="edition")
+        response = self.request(
+            self.engineer, "POST", "/api/knowledge", json=payload
+        )
+        self.assertEqual(response.status_code, 403)
+        self.server.knowledge.editions.return_value = []
+        response = self.request(
+            self.senior, "POST", "/api/knowledge", json=payload
+        )
+        self.assertEqual(response.status_code, 200)
+        self.server.knowledge.activate.assert_called_once_with(
+            "edition", self.senior.display_name
+        )
+
     def test_assignment_permissions_and_private_files(self):
         work = self.created(self.senior, assignee=self.engineer)
         self.assertEqual(work["assignee_name"], self.engineer.display_name)
@@ -214,11 +282,14 @@ class WorkApiTest(unittest.TestCase):
         fixed["regions"] = {}
         work = self.changed(self.engineer, work, "save", snapshot=fixed)
         work = self.changed(self.engineer, work, "submit")
-        work = self.changed(
-            self.senior, work, "save", snapshot=snapshot("R14")
+        self.assertEqual(
+            self.change(
+                self.senior, work, "save", snapshot=snapshot("R14")
+            ).status_code,
+            403,
         )
         work = self.changed(self.senior, work, "approve")
-        self.assertEqual(work["approved_version"], 4)
+        self.assertEqual(work["approved_version"], 3)
         self.assertEqual(work["status"], "approved")
         self.assertEqual(
             self.change(
@@ -228,7 +299,7 @@ class WorkApiTest(unittest.TestCase):
         )
         state = self.open(self.engineer, work).json()
         self.assertEqual(
-            state["snapshot"]["card"]["dimensions"][0]["raw"], "R14"
+            state["snapshot"]["card"]["dimensions"][0]["raw"], "R13"
         )
         self.assertEqual(state["snapshot"]["process_draft"]["operations"], [])
         events = state["history"]
@@ -242,7 +313,6 @@ class WorkApiTest(unittest.TestCase):
                 "return",
                 "save",
                 "submit",
-                "save",
                 "approve",
             ],
         )
@@ -359,6 +429,8 @@ class WorkApiTest(unittest.TestCase):
         variant = {"id": "variant-a", "name": "Исполнение А"}
         preview = self.server.preview(self.image, "image/png", 1)
         preview.update({**snapshot(), "process_variants": [variant]})
+        # A PDF preview contains the card and variant list, before any route exists.
+        preview.pop("process_draft")
         with patch.object(
             self.server, "preview", side_effect=lambda *_: preview.copy()
         ):
@@ -408,14 +480,38 @@ class WorkApiTest(unittest.TestCase):
 
         draft = {
             **snapshot(),
+            "process_draft": None,
             "process_variants": [variant],
             "process_variant": variant["id"],
             "process_runs": {
                 variant["id"]: {
-                    "draft": {"evidence": {"sheet1": {"box": [0, 0, 10, 10]}}}
+                    "draft": {
+                        "evidence": {"sheet1": {"box": [0, 0, 10, 10]}},
+                        "source": {
+                            "sha256": sha256(original).hexdigest(),
+                            "page": 1,
+                        },
+                        "variant": variant,
+                    }
                 }
             },
         }
+        route = draft["process_runs"][variant["id"]]["draft"]
+        for key, value in (
+            ("source", {"sha256": "wrong", "page": 1}),
+            ("variant", {"id": "wrong"}),
+            ("status", "approved"),
+        ):
+            invalid = {
+                **draft,
+                "process_runs": {
+                    variant["id"]: {"draft": {**route, key: value}}
+                },
+            }
+            response = self.change(
+                self.engineer, work, "save", snapshot=invalid
+            )
+            self.assertEqual(response.status_code, 400)
         work = self.changed(self.engineer, work, "save", snapshot=draft)
         work = self.changed(self.engineer, work, "submit")
         work = self.changed(

@@ -1,5 +1,7 @@
 import { sourceEntry } from "./plant-resources.js";
+import { distinctRefs } from "./engineer-view.js";
 import { routeToolbar } from "./process-editor.js";
+import { plantArchive } from "./plant-archive.js";
 import { calculationPanel, timeOverview } from "./process-time.js";
 
 function node(tag, text = "", className = "") {
@@ -33,7 +35,7 @@ const surfaceFields = {
 
 function evidenceLinks(refs, draft, controls) {
   const strip = node("div", "", "actions process-evidence");
-  for (const key of refs) {
+  for (const key of distinctRefs(refs, draft.evidence)) {
     const item = draft.evidence[key];
     if (!item) continue;
     const label = item.label.replaceAll("\uf03e", ">");
@@ -56,6 +58,15 @@ function routeLinks(surfaceIds, numbers, draft) {
     links.append(button(label, () => {
       const target = document.getElementById(id);
       if (!target) return;
+      if (id.startsWith("operation-")) {
+        const row = [...document.querySelectorAll(".operation-scroll [data-operation]")]
+          .find(item => item.dataset.operation === id.slice("operation-".length));
+        if (row) {
+          row.click();
+          return;
+        }
+      }
+      target.querySelector(".process-evidence [data-region]")?.click();
       for (let parent = target; parent; parent = parent.parentElement) {
         if (parent.tagName === "DETAILS") parent.open = true;
       }
@@ -63,7 +74,10 @@ function routeLinks(surfaceIds, numbers, draft) {
       target.scrollIntoView({ block: "nearest" });
     }));
   }
-  for (const id of surfaceIds) link(id, "surface-" + id);
+  for (const id of surfaceIds) {
+    const surface = draft.surfaces?.find(item => item.id === id);
+    if (surface) link(surface.name, "surface-" + id);
+  }
   for (const number of numbers) {
     const op = draft.operations.find(item => item.number === number);
     if (op) link(number + " · " + op.title, "operation-" + number);
@@ -72,7 +86,7 @@ function routeLinks(surfaceIds, numbers, draft) {
 }
 
 function surfaceTree(draft, review, controls) {
-  const tree = node("details", "", "audit-section");
+  const tree = node("details", "", "audit-section surface-map");
   tree.append(node("summary", "Карта поверхностей · " + draft.surfaces.length));
   for (const surface of draft.surfaces) {
     const entry = node("details", "", "audit-entry");
@@ -83,7 +97,7 @@ function surfaceTree(draft, review, controls) {
       status.textContent = review[surface.id] ? "Сверено" : "На сверку";
     };
     refresh();
-    heading.append(node("span", surface.id, "process-number"), node("strong", surface.name), status);
+    heading.append(node("strong", surface.name), status);
     const body = node("div", "", "audit-body");
     if (surface.source === "callout") body.append(node("small", "Добавлено по выноске · проверьте назначение"));
     for (const [field, title] of Object.entries(surfaceFields)) {
@@ -145,6 +159,7 @@ function auditPanel(draft, controls) {
   for (const issue of issues) {
     const entry = node("details", "", "audit-entry");
     entry.dataset.kind = issue.kind;
+    entry.issue = issue;
     entry.open = conflicts[0] === issue;
     const heading = node("summary", issue.title);
     if (resolved.has(issue.title)) heading.append(node("span", "Есть решение", "process-operation-meta"));
@@ -154,6 +169,9 @@ function auditPanel(draft, controls) {
       routeLinks(issue.surface_ids, issue.operation_numbers, draft),
       decisionField(issue.title, draft, controls));
     entry.append(heading, body);
+    heading.addEventListener("click", () => {
+      if (!entry.open) controls.openEvidence(issue.drawing_refs.find(key => draft.evidence[key]?.box));
+    });
     panel.append(entry);
   }
   if (!issues.length) panel.append(node("p", "Замечания не получены. Сверьте результат с чертежом."));
@@ -267,9 +285,9 @@ export function processPanel(draft, review, controls) {
   const panel = node("section", "", "process-panel");
   const header = node("div", "", "process-header");
   const intro = node("div", "", "process-intro");
-  intro.append(node("h3", draft?.approval && !controls.stale ? "Согласованный маршрут" : "Черновик техпроцесса"));
+  intro.append(node("h3", controls.approvedWork ? "Утверждённая версия" : draft?.localReview && !controls.stale ? "Локальная сверка" : "Черновик техпроцесса"));
   if (draft) {
-    intro.append(node("p", `${draft.operations.length} операций · ${draft.model}`, "operation-message"));
+    intro.append(node("p", `${draft.operations.length} операций`, "operation-message"));
   }
   const run = button(draft ? "Пересобрать по PDF" : "Собрать по PDF", controls.start, "button primary small");
   run.disabled = !controls.available || controls.pending;
@@ -317,8 +335,9 @@ export function processPanel(draft, review, controls) {
   }
   if (!draft) return panel;
   panel.append(routeToolbar(draft, controls));
-  if (controls.openPlantArchive && !controls.stale && !controls.pending && !draft.decisions_pending && draft.operations.length) {
-    panel.append(button("Архив предприятия", controls.openPlantArchive));
+  if (draft.operations.every(item => item.setups)) panel.append(timeOverview(draft));
+  if (controls.plantArchive && !controls.stale && !controls.pending && !draft.decisions_pending && draft.operations.length) {
+    panel.append(button("Архив предприятия", () => plantArchive(draft, controls.approvedWork)));
   }
   if (draft.surfaces) panel.append(surfaceTree(draft, review, controls));
   if (draft.findings) panel.append(auditPanel(draft, controls));
@@ -333,7 +352,6 @@ export function processPanel(draft, review, controls) {
     panel.append(history);
   }
   if (draft.operations.some(item => item.feasibility)) panel.append(feasibilityPanel(draft));
-  if (draft.operations.every(item => item.setups)) panel.append(timeOverview(draft));
 
   if (draft.variant?.lengths.length) {
     const dimensions = node("div", "", "actions process-variant-length");

@@ -36,7 +36,7 @@ engineer-analyze = "engineer_helper.cli:main"
 where = ["backend"]
 
 [tool.setuptools.package-data]
-engineer_helper = ["page.html", "labor.html", "skills/qwen-scan-dimensions/*.md", "skills/qwen-scan-dimensions/references/*.md", "skills/pdf-geometry/*.md", "skills/plant-resources/*.md", "skills/process-draft/*.md"]
+engineer_helper = ["page.html", "labor.html", "engineer_view.js", "skills/qwen-scan-dimensions/*.md", "skills/qwen-scan-dimensions/references/*.md", "skills/pdf-geometry/*.md", "skills/plant-resources/*.md", "skills/process-draft/*.md", "skills/requirement-review/*.md"]
 
 [tool.ruff]
 line-length = 79

@@ -181,7 +181,7 @@ function editTime(op, draft, controls) {
     controls.calculate(op, inputs, info));
   function render() {
     content.replaceChildren(element("p", "Мелкосерийное производство · загрузка 0,75. Размер партии меняется во всём маршруте. Одинаковый ID наладки в пределах операции учитывается один раз. Пустое поле означает отсутствие данных."));
-    content.append(field("Автор правки", info, "author", { limit: 120 }),
+    content.append(
       reference("Причина изменения", info, "reason"));
     if (inputs.scenario) {
       content.append(element("p", "Условия обработки предложены Qwen. При редактировании сценарий остаётся оценкой.", "scenario-note"),
@@ -266,7 +266,7 @@ function decide(op, controls) {
   }
   content.append(element("p", "Принятые допущения сохранят статус оценки. Отклонение снимет расчёт операции. Предыдущие входы останутся в истории."),
     field("Действие", info, "action", { choices: options, change: refresh }), lookup,
-    field("Автор", info, "author", { limit: 120 }), reference("Основание", info, "reason"));
+    reference("Основание", info, "reason"));
   if (controls.knowledge) {
     const changes = element("section");
     content.append(button("Сверить редакции маршрута", async () => {
@@ -329,15 +329,17 @@ function parameterPanel(op, draft, controls) {
       link.rel = "noopener noreferrer";
       extra.append(link);
     }
-    if (item.dependencies.length) extra.append(element("strong", "Исходные значения"));
-    for (const key of item.dependencies) {
-      const input = byKey.get(key);
-      if (!input) continue;
-      extra.append(button(input.title + " · " + input.value, () => {
-        const target = nodes.get(key);
-        target.line.scrollIntoView({ block: "center" });
-        target.value.focus({ preventScroll: true });
-      }));
+    for (const [heading, keys] of [["Исходные значения", item.dependencies], ["Влияет на", item.affects]]) {
+      if (keys.length) extra.append(element("strong", heading));
+      for (const key of keys) {
+        const input = byKey.get(key);
+        if (!input) continue;
+        extra.append(button(input.title + " · " + input.value, () => {
+          const target = nodes.get(key);
+          target.line.scrollIntoView({ block: "center" });
+          target.value.focus({ preventScroll: true });
+        }));
+      }
     }
     if (!extra.childElementCount && !item.id) extra.append(element("p", "Нет дополнительных оснований"));
     line.append(element("span", item.title), value, note, extra);
@@ -386,8 +388,9 @@ export function calculationPanel(op, draft, controls) {
       section.append(missing);
     }
   }
-  if (!controls.readOnly) section.append(edit);
-  if (!controls.readOnly && result?.fields.scenario && draft.parameter_version) {
+  if (controls.readOnly) return section;
+  section.append(edit);
+  if (result?.fields.scenario && draft.parameter_version) {
     const decision = button("Решение технолога", () => decide(op, controls));
     decision.disabled = edit.disabled;
     const actions = element("div", "", "actions");

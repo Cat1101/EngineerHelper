@@ -5,7 +5,7 @@ import re
 from .norm_sources import machine_table, table_values
 from .plant_resources import check_text
 from .route_plan import positive
-from .thread_labels import thread_callout
+from .thread_labels import external_thread_callout, thread_callout
 from .time_coverage import CUTTING
 from .turning_norms import model_profile
 
@@ -15,6 +15,15 @@ def incompatibility(item, callout, method, step):
         return "Нет положительного остатка"
     name = item["name"].casefold()
     if method == "threading" and callout:
+        if step.get("phase") == "tap" and (
+            "метчик" not in name
+            or re.search(r"бесструж|раскат|формующ|выдавлив", name)
+        ):
+            return "Для этой строки нужен режущий метчик"
+        if (callout.get("tolerance") or "").endswith(
+            ("g", "h")
+        ) and "метчик" in name:
+            return "Метчик не подходит для наружной резьбы"
         thread = item.get("thread", {})
         if not callout["pitch_mm"] and thread.get("pitch_mm") != positive(
             step.get("feed")
@@ -54,7 +63,7 @@ def tool_review(operation, step, raw, label):
     method = step["method"]
     if method not in CUTTING:
         return
-    callout = thread_callout(label)
+    callout = external_thread_callout(label) or thread_callout(label)
     candidates = []
     rejected = {}
     for item in operation["sources"]:
@@ -129,7 +138,7 @@ def apply_machine(operation, row, fields, book, stock=None):
                 if key in bounds:
                     step[key] = bounds[key]
             if (
-                operation["kind"] == "drilling"
+                step.get("method") == "drilling"
                 and steel
                 and "steel_drill_mm" in bounds
             ):

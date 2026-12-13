@@ -5,6 +5,7 @@ import re
 
 from .finishing_allowance import allowance_issue
 from .pdf_dimensions import spline_signatures
+from .thread_preparation import checked_card, method_for, verify_pair
 
 CUTTING = {
     "turning",
@@ -68,6 +69,7 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
     calculation = operation.get("calculation", {})
     reasons = list(calculation.get("missing", []))
     reasons.extend(operation.get("allowance_issues", []))
+    reasons.extend(operation.get("direct_issues", []))
     if not calculation:
         reasons.append("Нет расчёта")
     if operation.get("hold"):
@@ -92,12 +94,27 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
         key = f"{number}/{i + 1}/{j + 1}"
         seen.add(position)
         if not cutting and step.get("method") not in CUTTING:
+            if operation.get("direct_proposal"):
+                refs = step.get("action_refs", [])
+                if (
+                    step["method"] != operation["kind"]
+                    or any(ref not in evidence for ref in refs)
+                    or step.get("count")
+                    != step.get("zones_count", 0) * step.get("repeats", 0)
+                    or not step.get("assumptions", {})
+                    .get("minutes", {})
+                    .get("action")
+                ):
+                    reasons.append(
+                        f"{key} · проверить приём, выноски и повторы"
+                    )
             continue
         modes.add(key)
         identity = step.get("surface_id")
         planned = work.get(position)
         if planned and (
-            step.get("method") != operation["kind"]
+            step.get("method") != method_for(operation["kind"], planned)
+            or step.get("phase") != planned.get("phase")
             or identity != planned["surface_id"]
             or step.get("drawing_ref") != planned.get("drawing_ref")
             or step.get("zones") != planned.get("zones")
@@ -111,6 +128,18 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
             linked.add(planned["surface_id"])
             chains.setdefault(planned["surface_id"], []).append((key, {}, {}))
             continue
+        if step.get("phase"):
+            if not planned or not checked_card(step, evidence):
+                reasons.append(
+                    f"{key} · нет подтверждённой строки подготовки резьбы"
+                )
+            if step["phase"] == "tap":
+                transitions = calculation["fields"]["setups"][i]["transitions"]
+                problem = verify_pair(transitions[j - 1] if j else None, step)
+                if problem:
+                    reasons.append(f"{key} · {problem}")
+            elif work.get((i, j + 1), {}).get("phase") != "tap":
+                reasons.append(f"{key} · не учтено нарезание резьбы")
         if step.get("zones") and (
             not planned
             or not planned.get("common_basis")
@@ -151,12 +180,19 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
             reasons.append(f"{key} · {issue}")
             mode_gaps[key] = issue
             continue
+        if step.get("issues"):
+            mode_gaps[key] = " · ".join(step["issues"])
+            reasons.append(f"{key} · {mode_gaps[key]}")
+            continue
         if (
             metric(result, "Глубина за проход") is None
             or metric(result, "Минутная подача") is None
             or result["minutes"] is None
         ):
-            mode_gaps[key] = "Уточнить режим, ход и число повторений"
+            mode_gaps[key] = (
+                step.get("mode_gap")
+                or "Уточнить режим, ход и число повторений"
+            )
             reasons.append(f"{key} · {mode_gaps[key]}")
     if expected != seen:
         reasons.append("Состав переходов не совпадает с маршрутом")
@@ -324,6 +360,47 @@ def check_chains(identity, entries, draft, surface):
     ]
 
 
+def independent_rough_cut(entries, draft):
+    """Keep only an independently valid rough cut preceding planned finishing."""
+    if len(entries) < 2:
+        return False
+    _, first, result = entries[0]
+    stock = draft.get("stock", {})
+    ref = first.get("drawing_ref")
+    if (
+        not ref
+        or first.get("turning_phase") != "rough"
+        or first.get("method") != "turning"
+        or first.get("internal")
+        or first.get("issues")
+        or stock.get("form") != "round"
+        or not stock.get("diameter")
+        or stock.get("within_limits") is False
+        or metric(result, "Припуск на сторону") is None
+    ):
+        return False
+    following = entries[1][1]
+    if (
+        following.get("drawing_ref") != ref
+        or following.get("method") != "turning"
+        or following.get("turning_phase") != "finish"
+        or following.get("internal")
+    ):
+        return False
+    label = draft.get("evidence", {}).get(ref, {}).get("label", "")
+    target = final_interval(label)
+    before = decimal(first["before"])
+    after = decimal(first["after"])
+    return bool(
+        target
+        and before == stock["diameter"]
+        and before > after > target[1]
+        and not check_finishing_allowance(
+            first, draft["evidence"], before, after, None
+        )
+    )
+
+
 def route_coverage(draft):
     chains = {
         row["id"]: []
@@ -354,7 +431,12 @@ def route_coverage(draft):
         )
         if reason:
             surface_gaps[identity] = reason
-            for key, _, _ in entries:
+            affected = (
+                entries[1:]
+                if independent_rough_cut(entries, draft)
+                else entries
+            )
+            for key, _, _ in affected:
                 number = key.split("/")[0]
                 time_gaps.setdefault(number, []).append(
                     f"{identity} · {reason}"

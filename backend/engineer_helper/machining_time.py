@@ -259,9 +259,16 @@ def cutting(row, method, missing):
             measure("Путь", length, "мм", "L = l + подвод + перебег")
         )
     minutes = length * passes * count / minute_feed
-    metrics.append(
-        measure("Основное время", minutes, "мин", "То = L × i × k / Vf")
-    )
+    formula = "То = L × i × k / Vf"
+    if method == "threading" and row.get("phase") == "tap":
+        if row.get("reverse_same_speed") is not True or not row.get(
+            "reverse_basis"
+        ):
+            missing.append("Обратный ход метчика и обоснование оборотов")
+            return metrics, None
+        minutes *= 2
+        formula = "То = 2 × L × i × k / (P × n), nобр = n"
+    metrics.append(measure("Основное время", minutes, "мин", formula))
     return metrics, minutes
 
 

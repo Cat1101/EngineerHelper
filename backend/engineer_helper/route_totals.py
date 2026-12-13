@@ -28,6 +28,11 @@ def time_row(operation, gaps):
     values = {row["name"]: row["value"] for row in result.get("summary", [])}
     missing = list(dict.fromkeys(gaps.get(number, [])))
     warnings = batch_checks(fields)
+    if operation.get("conditional_repairs"):
+        warnings.append(
+            "Заварка дефектов литья в Тшт не включена. При обнаружении дефектов "
+            "требуется отдельная оценка ремонта."
+        )
     machines = selected(operation, "machines")
     tools = selected(operation, "tools")
     if operation.get("machine_note"):
@@ -133,10 +138,23 @@ def traced_row(operation, row, evidence, version):
             graph[key]["value"] if permitted(graph[key], "assistant") else None
         )
     for name, item in graph.items():
+        if name in {
+            "operation.service",
+            "operation.rest",
+            "operation.supplements",
+        } and (
+            operation["calculation"]["fields"].get("service_rest_percent")
+            and item.get("origin") == "derived"
+        ):
+            continue
         for issue in item["issues"]:
             message = f"{name} · {issue}"
             if message not in row["missing"]:
                 row["missing"].append(message)
+    for target in operation["calculation"]["fields"].get(
+        "blocked_by_source", []
+    ):
+        row["missing"].append(f"{target} · согласуйте выбор применимой карты")
     operation["calculation"]["status"] = row["status"]
 
 
@@ -169,6 +187,30 @@ def mode_totals(rows, mode, problems):
         "excluded": excluded,
         "partial": bool(problems or not rows or any(excluded.values())),
     }
+
+
+def component_totals(operations, mode):
+    """Keep independent components separate from the totals for piece time."""
+    result = {}
+    for key in ("main", "operation.auxiliary"):
+        values = {}
+        estimated = False
+        for operation in operations:
+            graph = operation.get("calculation", {}).get("parameters", {})
+            item = graph.get(key)
+            if item and permitted(item, mode) and item["value"] is not None:
+                values[operation["number"]] = item["value"]
+                estimated = estimated or item["status"] == "estimate"
+        result[key] = {
+            "values": values,
+            "total": fsum(values.values()) if values else None,
+            "status": "incomplete"
+            if not values
+            else "estimate"
+            if estimated
+            else "calculated",
+        }
+    return result
 
 
 def summarize(draft):
@@ -221,6 +263,8 @@ def summarize(draft):
             mode: mode_totals(rows, mode, problems) for mode in sorted(MODES)
         }
         result["modes"] = modes
+        for mode, data in modes.items():
+            data["components"] = component_totals(draft["operations"], mode)
         result["totals"] = modes["assistant"]["totals"]
         result["partial"] = modes["assistant"]["partial"]
         result["estimate"] = any(
@@ -237,6 +281,8 @@ def finalize(draft):
 
 
 SCENARIO_INPUTS = (
+    "blocked_by_source",
+    "assumptions",
     "source_inputs",
     "time_basis",
     "actions",
@@ -251,7 +297,9 @@ def has_scenario_data(fields):
     if any(fields.get(key) for key in SCENARIO_INPUTS):
         return True
     return any(
-        step.get("mode_table") or step.get("mode_candidate")
+        step.get("mode_table")
+        or step.get("mode_candidate")
+        or step.get("assumptions")
         for setup in fields["setups"]
         for step in setup["transitions"]
     )
@@ -280,7 +328,8 @@ def check_table_edits(previous, fields):
                 key
             ):
                 raise ValueError(message)
-    for old, new in zip(previous.get("setups", []), fields["setups"]):
+    pairs = zip(previous.get("setups", []), fields["setups"])
+    for i, (old, new) in enumerate(pairs, 1):
         basis = previous.get("time_basis", {})
         if (
             basis.get("shared_setup") or basis.get("batch_setups")
@@ -289,8 +338,14 @@ def check_table_edits(previous, fields):
         for key in ("setup_total", "prepare", "finish"):
             if old.get(key) is not None and old[key] != new.get(key):
                 raise ValueError(message)
-        for original, revised in zip(old["transitions"], new["transitions"]):
-            protected = set()
+        steps = zip(old["transitions"], new["transitions"])
+        for j, (original, revised) in enumerate(steps, 1):
+            protected = {"assumptions", *original.get("assumptions", {})}
+            if any(
+                source["scope"] == f"step.{i}.{j}"
+                for source in previous.get("source_inputs", {}).values()
+            ):
+                protected.update(original)
             if original.get("length_source"):
                 protected.update(
                     ("method", "surface_id", "length", "length_source")

@@ -340,7 +340,11 @@ def extract_sheet(pdf_path, page_number, raster_size, *, layout=None):
         labels = page_labels(page)
         if layout is not None:
             from .axial_profile import profile_lines
+            from .pdf_requirements import requirement_groups
             from .pdf_views import detect_variants
+
+            scale = raster_size[0] / page.width, raster_size[1] / page.height
+            layout["requirements"] = requirement_groups(labels, scale)
 
             variants, issue = detect_variants(page, labels, layout["raster"])
             layout.update(variants=variants, issue=issue)

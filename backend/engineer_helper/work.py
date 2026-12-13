@@ -34,6 +34,7 @@ SNAPSHOT_FIELDS = {
     "process_draft",
     "process_review",
     "process_stale",
+    "process_imported",
     "process_variants",
     "process_variant",
     "process_runs",
@@ -72,7 +73,38 @@ def timestamp():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def snapshot_json(snapshot, size):
+def check_routes(snapshot, source, variants):
+    """Match route provenance to the original sheet, including later revisions."""
+    available = {item["id"] for item in variants}
+    selected = snapshot.get("process_variant")
+    if selected and selected not in available:
+        raise ValueError
+    runs = snapshot.get("process_runs") or {}
+    if not runs.keys() <= available:
+        raise ValueError
+    if available and snapshot.get("process_draft"):
+        raise ValueError
+    drafts = [(None, snapshot.get("process_draft"))]
+    for variant, run in runs.items():
+        drafts.append((variant, run["draft"]))
+    for variant, draft in drafts:
+        if draft is None:
+            continue
+        if (
+            draft.get("approval")
+            or draft.get("approved")
+            or draft.get("status") == "approved"
+        ):
+            raise ValueError
+        if (draft.get("variant") or {}).get("id") != variant:
+            raise ValueError
+        if source.get("format") == "pdf" or draft.get("source") or variant:
+            origin = draft["source"]
+            if any(origin[key] != source[key] for key in ("sha256", "page")):
+                raise ValueError
+
+
+def snapshot_json(snapshot, size, source, variants):
     try:
         if not isinstance(snapshot, dict) or tuple(
             snapshot.get("size", ())
@@ -80,7 +112,7 @@ def snapshot_json(snapshot, size):
             raise ValueError
         regions = snapshot["regions"]
         if not isinstance(regions, dict):
-            raise ValueError
+            raise TypeError
         width, height = size
         for region in regions.values():
             x1, y1, x2, y2 = region["box"]
@@ -98,7 +130,7 @@ def snapshot_json(snapshot, size):
         ):
             raise ValueError
         if not isinstance(snapshot.get("machine_hints", []), list):
-            raise ValueError
+            raise TypeError
         for key in (
             "operation",
             "original_card",
@@ -111,6 +143,8 @@ def snapshot_json(snapshot, size):
                 snapshot[key], dict
             ):
                 raise ValueError
+        check_routes(snapshot, source, variants)
+        snapshot = {**snapshot, "process_variants": variants}
         data = encoded(
             {
                 "review_state": review,
@@ -148,7 +182,7 @@ def allowed(account, work):
     status = work["status"]
     editor = actor == (work["assignee"] or work["author"])
     actions = []
-    if (editor and status in EDITABLE) or (senior and status == "in_review"):
+    if editor and status in EDITABLE:
         actions.append("save")
     if editor and status in EDITABLE:
         actions.append("submit")
@@ -358,7 +392,9 @@ class WorkStore:
                 HTTPStatus.BAD_REQUEST, "Введите название до 200 символов."
             )
         size = fields["size"]
-        data = snapshot_json(snapshot, size)
+        data = snapshot_json(
+            snapshot, size, fields["source"], fields["variants"]
+        )
         work_id = uuid4().hex
         at = timestamp()
         folder = self.root / work_id
@@ -415,13 +451,10 @@ class WorkStore:
             db.execute("BEGIN")
             work = self.record(db, account, work_id)
             viewed = work["version"] if version is None else version
-            from .cowork_store import operations
-
             snapshot = self.version(db, work_id, viewed)
             return {
-                **self.change_view(db, account, work),
+                **self.change_view(db, account, work, viewed=viewed),
                 "viewed_version": viewed,
-                "cowork_operations": operations(db, work_id, viewed),
                 "snapshot": {
                     **snapshot,
                     "source": json.loads(work["source"]),
@@ -430,7 +463,9 @@ class WorkStore:
                 },
             }
 
-    def change_view(self, db, account, work):
+    def change_view(self, db, account, work, *, viewed=None):
+        from .cowork_store import operations
+
         history = []
         for event in db.execute(
             "SELECT version, action, actor, at, comment, reference, assignee_name "
@@ -442,7 +477,13 @@ class WorkStore:
             if entry["reference"]:
                 entry["reference"] = json.loads(entry["reference"])
             history.append(entry)
-        return {"work": self.view(account, work), "history": history}
+        return {
+            "work": self.view(account, work),
+            "history": history,
+            "cowork_operations": operations(
+                db, work["id"], work["version"] if viewed is None else viewed
+            ),
+        }
 
     def file(self, account, work_id, *, sheet=False, revision=None):
         with self.connect() as db:
@@ -482,8 +523,12 @@ class WorkStore:
             at = timestamp()
             comment, reference, name = "", None, None
             if action == "save":
+                initial = self.version(db, work_id, 1)
                 data = snapshot_json(
-                    payload.get("snapshot"), (work["width"], work["height"])
+                    payload.get("snapshot"),
+                    (work["width"], work["height"]),
+                    json.loads(work["source"]),
+                    initial.get("process_variants") or [],
                 )
                 previous = db.execute(
                     "SELECT snapshot FROM versions WHERE work_id = ? AND version = ?",
@@ -540,6 +585,11 @@ class WorkStore:
                     run = (
                         runs.get(variant) if isinstance(variant, str) else None
                     )
+                    if variant and not run:
+                        raise WorkError(
+                            HTTPStatus.BAD_REQUEST,
+                            "Проверьте исполнение выноски.",
+                        )
                     draft = (
                         run.get("draft")
                         if isinstance(run, dict)

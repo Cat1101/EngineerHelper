@@ -3,6 +3,7 @@
 from .nii_links import link_dependencies
 from .parameters import derive, parameter, status_of
 from .route_plan import positive
+from .thread_preparation import checked_card
 from .time_coverage import CUTTING, input_steps
 from .turning_norms import PASSPORT, model_profile
 from .turning_schedule import CATALOG, SETTINGS, verified_passes
@@ -92,6 +93,26 @@ def step_units(step):
     return units
 
 
+def trace_assumption(item, row, name):
+    assumption = row.get("assumptions", {}).get(name)
+    if not assumption:
+        return
+    item["proposal"] = assumption
+    if item["value"] != assumption["value"]:
+        item["issues"].append("Допущение расходится с выбранным значением")
+        item["status"] = "incomplete"
+        return
+    item.update(
+        origin="model",
+        alternative=assumption["alternative"],
+        verify=assumption["verify"],
+        reason=assumption["reason"],
+        status="incomplete" if item["issues"] else "estimate",
+    )
+    if name == "minutes":
+        item["action"] = assumption["action"]
+
+
 def inputs(graph, row, scope, units, reference, scenario, proposal, evidence):
     if not isinstance(proposal, dict):
         proposal = {}
@@ -104,6 +125,15 @@ def inputs(graph, row, scope, units, reference, scenario, proposal, evidence):
         verify = "Сверить основание и условия у технолога" if scenario else ""
         ids = []
         problems = []
+        if name in row.get("pilot_card", {}).get("values", {}):
+            card = checked_card(row, evidence)
+            if not card:
+                problems.append("Проверить строку подготовки резьбы и выноску")
+            else:
+                origin = "document"
+                ids = [row["drawing_ref"], card["material_ref"]]
+                reason = card["source"] + " · " + card["id"]
+                verify = "Проверить подготовку отверстия и допуск под режущий метчик"
         if name == "length" and row.get("length_source"):
             length = row["length_source"]
             ids = length.get("refs", [])
@@ -124,13 +154,14 @@ def inputs(graph, row, scope, units, reference, scenario, proposal, evidence):
             verify = (
                 "Проверить материал, инструмент и доступные ступени станка"
             )
+        assumption = row.get("assumptions", {}).get(name, {})
         graph[key] = parameter(
             name,
             scope,
             value,
             unit,
             origin,
-            reason,
+            assumption.get("reason", reason),
             evidence=ids,
             conditional=scenario
             or bool(
@@ -140,8 +171,11 @@ def inputs(graph, row, scope, units, reference, scenario, proposal, evidence):
             verify=verify,
             proposal=proposal.get(name),
             issues=problems,
-            zero_reason=row.get("zero_reason") or "",
+            zero_reason=assumption.get("zero_reason")
+            or row.get("zero_reason")
+            or "",
         )
+        trace_assumption(graph[key], row, name)
         keys.append(key)
     return keys
 
@@ -361,7 +395,7 @@ def trace_operation(operation, evidence, gaps):
             link_dependencies(graph, selected)
             continue
         if graph[key]["value"] == selected["value"]:
-            graph[key] = {**selected, "affects": []}
+            graph[key] = {**selected, "affects": graph[key]["affects"]}
             if scenario:
                 graph[key]["status"] = "estimate"
                 graph[key]["verify"] = (

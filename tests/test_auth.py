@@ -231,6 +231,14 @@ class AuthenticationTest(unittest.TestCase):
                     "operation-draft",
                     "plant-resources",
                     "process-draft",
+                    "process-revision",
+                    "process-time",
+                    "route-time",
+                    "time-decision",
+                    "experience",
+                    "knowledge",
+                    "knowledge-upload",
+                    "work",
                     "logout",
                 ),
             ),
@@ -267,6 +275,7 @@ class AuthenticationTest(unittest.TestCase):
         for headers in (
             {},
             {"X-CSRF-Token": "wrong"},
+            {"X-CSRF-Token": session["csrf_token"]},
             {
                 "X-CSRF-Token": session["csrf_token"],
                 "Origin": "http://wrong.example",

@@ -7,6 +7,7 @@ def authenticate_test_server(server):
     origin = f"http://127.0.0.1:{server.server_port}"
     issuer = "http://localhost:8080/realms/test"
     auth = Authentication(AuthSettings(origin, issuer, "test", "test-secret"))
+    auth.provider_endpoints = dict
     server.authentication = auth
     identity, session = auth.create_session(
         Account(

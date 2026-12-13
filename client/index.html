@@ -5,7 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>EngineerHelper · Разбор чертежа</title>
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js"></script>
+  <script type="module">
+    import { start } from "./api.js";
+    start();
+  </script>
 </head>
 <body>
   <header class="topbar">
@@ -13,41 +16,51 @@
       <a class="brand" href="./" aria-label="EngineerHelper, главная">
         <span class="brand-mark" aria-hidden="true">EH</span> EngineerHelper
       </a>
-      <div class="account-controls" id="account-controls" hidden>
-        <span class="account-name" id="account-name"></span>
-        <button type="button" class="button small" id="works-button">Работы</button>
-        <button type="button" class="button small" id="local-button" hidden>Локальный черновик</button>
-        <button type="button" class="button small" id="logout">Выйти</button>
-      </div>
+      <h1 id="drawing-name">Рабочее место технолога</h1>
+      <span id="drawing-meta"></span>
+      <strong id="variant-name"></strong>
+      <span id="saved" role="status"></span>
+      <span id="account"></span>
+      <button id="logout" type="button" hidden>Выйти</button>
     </div>
   </header>
 
-  <main id="login-panel">
+  <section id="sign-in">
+    <h2>Рабочее место технолога</h2>
+    <p id="login-message" role="status">Проверяем подключение…</p>
+    <a class="button primary" href="/auth/login" id="login" hidden>Войти через Keycloak</a>
+  </section>
+  <main hidden>
     <div class="heading">
-      <div>
-        <h1>Разбор чертежа</h1>
-        <p id="login-status" role="status">Проверяю сессию…</p>
-      </div>
-      <a class="button primary login-link" id="login" href="./auth/login" hidden>Войти через Keycloak</a>
-    </div>
-  </main>
-  <main id="drawing-app" hidden>
-    <div id="works-panel" hidden></div>
-    <div class="heading" id="drawing-heading">
-      <div>
-        <h1 id="drawing-name">Разбор чертежа</h1>
-        <p id="drawing-meta">Загрузите PDF, PNG или JPEG до 16 МБ.</p>
-        <span class="connection" id="connection">Подключение к серверу…</span>
-      </div>
-      <div class="actions">
-        <button id="knowledge-button" type="button" class="button" hidden>Справочники</button>
-        <button id="resume" type="button" class="button" hidden>Открыть черновик</button>
+      <div class="commands" data-group="Файл">
+        <button id="resume" type="button" class="button" hidden>Продолжить работу</button>
         <button id="upload-button" type="button" class="button primary">Открыть чертёж</button>
-        <button id="share-work" type="button" class="button" hidden>Перенести в «Работы»</button>
         <input id="upload" type="file" accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg" hidden>
       </div>
+      <div class="commands work-commands" data-group="Работы">
+        <button id="works-button">Мои работы</button>
+        <button id="review-queue" hidden>На проверке</button>
+        <button id="share-work" hidden>Создать из чертежа</button>
+        <button id="local-button" hidden>Локально</button>
+      </div>
+      <div class="commands loaded" data-group="Вид">
+        <button id="tree-toggle">Дерево</button>
+        <button id="fit">Вписать лист</button>
+        <button id="focus-region" disabled>К выделению</button>
+        <button id="present" aria-pressed="false">Для записи</button>
+      </div>
+      <div class="commands loaded" data-group="Техпроцесс">
+        <button data-go="process">Маршрут</button>
+        <button id="open-route" hidden>Из файла</button>
+        <input id="route-file" type="file" accept=".json,application/json" hidden>
+        <button id="knowledge-button" type="button" class="button" hidden>Справочники</button>
+      </div>
+      <div class="commands loaded" data-group="Отчёт">
+        <button data-go="report">Открыть отчёт</button>
+        <button id="print">Печать / PDF</button>
+      </div>
     </div>
-    <section id="work-controls" hidden aria-label="Действия с работой"></section>
+    <div id="work-controls" hidden></div>
     <p id="notice" class="notice" role="status" hidden></p>
     <form id="pdf-page-form" class="pdf-page-form" hidden>
       <label for="pdf-page">Страница PDF</label>
@@ -56,6 +69,11 @@
     </form>
 
     <div class="workspace" id="workspace" hidden>
+      <aside class="tree">
+        <h2>Дерево детали</h2>
+        <div id="tree-content"></div>
+        <div class="splitter" data-panel="tree"></div>
+      </aside>
       <section class="panel drawing-panel" aria-labelledby="drawing-panel-title">
         <div class="panel-header">
           <div>
@@ -75,34 +93,39 @@
           </figure>
         </div>
         <p class="sheet-caption" id="sheet-caption" hidden></p>
+        <div id="related" hidden></div>
       </section>
 
       <section class="panel card-panel" aria-labelledby="card-panel-title">
+        <div class="splitter" data-panel="inspector"></div>
         <div class="panel-header">
-          <h2 id="card-panel-title">Карточка технолога</h2>
+          <h2 id="card-panel-title">Свойства</h2>
+        </div>
+        <details id="passport">
+          <summary>Штамп и правки</summary>
           <div class="actions" id="card-actions" hidden>
             <button type="button" class="button small" id="attach-pdf" hidden>Подключить исходный PDF</button>
             <input id="original-pdf" type="file" accept="application/pdf,.pdf" hidden>
             <button type="button" class="button small" id="undo" disabled>Отменить правку</button>
             <button type="button" class="button small" id="edit-stamp">Править штамп</button>
           </div>
-        </div>
+          <dl id="stamp" class="stamp" hidden></dl>
+          <div id="stock-check" class="check" hidden></div>
+        </details>
         <p class="card-status" id="card-status" role="status" hidden></p>
         <div class="actions fallback-actions" id="fallback-actions" hidden>
           <button type="button" class="button small" id="retry-analysis">Повторить анализ</button>
           <button type="button" class="button primary small" id="manual-card">Заполнить вручную</button>
         </div>
-        <dl id="stamp" class="stamp" hidden></dl>
-        <div id="stock-check" class="check" hidden></div>
         <div class="tabs" id="card-tabs" role="tablist" aria-label="Разделы карточки" hidden>
           <button type="button" id="tab-dimensions" role="tab" aria-selected="true" aria-controls="details" data-tab="dimensions">Размеры</button>
           <button type="button" id="tab-requirements" role="tab" aria-selected="false" aria-controls="details" data-tab="requirements" tabindex="-1">Требования</button>
           <button type="button" id="tab-equipment" role="tab" aria-selected="false" aria-controls="details" data-tab="equipment" tabindex="-1">Станки</button>
           <button type="button" id="tab-process" role="tab" aria-selected="false" aria-controls="details" data-tab="process" tabindex="-1">Техпроцесс</button>
-          <button type="button" id="tab-history" role="tab" aria-selected="false" aria-controls="details" data-tab="history" tabindex="-1" hidden>История</button>
           <button type="button" id="tab-report" role="tab" aria-selected="false" aria-controls="details" data-tab="report" tabindex="-1">Отчёт</button>
         </div>
         <p id="review-notice" class="review-notice" role="status" hidden></p>
+        <div id="properties" hidden></div>
         <form id="card-editor" class="card-editor" aria-labelledby="editor-title" hidden>
           <h3 id="editor-title" tabindex="-1"></h3>
           <p id="editor-original" class="editor-original" hidden></p>
@@ -118,7 +141,15 @@
         <div id="details" class="details" role="tabpanel" aria-labelledby="tab-dimensions" tabindex="0" hidden></div>
       </section>
     </div>
+    <footer><span id="scale"></span><span id="page-state"></span><span id="pick"></span>
+      <span class="connection" id="connection">Подключение к серверу…</span>
+    </footer>
     <article id="print-report" hidden></article>
   </main>
+  <dialog id="works-dialog" aria-label="Общие работы">
+    <form method="dialog"><button class="button small">Закрыть</button></form>
+    <p id="works-error" role="alert" hidden></p>
+    <div id="works-panel"></div>
+  </dialog>
 </body>
 </html>

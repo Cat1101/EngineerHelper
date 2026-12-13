@@ -134,7 +134,7 @@ class CalculationTest(unittest.TestCase):
 
     def test_local_endpoint(self):
         with AnalysisServer(("127.0.0.1", 0), SimpleNamespace()) as server:
-            open_api = authenticate_test_server(server)
+            urlopen = authenticate_test_server(server)
             worker = Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
@@ -145,7 +145,7 @@ class CalculationTest(unittest.TestCase):
                         data=json.dumps(self.data).encode(),
                         headers={"Content-Type": "application/json"},
                     )
-                    with open_api(request, timeout=5) as response:
+                    with urlopen(request, timeout=5) as response:
                         return json.load(response)
 
                 self.assertEqual(post()["status"], "calculated")

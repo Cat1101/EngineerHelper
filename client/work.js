@@ -63,7 +63,7 @@ export function queuePanel({ works, engineers, filter, imported, message, pendin
   const panel = node("section", "", "work-queue");
   const heading = node("div", "", "heading");
   const name = node("div");
-  name.append(node("h1", "Работы"));
+  name.append(node("h2", filter === "in_review" ? "На проверке" : engineers ? "Все работы" : "Мои работы"));
   const select = node("select");
   for (const [value, label] of [["", "Все статусы"], ...Object.entries(statusLabels)]) {
     const option = node("option", label);
@@ -103,7 +103,7 @@ export function queuePanel({ works, engineers, filter, imported, message, pendin
     field("Страница PDF", page));
   if (engineers) form.append(field("Исполнитель", engineerSelect(engineers, "", true)));
   submitForm(form, imported ? "Создать из локального черновика" : "Создать работу", controls.create, pending);
-  panel.append(form);
+  if (!filter || imported) panel.append(form);
 
   const list = node("ul", "", "work-list");
   for (const work of works) {
@@ -123,7 +123,7 @@ export function workPanel(state, { engineers, pending, selected, canAnalyze }, c
   const { work, viewed_version: viewed, history, conflict, unsaved } = state;
   const panel = node("section", "", "panel work-toolbar");
   const header = node("div", "", "work-title");
-  header.append(node("strong", work.title), node("span", statusLabels[work.status], "work-status"),
+  header.append(node("strong", work.title), node("span", viewed === work.version ? statusLabels[work.status] : "История", "work-status"),
     node("span", `Исполнитель · ${work.assignee_name || "Без исполнителя"}`, "operation-message"),
     node("span", `Версия ${viewed}${work.approved_version ? ` · утверждена версия ${work.approved_version}` : ""}`, "operation-message"));
   const source = node("a", "Скачать исходный чертёж", "button small login-link");

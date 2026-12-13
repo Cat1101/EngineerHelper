@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS fragments (
     payload TEXT NOT NULL, UNIQUE(edition, id)
 );
 CREATE INDEX IF NOT EXISTS by_edition ON fragments(edition);
+CREATE INDEX IF NOT EXISTS by_parameter ON fragments(json_extract(payload,'$.parameter'))
+WHERE json_extract(payload,'$.type')='cell';
 CREATE VIRTUAL TABLE IF NOT EXISTS passages USING fts5(id UNINDEXED, text);
 CREATE TABLE IF NOT EXISTS active (
     document TEXT PRIMARY KEY, edition TEXT NOT NULL REFERENCES editions(id)

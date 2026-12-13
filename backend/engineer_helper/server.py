@@ -7,8 +7,8 @@ import re
 import shutil
 import sqlite3
 import ssl
-from email import policy
 from email.parser import BytesParser
+from email.policy import default
 from hashlib import sha256
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
@@ -42,6 +42,7 @@ from .operation_draft import create_draft
 from .pdf_card import build_pdf_card
 from .pdf_geometry import review_pdf_geometry
 from .pdf_input import PDF_TYPE, render_pdf
+from .pdf_requirements import visible_groups
 from .pipeline import analyze_image, configure_runtime
 from .plant_catalog import Catalog, operation_resources
 from .plant_documents import PlantDocuments
@@ -65,6 +66,8 @@ IMAGE_TYPES = {"image/png": "PNG", "image/jpeg": "JPEG"}
 STATIC_ASSETS = {
     "/": "index.html",
     "/index.html": "index.html",
+    "/work.js": "work.js",
+    "/api.js": "api.js",
     "/app.js": "app.js",
     "/card-editor.js": "card-editor.js",
     "/draft.js": "draft.js",
@@ -73,8 +76,9 @@ STATIC_ASSETS = {
     "/process-draft.js": "process-draft.js",
     "/process-editor.js": "process-editor.js",
     "/process-time.js": "process-time.js",
-    "/work.js": "work.js",
     "/route-standard.js": "route-standard.js",
+    "/route-workspace.js": "route-workspace.js",
+    "/engineer-view.js": Path(__file__).with_name("engineer_view.js"),
     "/knowledge.js": "knowledge.js",
     "/plant-archive.js": "plant-archive.js",
     "/cowork-review.html": "cowork-review.html",
@@ -94,7 +98,7 @@ class AnalysisUnavailable(RuntimeError):
 
 def process_upload(content_type, data):
     header = f"Content-Type: {content_type}\r\n\r\n".encode("latin-1")
-    message = BytesParser(policy=policy.default).parsebytes(header + data)
+    message = BytesParser(policy=default).parsebytes(header + data)
     parts = list(message.iter_parts())
     fields = {
         part.get_param("name", header="content-disposition"): part.get_payload(
@@ -284,6 +288,12 @@ class AnalysisServer(ThreadingHTTPServer):
         )
         if native:
             variants = drawing_variants(source, layout)
+            native["pdf_text"]["requirements"] = {
+                variant.id if variant else "": visible_groups(
+                    layout.get("requirements", []), preview["size"], variant
+                )
+                for variant in variants or (None,)
+            }
             native["layout_issue"] = layout["issue"] if not variants else ""
             native["process_variants"] = [
                 variant.public() for variant in variants
@@ -473,9 +483,17 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 {"error": "Назначьте роль EngineerHelper в Keycloak."},
             )
             return False
+        if (
+            self.command != "POST"
+            and "X-CSRF-Token" in self.headers
+            and not matches(
+                self.headers["X-CSRF-Token"], self.session.csrf_token
+            )
+        ):
+            self.session_required()
+            return False
         if self.command == "POST" and not (
-            self.headers.get_all("Origin", [])
-            in ([], [self.auth.settings.origin])
+            self.headers.get_all("Origin", []) == [self.auth.settings.origin]
             and matches(
                 self.headers.get("X-CSRF-Token", ""), self.session.csrf_token
             )
@@ -488,6 +506,21 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 },
             )
             return False
+        if urlsplit(self.path).path != "/api/logout":
+            try:
+                self.auth.provider_endpoints()
+            except ProviderUnavailable:
+                self.send_json(
+                    503,
+                    {
+                        "code": "provider",
+                        "error": "Keycloak недоступен. Повторите вход позже.",
+                    },
+                )
+                return False
+            if self.auth.get_session(self.session_id) is None:
+                self.session_required()
+                return False
         return True
 
     def auth_redirect(self, location, *cookies):
@@ -667,13 +700,16 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 lambda payload: decide_time(payload, self.server.knowledge)
             )
         elif route == "/api/experience" and self.server.knowledge:
-            self.process_action(
-                lambda payload: experience(self.server.knowledge, payload)
-            )
+            self.process_action(self.experience_action)
         elif route == "/api/knowledge" and self.server.knowledge:
             self.process_action(self.knowledge_action)
         elif route == "/api/knowledge-upload" and self.server.knowledge:
-            self.upload_knowledge()
+            if self.senior:
+                self.upload_knowledge()
+            else:
+                self.send_json(
+                    403, {"error": "Загрузка доступна старшему технологу."}
+                )
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -694,7 +730,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
         try:
             self.connection.settimeout(45)
             header = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n"
-            message = BytesParser(policy=policy.default).parsebytes(
+            message = BytesParser(policy=default).parsebytes(
                 header.encode("latin-1") + self.rfile.read(int(length))
             )
             parts = {
@@ -731,6 +767,54 @@ class DrawingHandler(BaseHTTPRequestHandler):
         else:
             self.send_json(201, {"id": revision})
 
+    @property
+    def senior(self):
+        return "senior_engineer" in self.session.account.roles
+
+    def experience_action(self, payload):
+        action = payload["action"]
+        if action not in {"analogues", "observe"} and not self.senior:
+            raise PermissionError
+        if action == "archive":
+            if not self.server.works or not isinstance(
+                payload.get("work_id"), str
+            ):
+                raise PermissionError
+            try:
+                state = self.server.works.get(
+                    self.session.account, payload["work_id"]
+                )
+            except WorkError as error:
+                raise PermissionError from error
+            work = state["work"]
+            if work["status"] != "approved" or work["revision"] != payload.get(
+                "revision"
+            ):
+                raise PermissionError
+            snapshot = state["snapshot"]
+            variant = payload.get("variant") or snapshot.get("process_variant")
+            run = (snapshot.get("process_runs") or {}).get(variant)
+            if variant and not run:
+                raise ValueError(
+                    "Исполнение отсутствует в утверждённой версии."
+                )
+            draft = run.get("draft") if run else snapshot.get("process_draft")
+            if not draft or (
+                run.get("stale") if run else snapshot.get("process_stale")
+            ):
+                raise ValueError("Нет актуального маршрута.")
+            event = state["history"][0]
+            payload["draft"] = {
+                **draft,
+                "status": "approved",
+                "approval": {
+                    "author": event["actor"]["display_name"],
+                    "at": event["at"],
+                    "note": f"Работа {work['id']} · версия {work['approved_version']}",
+                },
+            }
+        return experience(self.server.knowledge, payload)
+
     def knowledge_action(self, payload):
         store = self.server.knowledge
         action = payload["action"]
@@ -759,6 +843,8 @@ class DrawingHandler(BaseHTTPRequestHandler):
                     payload["id"], offset=int(payload.get("offset", 0))
                 )
             }
+        if not self.senior:
+            raise PermissionError
         if action == "activate":
             store.activate(payload["id"], payload["author"])
             return {"active": store.editions()}
@@ -771,6 +857,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
         if payload is None:
             return
         try:
+            payload["author"] = self.session.account.display_name[:120]
             result = action(payload)
         except PermissionError:
             self.send_json(
@@ -946,6 +1033,9 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 {
                     "variants": preview.get("process_variants", []),
                     "layout_issue": preview.get("layout_issue", ""),
+                    "requirements": preview.get("pdf_text", {}).get(
+                        "requirements", {}
+                    ),
                 },
             )
         elif action is None:
@@ -985,7 +1075,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
         self.connection.settimeout(None)
         if len(body) != int(length):
             raise ValueError("Загрузка файла прервалась.")
-        form = BytesParser(policy=policy.default).parsebytes(
+        form = BytesParser(policy=default).parsebytes(
             b"Content-Type: "
             + content_type.encode("latin-1")
             + b"\r\n\r\n"
@@ -1060,7 +1150,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 raise ValueError(
                     "Выберите исходный файл и страницу этого черновика."
                 )
-            for key in ("layout_issue", "process_variants"):
+            for key in ("layout_issue", "process_variants", "pdf_text"):
                 if key in preview:
                     snapshot[key] = preview[key]
         else:
@@ -1093,6 +1183,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 "content_type": content_type,
                 "size": preview["size"],
                 "source": origin,
+                "variants": preview.get("process_variants") or [],
             },
             snapshot,
             original,
@@ -1255,10 +1346,12 @@ class DrawingHandler(BaseHTTPRequestHandler):
             return
         try:
             if save_draft:
+                if not isinstance(payload.get("fields"), dict):
+                    raise ValueError("Проверьте параметры операции.")
                 result = create_draft(
                     dimension,
                     self.server.catalog,
-                    payload.get("fields"),
+                    payload["fields"],
                     reviewer=self.session.account.payload(),
                 )
             else:
@@ -1397,7 +1490,11 @@ class DrawingHandler(BaseHTTPRequestHandler):
                     data, changes = process_upload(
                         self.headers["Content-Type"], data
                     )
-                    check_process_changes(changes, data, page)
+                    if (
+                        changes.get("sha256") != sha256(data).hexdigest()
+                        or changes.get("page") != page
+                    ):
+                        raise ValueError("Правки относятся к другому листу.")
                 identities = parse_qs(
                     urlsplit(self.path).query, keep_blank_values=True
                 ).get("variant", [])
@@ -1535,6 +1632,7 @@ def main():
             tls.load_cert_chain(settings.tls_cert, settings.tls_key)
         elif settings.tls_cert or settings.tls_key:
             raise ValueError("Для сертификата TLS укажите HTTPS в APP_ORIGIN.")
+        settings.work_store = WorkStore(settings.work_dir)
         settings.plant_catalog = Catalog.from_paths(
             settings.machine_catalog, settings.tool_inventory
         )
@@ -1547,7 +1645,6 @@ def main():
             )
         if settings.foundry_capability:
             settings.foundry = Foundry.load(settings.foundry_capability)
-        settings.work_store = WorkStore(settings.work_dir)
     except (OSError, TypeError, ValueError, sqlite3.Error) as error:
         parser.error(str(error))
     configure_runtime(root, settings.env_file)

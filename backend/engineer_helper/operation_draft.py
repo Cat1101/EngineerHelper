@@ -94,7 +94,7 @@ def required_checks(fields, count, machine, tool):
 
 def create_draft(dimension, catalog, values, *, reviewer):
     fields = draft_fields(values)
-    fields["author"] = reviewer["display_name"]
+    fields["author"] = reviewer["display_name"][:120]
     resources = operation_resources(dimension, catalog)
     thread = resources["thread"]
     count = repetitions(thread["count"], fields["count"])

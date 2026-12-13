@@ -7,6 +7,7 @@ from copy import deepcopy
 from .finishing_allowance import allowance_issue, declared_allowance
 from .plant_resources import check_text
 from .surfaces import known_ids
+from .thread_preparation import plan_tapping
 from .time_coverage import CUTTING, final_interval
 
 GROUP = re.compile(r"(\d+)\s*(?:отв|сфер|паз|шт)", re.IGNORECASE)
@@ -217,6 +218,13 @@ def plan_work(plan, operations, surfaces, evidence, variant):
                 if not name or (variant and variant.conflicts(name)):
                     continue
                 selected = known_ids(row.get("surface_ids"), by_id, limit=100)
+                held = known_ids(row.get("clamped_ids"), by_id, limit=100)
+                overlap = sorted(set(held).intersection(selected))
+                if overlap:
+                    operation["hold"] = (
+                        "Одновременный зажим и обработка · "
+                        + ", ".join(overlap)
+                    )
                 group = [
                     item for item in items if item["surface_id"] in selected
                 ]
@@ -239,4 +247,5 @@ def plan_work(plan, operations, surfaces, evidence, variant):
                     {"name": name, "transitions": texts}
                 )
                 operation["work"].append(batch)
+    plan_tapping(operations, evidence)
     return deepcopy(operations)

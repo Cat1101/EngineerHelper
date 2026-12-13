@@ -54,6 +54,18 @@ class ActionTests(unittest.TestCase):
             for key, spec in action_request(self.fields).items()
         }
 
+    def test_long_reason_is_preserved_or_flagged_for_shortening(self):
+        request = {"actions": action_request(self.fields)}
+        key = next(iter(self.proposal))
+        self.proposal[key]["reason"] = "Закрепить деталь в патроне. " * 15
+        checked, issues = screen_actions(request, self.proposal)
+        self.assertFalse(issues)
+        self.assertIn(key, checked)
+        self.proposal[key]["reason"] *= 2
+        checked, issues = screen_actions(request, self.proposal)
+        self.assertNotIn(key, checked)
+        self.assertIn("сократите", issues[0])
+
     def test_separated_work_and_unsupported_grip_range_stay_out_of_totals(
         self,
     ):
@@ -213,6 +225,15 @@ class ActionTests(unittest.TestCase):
         self.assertTrue(result["setups"][1]["shared"])
         self.assertEqual(result["summary"][2]["value"], 9)
         self.assertAlmostEqual(fields["auxiliary"], 13 * 12 / 60)
+
+    def test_unknown_cut_still_allows_independent_batch_actions(self):
+        setup = self.fields["setups"][0]
+        setup["transitions"][0].pop("cut")
+        for key in ("prepare", "finish", "setup_total"):
+            setup.pop(key, None)
+        self.assertEqual(
+            set(action_request(self.fields)), {"prepare", "adjust", "finish"}
+        )
 
     def test_aggregate_or_repeated_action_rejected(self):
         for key in ["auxiliary", "setup_total", "mount"]:

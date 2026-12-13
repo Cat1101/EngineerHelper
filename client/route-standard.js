@@ -1,7 +1,7 @@
 import { button, element } from "./process-editor.js";
 
 const format = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 5 });
-const statusNames = { calculated: "По источникам", incomplete: "Не подтверждено", estimate: "Оценка" };
+const statusNames = { calculated: "По источникам", incomplete: "Недостаточно данных", estimate: "Инженерная оценка" };
 const measures = ["piece", "setup", "batch_size", "batch", "unit"];
 const modeTitles = { sources: "Только источники", assistant: "Помощник" };
 const labels = { piece: "Тшт", setup: "Тпз", batch: "Партия", unit: "Тшт-к" };
@@ -43,7 +43,7 @@ export function parameterLines(op) {
       ...item.issues].filter(Boolean).join(" · ");
     const note = [summary, item.verify, item.alternative].filter(Boolean).join(" · ");
     rows.push({ key, title, value, summary, note, state: item.status, id: item.source?.id, links, refs,
-      dependencies: item.depends || [], verify: item.verify, alternative: item.alternative });
+      dependencies: item.depends || [], affects: item.affects || [], verify: item.verify, alternative: item.alternative });
   }
   return rows;
 }
@@ -70,8 +70,8 @@ export function searchLines(op) {
     for (const key of ["matches", "unknown", "rejected"]) {
       for (const hit of row.result[key] || []) {
         const status = { matches: "Кандидат", unknown: "Уточнить", rejected: "Отклонено" }[key];
-        lines.push([status, hit.document_id, hit.key, hit.text,
-          ...(hit.rejected || []), ...(hit.missing || [])].join(" · "));
+        lines.push([status, hit.document_id || hit.document, hit.key || "с. " + hit.page, hit.text, hit.use,
+          ...(hit.rejected || []), ...(hit.missing || [])].filter(Boolean).join(" · "));
       }
     }
   }
@@ -204,10 +204,20 @@ function chainLines(draft) {
   return lines;
 }
 
-function openOperation(number) {
+function openOperation(number, parameter) {
   const target = document.getElementById("operation-" + number);
   if (!target) return;
   target.open = true;
+  const entry = parameter && target.querySelector('[data-parameter="' + parameter + '"] > button');
+  if (entry) {
+    for (let parent = entry.parentElement; parent; parent = parent.parentElement) {
+      if (parent.tagName === "DETAILS") parent.open = true;
+    }
+    if (entry.getAttribute("aria-expanded") === "false") entry.click();
+    entry.scrollIntoView({ block: "center" });
+    entry.focus({ preventScroll: true });
+    return;
+  }
   target.querySelector(".time-section > button")?.focus({ preventScroll: true });
   target.scrollIntoView({ block: "start" });
 }
@@ -256,6 +266,10 @@ function summaryTable(standard, print, mode = "assistant") {
       const allowed = mode === "assistant" || state === "calculated";
       cell.textContent = allowed ? number(item[key]) : "—";
       if (state && item[key] != null) {
+        if (allowed && !print) {
+          const field = key === "batch_size" ? "order.batch_size" : key;
+          cell.replaceChildren(button(number(item[key]), () => openOperation(item.number, field)));
+        }
         cell.dataset.status = state;
         cell.append(element("small", allowed ? statusNames[state] : "Исключено"));
       }
@@ -295,11 +309,46 @@ function showTable(data, mode) {
   dialog.showModal();
 }
 
+export function highlights(standard, mode, print) {
+  const data = standard.modes[mode];
+  const panel = element("div", "", "time-highlights");
+  panel.append(element("strong", data.partial ? "Частичная сумма" : "Трудоёмкость детали"));
+  const grid = element("div", "", "time-kpis");
+  function metric(key, label, value, status, entries) {
+    const box = element("div");
+    const unit = ["batch", "setup"].includes(key) ? " мин/партию" : " мин/шт.";
+    box.append(element("span", label), element("strong", value == null ? "—" : number(value) + unit),
+      element("small", entries.length + " из " + standard.rows.length + " операций · " + statusNames[status]));
+    if (entries.length && !print) {
+      const links = element("details");
+      links.append(element("summary", "Состав суммы"));
+      for (const [id, minutes] of entries) {
+        links.append(button(id + " · " + number(minutes), () => openOperation(id, key)));
+      }
+      box.append(links);
+    }
+    grid.append(box);
+  }
+  for (const key of ["piece", "setup", "unit", "batch"]) {
+    const count = data.coverage[key];
+    const estimated = count > standard.modes.sources.coverage[key];
+    const entries = standard.rows.filter(row => !data.excluded[key].includes(row.number));
+    metric(key, labels[key], data.totals[key], !count ? "incomplete" : estimated ? "estimate" : "calculated",
+      entries.map(row => [row.number, row[key]]));
+  }
+  for (const [key, item] of Object.entries(data.components || {})) {
+    metric(key, key === "main" ? "То · основное" : "Тв · вспомогательное", item.total, item.status, Object.entries(item.values));
+  }
+  panel.append(grid);
+  if (data.components) panel.append(element("p", "То и Тв входят в Тшт. Повторно их не прибавляют."));
+  return panel;
+}
+
 function comparison(data, print) {
   const content = element("div");
   const result = element("div");
   function show(mode) {
-    result.replaceChildren();
+    result.replaceChildren(highlights(data, mode, print));
     if (!print) result.append(button("Открыть таблицу на весь экран", () => showTable(data, mode)));
     result.append(summaryTable(data, print, mode));
     for (const key of mode === "sources" ? ["sources"] : ["sources", "assistant"]) {
@@ -326,6 +375,7 @@ function comparison(data, print) {
 export function standardPanel(draft, print = false) {
   const data = draft.standard;
   const panel = element(print ? "section" : "details", "", "audit-section route-standard");
+  if (!print && data.modes) panel.open = true;
   const count = data.coverage.times;
   const heading = "Нормирование · " + count.complete + " из " + count.total + " операций";
   panel.append(element(print ? "h2" : "summary", heading));
@@ -359,7 +409,7 @@ export function standardPanel(draft, print = false) {
   if (draft.status === "stale" || draft.decisions_pending) {
     body.append(element("strong", "Устаревший расчёт · пересоберите маршрут"));
   } else if (data.modes) {
-    body.append(comparison(data, print));
+    body.prepend(comparison(data, print));
   } else {
     if (!print) {
       const description = data.partial ? "Частичная сумма" : "Итого по детали";
