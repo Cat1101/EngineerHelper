@@ -672,6 +672,15 @@ fieldset.operation-time {
   .route-dock { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--border); background: white; }
   .route-bar { display: flex; align-items: center; gap: 20px; padding: 3px 14px; background: #edf2f8; }
   .route-bar label { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+  .mode-note { color: var(--muted); font-size: 13px; }
+  .route-grid, .route-content, .process-panel, .audit-section { min-width: 0; }
+  .present .process-header:has(.process-intro p) .button, .present .process-intro p { display: none; }
+  .present .process-panel .process-message { font-size: 15px; }
+  .present .tree-command, .present .tabs button { font-size: 16px; }
+  .present .commands button { font-size: 15px; }
+  .present .op-values strong { font-size: 23px; }
+  .present .route-bar, .present .operation-scroll { font-size: 16px; }
+  .present .audit-entry summary, .present .audit-body { font-size: 16px; }
   .route-bar button.button { padding: 3px 10px; }
   .operation-scroll { height: clamp(200px,26vh,272px); overflow: auto; }
   .folded .operation-scroll { display: none; }

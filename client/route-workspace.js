@@ -66,6 +66,7 @@ export function routeTable(run, choose) {
   check.type = "checkbox";
   filter.prepend(check);
   bar.append(element("strong", "Маршрут · " + state),
+    element("span", "С учётом оценок", "mode-note"),
     element("span", count ? `Полное Тшт  ${count.piece} из ${total}   ·   Тпз  ${count.setup} из ${total}` : total + " операций"),
     filter, toggle);
   const scroll = element("div", null, "operation-scroll");

@@ -863,7 +863,24 @@ function setTab(tab, focus = false) {
   const card = ui.details.parentElement;
   const positions = scrollPositions.get(current) || {};
   if (current) scrollPositions.set(current, positions);
-  if (ui.workspace.dataset.tab) positions[activeTab] = card.scrollTop;
+  if (ui.workspace.dataset.tab) {
+    positions[activeTab] = card.scrollTop;
+    if (activeTab === "process") {
+      const dock = ui.workspace.querySelector(".route-dock");
+      positions.route = dock && {
+        draft: activeProcess(current).draft,
+        ref: selected,
+        number: dock.querySelector('[aria-selected=true]')?.dataset.operation,
+        top: dock.querySelector(".operation-scroll").scrollTop,
+        filtered: dock.querySelector("input").checked,
+        folded: dock.classList.contains("folded"),
+        indexOpen: byId("dimension-index")?.open,
+      };
+    }
+    if (activeTab !== "report") {
+      positions.sheet = { left: ui.viewport.scrollLeft, top: ui.viewport.scrollTop, zoom };
+    }
+  }
   if (activeTab === "report") saveReportNote();
   activeTab = tab;
   for (const button of tabs) {
@@ -876,6 +893,21 @@ function setTab(tab, focus = false) {
     }
   }
   renderDetails();
+  const saved = positions.route;
+  if (tab === "process" && saved && saved.draft === activeProcess(current).draft) {
+    const dock = ui.workspace.querySelector(".route-dock");
+    const op = saved.draft.operations.find(item => item.number === saved.number);
+    if (op && saved.ref === selected) chooseOperation(op);
+    if (byId("dimension-index")) byId("dimension-index").open = saved.indexOpen;
+    if (dock.querySelector("input").checked !== saved.filtered) dock.querySelector("input").click();
+    if (dock.classList.contains("folded") !== saved.folded) dock.querySelector("button").click();
+    dock.querySelector(".operation-scroll").scrollTop = saved.top;
+  }
+  if (positions.sheet && tab !== "report") {
+    showRelations(selected);
+    setZoom(positions.sheet.zoom);
+    ui.viewport.scrollTo(positions.sheet.left, positions.sheet.top);
+  }
   card.scrollTop = positions[tab] || 0;
 }
 
@@ -1305,6 +1337,7 @@ function paintBinding(path) {
 function setZoom(value, pointer) {
   const view = ui.viewport;
   const rect = view.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
   const old = ui.sheet.getBoundingClientRect();
   const x = pointer?.clientX ?? rect.left + view.clientWidth / 2;
   const y = pointer?.clientY ?? rect.top + view.clientHeight / 2;
@@ -1520,7 +1553,10 @@ for (const button of document.querySelectorAll("[data-go]")) {
 }
 byId("print").onclick = () => window.print();
 byId("fit").onclick = () => sheetButton.click();
-byId("focus-region").onclick = () => locate(selected);
+byId("focus-region").onclick = () => {
+  if (activeTab === "report") setTab("process");
+  locate(selected);
+};
 byId("present").onclick = event => {
   event.currentTarget.setAttribute("aria-pressed", document.body.classList.toggle("present"));
 };
@@ -1578,7 +1614,8 @@ setZoom(100);
 json("./api/status").then((status) => {
   ui.connection.dataset.plantArchive = String(status.plant_archive === true);
   ui.connection.dataset.online = String(status.available);
-  ui.connection.textContent = status.available ? "Анализ доступен" : "Сервер без ключа или весов";
+  ui.connection.textContent = status.available ? "Анализ доступен" : "Сервер подключён · анализ недоступен";
+  if (!status.available) ui.connection.title = "Для анализа проверьте ключ и веса модели.";
 }).catch(() => {
   ui.connection.textContent = "Сервер анализа недоступен";
 });
