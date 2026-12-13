@@ -1,5 +1,7 @@
 """Evaluate a separate batch setup for each verified single-insert position."""
 
+from math import fsum
+
 from .plant_resources import check_text
 from .turning_norms import CITATION, setup_minutes, transition_minutes
 from .turning_schedule import verified_passes
@@ -102,8 +104,6 @@ def apply_batch_setups(fields, positions, reason):
     for position in positions:
         conditions = {**basis["conditions"], **position}
         package = setup_minutes(swing, conditions)
-        if not package:
-            return False
         packages.append(package)
     basis["batch_setups"] = positions
     basis["references"].append(
@@ -112,15 +112,79 @@ def apply_batch_setups(fields, positions, reason):
     for index, (setup, package, position) in enumerate(
         zip(fields["setups"], packages, positions, strict=True), 1
     ):
-        minutes, reference = package
         setup["setup_id"] = f"batch-{index}"
+        if not package:
+            basis["references"].append(
+                f"Установ {index} · {position['insert']} · в карте 2 нет строки "
+                "для этой сложности с одним инструментом. Нужна оценка действий "
+                f"по наладке · {position['reason']}"
+            )
+            continue
+        minutes, reference = package
         setup["setup_total"] = minutes
         setup["setup_reference"] = CITATION + " · " + reference
         basis["references"].append(
             f"Установ {index} · {position['insert']} · {reference} · "
             f"{minutes} мин на партию · {position['reason']}"
         )
-    return True
+
+
+def manual_setup_valid(fields, setup, index):
+    if setup.get("setup_total") is not None:
+        return False
+    keys = [f"{name}_{index}" for name in ("prepare", "adjust", "finish")]
+    records = {}
+    for row in fields.get("actions", []):
+        if row.get("setup_index") != index:
+            continue
+        key = row["action"]
+        if (
+            key not in keys
+            or key in records
+            or row["scope"] != "batch"
+            or row["count"] != 1
+            or row["seconds"] <= 0
+            or row["seconds"] / 60 != row["minutes"]
+        ):
+            return False
+        records[key] = row["minutes"]
+    if not all(key in records for key in keys):
+        return setup.get("prepare") is None and setup.get("finish") is None
+    prepare, adjust, finish = (records[key] for key in keys)
+    return (
+        setup.get("prepare") == prepare + adjust
+        and setup.get("finish") == finish
+    )
+
+
+def piece_actions_valid(fields):
+    groups = fields["setups"]
+    steps = [step for group in groups for step in group["transitions"]]
+    counts = {
+        "mount": len(groups),
+        "remove": len(groups),
+        "measure": len(steps),
+        "position": sum(step["passes"] for step in steps),
+    }
+    minutes = []
+    for action in fields.get("actions", []):
+        if action["scope"] == "batch":
+            index = action.get("setup_index")
+            if not isinstance(index, int) or not 1 <= index <= len(groups):
+                return False
+            continue
+        count = counts.pop(action["action"], None)
+        if (
+            count is None
+            or action["scope"] != "piece"
+            or action["count"] != count
+            or action["seconds"] <= 0
+            or action["minutes"] != action["seconds"] * count / 60
+        ):
+            return False
+        minutes.append(action["minutes"])
+    expected = None if counts else fsum(minutes)
+    return fields.get("auxiliary") == expected
 
 
 def verify_batch_setups(fields):
@@ -154,6 +218,9 @@ def verify_batch_setups(fields):
             or not isinstance(position, dict)
             or position.get("insert") != selected["insert"]
             or position.get("tool_count") != 1
+            or not isinstance(position.get("change_fixture"), bool)
+            or position.get("complexity")
+            not in ("simple", "medium", "complex")
             or group.get("setup_id") != f"batch-{index}"
             or not check_text(position.get("reason"), 500)
         ):
@@ -165,9 +232,20 @@ def verify_batch_setups(fields):
             "tool_count": 1,
         }
         package = setup_minutes(machine["limits"]["swing_mm"], conditions)
+        if not package:
+            if not manual_setup_valid(fields, group, index):
+                raise ValueError(error)
+            continue
         if (
-            not package
-            or group.get("setup_total") != package[0]
+            group.get("setup_total") != package[0]
             or group.get("setup_reference") != CITATION + " · " + package[1]
+            or any(
+                row.get("setup_index") == index
+                for row in fields.get("actions", [])
+            )
         ):
             raise ValueError(error)
+    if not piece_actions_valid(fields):
+        raise ValueError(
+            "Вспомогательные действия не соответствуют переходам."
+        )

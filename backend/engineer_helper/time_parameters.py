@@ -299,9 +299,11 @@ def action_graph(graph, fields):
         )
         target = "operation.auxiliary"
         if action["scope"] == "batch":
-            target = (
-                "setup.1.finish" if name == "finish" else "setup.1.prepare"
+            index = action.get("setup_index", 1)
+            component = (
+                "finish" if name.split("_")[0] == "finish" else "prepare"
             )
+            target = f"setup.{index}.{component}"
         dependencies.setdefault(target, []).append(key)
         if action["scope"] == "batch" and fields.get("time_basis", {}).get(
             "shared_setup"

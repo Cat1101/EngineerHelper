@@ -178,6 +178,52 @@ class TurningTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "наладка"):
                 calculate_operation(edited)
 
+    def test_only_unsupported_setup_uses_three_manual_estimates(self):
+        source = self.batch_operation()
+
+        def consult(task):
+            if task["stage"] == "batch_plan":
+                reply = self.batch_answer(task)
+                reply["005"]["positions"][1]["complexity"] = "medium"
+                return reply
+            request = task["operations"]["005"]
+            estimates = self.manual_actions(request)
+            self.assertNotIn("prepare_1", estimates)
+            self.assertEqual(estimates["prepare_2"]["count"], 1)
+            return {"005": estimates}
+
+        request_actions(consult, [source], {})
+        result = source["calculation"]
+        fields = result["fields"]
+        self.assertAlmostEqual(result["summary"][2]["value"], 9.6)
+        self.assertNotIn("setup_total", fields["setups"][1])
+        selected = [
+            scope
+            for name, scope, _, _ in components(fields, {})
+            if name == "setup_total"
+        ]
+        self.assertEqual(selected, ["setup.1"])
+        graph = trace_operation(source, {}, [])
+        self.assertEqual(
+            graph["setup.2.finish"]["depends"], ["action.finish_2"]
+        )
+        self.assertEqual(
+            graph["setup.2.prepare"]["depends"],
+            ["action.prepare_2", "action.adjust_2"],
+        )
+        edited = deepcopy(fields)
+        edited["setups"][1]["finish"] = 9
+        with self.assertRaisesRegex(ValueError, "наладка"):
+            calculate_operation(edited)
+        edited = deepcopy(fields)
+        edited["actions"][-1]["seconds"] += 1
+        with self.assertRaisesRegex(ValueError, "наладка"):
+            calculate_operation(edited)
+        edited = deepcopy(fields)
+        edited["actions"][0]["count"] += 1
+        with self.assertRaisesRegex(ValueError, "действия"):
+            calculate_operation(edited)
+
     def test_incomplete_or_conflicting_batch_is_never_priced(self):
         source = self.batch_operation()
         for problem in ("insert", "complexity", "duplicate", "count"):
@@ -191,7 +237,7 @@ class TurningTests(unittest.TestCase):
                 if problem == "insert":
                     plan["positions"][0]["insert"] = "other"
                 if problem == "complexity":
-                    plan["positions"][1]["complexity"] = "complex"
+                    plan["positions"][1]["complexity"] = "unknown"
                 if problem == "duplicate" and task["stage"] == "actions":
                     reply["005"]["change"] = reply["005"]["mount"]
                 if problem == "count":

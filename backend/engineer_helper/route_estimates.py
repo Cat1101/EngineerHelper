@@ -702,13 +702,12 @@ def plan_batches(ask, candidates):
                 "Не подтверждена раздельная наладка по установам"
             ]
             continue
-        if not apply_batch_setups(fields, positions, proposal["reason"]):
-            operation["action_issues"] = [
-                "Для заявленной сложности и состава наладки нет строки карты 2"
-            ]
-            continue
+        apply_batch_setups(fields, positions, proposal["reason"])
         operation["calculation"] = calculate_operation(fields)
-        request["batch_setups"] = option
+        request["batch_setups"] = [
+            {**group, **position}
+            for group, position in zip(option, positions, strict=True)
+        ]
         request["actions"] = action_request(fields)
         request["conditions"] = proposal["reason"]
         request["fixture"] = {

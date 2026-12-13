@@ -45,6 +45,8 @@ def components(fields, stock):
         for index, (setup, position) in enumerate(
             zip(fields["setups"], positions, strict=True), 1
         ):
+            if not setup.get("setup_total"):
+                continue
             conditions = {
                 **context,
                 **{

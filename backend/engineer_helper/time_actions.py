@@ -58,13 +58,17 @@ def action_request(fields):
                 not positive(step.get("passes")) for step in steps
             ):
                 return {}
-    if all(
-        setup.get(key) is None
-        for setup in setups
-        for key in ("setup_total", "prepare", "finish")
-    ) and (len(setups) == 1 or not shared_package(fields)):
+    if (
+        not basis.get("batch_setups")
+        and all(
+            setup.get(key) is None
+            for setup in setups
+            for key in ("setup_total", "prepare", "finish")
+        )
+        and (len(setups) == 1 or not shared_package(fields))
+    ):
         actions.update(prepare=1, adjust=1, finish=1)
-    return {
+    required = {
         key: {
             "name": LABELS[key],
             "count": count,
@@ -74,6 +78,21 @@ def action_request(fields):
         }
         for key, count in actions.items()
     }
+    if basis.get("batch_setups"):
+        for index, setup in enumerate(setups, 1):
+            if any(
+                setup.get(name) is not None
+                for name in ("setup_total", "prepare", "finish")
+            ):
+                continue
+            for key in ("prepare", "adjust", "finish"):
+                required[f"{key}_{index}"] = {
+                    "name": f"Установ {index} · {LABELS[key]}",
+                    "scope": "batch",
+                    "setup_index": index,
+                    "count": 1,
+                }
+    return required
 
 
 def shared_package(fields):
@@ -357,6 +376,20 @@ def actions_for(fields, proposal):
             for row in records
             if row["scope"] == scope
         }
+        if scope == "batch" and fields["time_basis"].get("batch_setups"):
+            for index, setup in enumerate(fields["setups"], 1):
+                names = [
+                    f"{name}_{index}"
+                    for name in ("prepare", "adjust", "finish")
+                ]
+                if all(name in selected for name in names):
+                    prepare, adjust, finish = (selected[key] for key in names)
+                    setup["prepare"] = prepare + adjust
+                    setup["finish"] = finish
+                    setup["setup_reference"] = (
+                        f"Установ {index} · оценка трёх действий на партию, проверить хронометражем"
+                    )
+            continue
         if not needed or set(selected) != needed:
             continue
         if scope == "batch":
