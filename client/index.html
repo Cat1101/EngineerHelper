@@ -37,6 +37,12 @@
         <button id="upload-button" type="button" class="button primary">Открыть чертёж</button>
         <input id="upload" type="file" accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg" hidden>
       </div>
+      <div class="commands work-commands" data-group="Работы">
+        <button id="works-button">Мои работы</button>
+        <button id="review-queue" hidden>На проверке</button>
+        <button id="share-work" hidden>Создать из чертежа</button>
+        <button id="local-button" hidden>Локально</button>
+      </div>
       <div class="commands loaded" data-group="Вид">
         <button id="tree-toggle">Дерево</button>
         <button id="fit">Вписать лист</button>
@@ -54,6 +60,7 @@
         <button id="print">Печать / PDF</button>
       </div>
     </div>
+    <div id="work-controls" hidden></div>
     <p id="notice" class="notice" role="status" hidden></p>
     <form id="pdf-page-form" class="pdf-page-form" hidden>
       <label for="pdf-page">Страница PDF</label>
@@ -139,5 +146,10 @@
     </footer>
     <article id="print-report" hidden></article>
   </main>
+  <dialog id="works-dialog" aria-label="Общие работы">
+    <form method="dialog"><button class="button small">Закрыть</button></form>
+    <p id="works-error" role="alert" hidden></p>
+    <div id="works-panel"></div>
+  </dialog>
 </body>
 </html>

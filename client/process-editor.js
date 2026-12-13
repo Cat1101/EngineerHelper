@@ -243,7 +243,8 @@ export function routeToolbar(draft, controls) {
   edit.disabled = controls.pending || controls.stale;
   approve.disabled = edit.disabled || draft.decisions_pending || Boolean(draft.sequence_check || draft.localReview);
   actions.append(edit, approve);
-  section.append(actions, element("p", "Заготовка · " + (draft.blank || "Требует уточнения")));
+  if (!controls.readOnly) section.append(actions);
+  section.append(element("p", "Заготовка · " + (draft.blank || "Требует уточнения")));
   if (draft.sequence_check) section.append(element("p", draft.sequence_check, "route-error"));
   if (draft.localReview && !controls.stale) {
     section.append(element("p", "Сверено локально · " + draft.localReview.author + " · " + draft.localReview.note, "process-message"));

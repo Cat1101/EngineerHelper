@@ -388,6 +388,7 @@ export function calculationPanel(op, draft, controls) {
       section.append(missing);
     }
   }
+  if (controls.readOnly) return section;
   section.append(edit);
   if (result?.fields.scenario && draft.parameter_version) {
     const decision = button("Решение технолога", () => decide(op, controls));
