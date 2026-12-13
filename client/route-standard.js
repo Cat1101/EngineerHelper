@@ -70,8 +70,8 @@ export function searchLines(op) {
     for (const key of ["matches", "unknown", "rejected"]) {
       for (const hit of row.result[key] || []) {
         const status = { matches: "Кандидат", unknown: "Уточнить", rejected: "Отклонено" }[key];
-        lines.push([status, hit.document_id, hit.key, hit.text,
-          ...(hit.rejected || []), ...(hit.missing || [])].join(" · "));
+        lines.push([status, hit.document_id || hit.document, hit.key || "с. " + hit.page, hit.text, hit.use,
+          ...(hit.rejected || []), ...(hit.missing || [])].filter(Boolean).join(" · "));
       }
     }
   }

@@ -551,6 +551,11 @@ def main():
     parser.add_argument("--additional", type=Path, action="append", default=[])
     parser.add_argument("--recheck", action="store_true")
     parser.add_argument(
+        "--portable",
+        action="store_true",
+        help="Встроить чертёж и JSON маршрута в HTML для локальной защиты",
+    )
+    parser.add_argument(
         "--part",
         type=int,
         action="append",
@@ -568,7 +573,13 @@ def main():
             for record in runs:
                 recheck_route(record)
     write_reports(
-        args.out, parts, criteria, baseline, additional, selected=selected
+        args.out,
+        parts,
+        criteria,
+        baseline,
+        additional,
+        selected=selected,
+        portable=args.portable,
     )
 
 

@@ -35,7 +35,7 @@ python -m engineer_helper.defense_library --materials $materials `
 ```
 
 Команда требует новый путь базы. Для веба добавить к параметрам сервера
-`--knowledge-db .local/defense/authorized.sqlite3 --knowledge-qwen`.
+`--knowledge-db .local/defense/authorized.sqlite3 --knowledge-plant --knowledge-qwen --knowledge-rounds 2`.
 В `time_benchmark` достаточно `--knowledge-db`. Передавать фрагменты
 другого комплекта можно только при наличии соответствующего разрешения.
 
@@ -90,3 +90,17 @@ python -m engineer_helper.defense_library --materials $materials `
 требуют новых ответов модели. Прежние запуски не содержат этих данных.
 В контрольном маршруте проверены переход от суммы к параметру,
 переключение режимов, печать Chrome и выгрузка JSON.
+
+## Автономный просмотр
+
+При формировании отчёта параметр `--portable` встраивает в каждый HTML
+данные маршрута и растровое изображение исходного листа с проверкой SHA-256.
+Файлы содержат исходные материалы. Хранить их в локальной папке.
+Без сети доступны открытие выносок, формулы, причины исключений и выгрузка
+расчёта в JSON. В базе поиска остаются полные страницы справочников.
+
+```powershell
+python -m engineer_helper.time_acceptance --criteria docs/time-acceptance.json `
+  --part 1 --part 2 --part 3 --portable --recheck `
+  --out .local/defense/demo .local/defense/final
+```

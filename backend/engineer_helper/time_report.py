@@ -6,6 +6,7 @@ from html import escape
 from pathlib import Path
 
 from .acceptance_coverage import independent_coverage
+from .portable_report import VIEWER, portable_archive
 from .time_acceptance import assigned_sources, compare, timing_comparison
 from .trial_integrity import audit_series
 
@@ -266,9 +267,12 @@ def operation_details(op, row):
                             " · ".join(
                                 [
                                     label,
-                                    hit["document_id"],
-                                    hit["key"],
+                                    hit.get("document_id")
+                                    or hit.get("document", ""),
+                                    hit.get("key")
+                                    or f"с. {hit.get('page', '—')}",
                                     hit["text"],
+                                    *([hit["use"]] if hit.get("use") else []),
                                     *hit.get("rejected", []),
                                     *hit.get("missing", []),
                                 ]
@@ -594,10 +598,11 @@ def time_highlights(standard):
     return result
 
 
-def route(trial, index):
+def route(trial, index, *, portable=False):
     directory = Path(trial["path"])
     body = f'<h2 id="run-{index}">Прогон {index}</h2>'
-    body += f'<a href="{directory.as_uri()}">Архив запросов и ответов</a>'
+    if not portable:
+        body += f'<a href="{directory.as_uri()}">Архив запросов и ответов</a>'
     body += listing(trial.get("api_failures", []))
     if replay := trial.get("replay"):
         body += (
@@ -1027,7 +1032,14 @@ def coverage_table(parts, criteria):
 
 
 def write_reports(
-    root, parts, criteria, baseline=(), additional=(), *, selected=None
+    root,
+    parts,
+    criteria,
+    baseline=(),
+    additional=(),
+    *,
+    selected=None,
+    portable=False,
 ):
     root.mkdir(exist_ok=True, parents=True)
     links = []
@@ -1056,7 +1068,12 @@ def write_reports(
         report += coverage_table({index: runs}, criteria)
         report += f"<p>{text(manifest['model'])} · температура {text(manifest['temperature'])} · {text(manifest['version'][:10])}</p>"
         report += variation(runs)
-        report += "".join(route(run, i) for i, run in enumerate(runs, 1))
+        if portable:
+            report += VIEWER
+        for i, run in enumerate(runs, 1):
+            if portable and "draft" in run:
+                report += portable_archive(run)
+            report += route(run, i, portable=portable)
         file = f"part-{index + 1}.html"
         links.append(f'<a href="{file}">{text(title)}</a>')
         page(root / file, title, report)
@@ -1143,7 +1160,19 @@ def write_reports(
             file = f"additional-{index}.html"
             summary += f'<a href="{file}">{text(title)} · {text(revision)}</a>'
             summary += details
-            page(root / file, title, note + details + route(trial, index))
+            embedded = (
+                VIEWER + portable_archive(trial)
+                if portable and "draft" in trial
+                else ""
+            )
+            page(
+                root / file,
+                title,
+                note
+                + details
+                + embedded
+                + route(trial, index, portable=portable),
+            )
     summary += "<h2>Продолжительность этапов, с</h2>"
     page(
         root / "labor.html",
