@@ -776,6 +776,11 @@ def normalize_plan(answer, evidence):
 
 def stage_instructions(stage):
     instructions = process_skill()
+    if stage == "estimate_tapping":
+        return (
+            instructions.partition("## Границы исполнения")[0]
+            + tapping_skill()
+        )
     instructions, _, partition = instructions.partition("## Этап partition")
     if stage == "partition":
         return instructions.partition("## Границы исполнения")[0] + partition

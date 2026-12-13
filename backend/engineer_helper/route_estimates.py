@@ -387,8 +387,13 @@ def batches(operations):
     size = 0
     for operation in operations:
         count = len(operation["steps"])
-        if operation["kind"] == "turning" and (
-            count > 2 or any(step.get("zones") for step in operation["steps"])
+        if (
+            operation.get("depth_groups")
+            or operation["kind"] == "turning"
+            and (
+                count > 2
+                or any(step.get("zones") for step in operation["steps"])
+            )
         ):
             if group:
                 yield group
@@ -625,6 +630,28 @@ def request_batch(ask, common, group, by_number, book, legacy):
                 task["travel_dimensions"] = request["travel_dimensions"]
         for item in task["operations"]:
             item.pop("travel_dimensions", None)
+        if (
+            not attempt
+            and len(remaining) == 1
+            and remaining[0].get("depth_groups")
+        ):
+            refs = {
+                ref
+                for cluster in remaining[0]["depth_groups"]
+                for ref, _ in cluster["lines"]
+            }
+            task["travel_dimensions"] = {
+                ref: dim
+                for ref, dim in task["travel_dimensions"].items()
+                if ref in refs
+            }
+            task["stage"] = "estimate_tapping"
+            remaining = [
+                {
+                    **remaining[0],
+                    "travel_dimensions": task["travel_dimensions"],
+                }
+            ]
         if attempt:
             task["corrections"] = feedback
         try:
@@ -717,7 +744,7 @@ def request_batch(ask, common, group, by_number, book, legacy):
                 feedback[number] = {"missing_steps": missing}
             elif issues:
                 feedback[number] = {"checks": issues, "previous_steps": steps}
-        remaining = [req for req in remaining if req["number"] in feedback]
+        remaining = [req for req in group if req["number"] in feedback]
         if not remaining:
             break
     for request in remaining:
