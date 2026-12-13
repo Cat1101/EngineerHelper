@@ -9,6 +9,12 @@ from .route_plan import GROUP, positive
 from .time_assumptions import select_assumption
 
 DIRECT = set(TIMED) - {"timed"}
+CASTING_REPAIR = re.compile(
+    r"(?:\d+\s*[.)]\s*)?(?:обнаруженные\s+)?"
+    r"(?:дефекты\s+(?:литья|отливки)|литейные\s+дефекты)\s+"
+    r"(?:(?:исправить|устранить|исправлять|устранять)\s+заваркой|заварить)[.]?",
+    re.IGNORECASE,
+)
 
 
 def action_task(operation, evidence, surfaces):
@@ -21,10 +27,23 @@ def action_task(operation, evidence, surfaces):
                 "refs": surface.get("dimension_refs", []),
             }
             refs.update(surface.get("dimension_refs", []))
+    required = operation.get("drawing_refs", [])
+    conditional = []
+    if operation["kind"] == "deburring" and not re.search(
+        r"заварк|ремонт|исправ\w*\s+дефект", operation["action"], re.IGNORECASE
+    ):
+        conditional = [
+            ref
+            for ref in required
+            if CASTING_REPAIR.fullmatch(
+                evidence.get(ref, {}).get("label", "").strip()
+            )
+        ]
     return {
         "kind": operation["kind"],
         "action": operation["action"],
-        "required": operation.get("drawing_refs", []),
+        "required": [ref for ref in required if ref not in conditional],
+        "conditional_repairs": conditional,
         "zones": zones,
         "labels": {
             ref: evidence[ref]["label"]
@@ -52,6 +71,8 @@ def action_step(raw, task):
         raise ValueError("Нет привязки приёма к исходной работе")
     if not count or not count.is_integer() or count > 9999:
         raise ValueError("Нужно целое число повторений")
+    if set(refs).intersection(task.get("conditional_repairs", [])):
+        raise ValueError("Не включайте условный ремонт в штатные приёмы")
     zones = positive(raw.get("zones"))
     repeats = positive(raw.get("repeats"))
     if (
@@ -166,6 +187,8 @@ def process_actions(task, row):
 
 def apply_actions(operation, task, proposal):
     operation["direct_proposal"] = proposal
+    if task.get("conditional_repairs"):
+        operation["conditional_repairs"] = list(task["conditional_repairs"])
     if not isinstance(proposal, dict):
         operation["direct_issues"] = ["Нет разбивки труда на действия"]
         return
@@ -283,6 +306,11 @@ def repair_direct(ask, task, operations):
                 "previous": operation["direct_proposal"],
                 "locked": locked_actions(operation),
                 "issues": operation["direct_issues"],
+                "minimum_zones": {
+                    ref: int(match[1])
+                    for ref, label in request["labels"].items()
+                    if (match := GROUP.search(label))
+                },
             }
     if not pending:
         return

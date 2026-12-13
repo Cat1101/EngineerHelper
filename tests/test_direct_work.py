@@ -1,6 +1,6 @@
 import unittest
 
-from engineer_helper.direct_work import estimate_direct
+from engineer_helper.direct_work import action_task, estimate_direct
 from engineer_helper.machining_time import calculate_operation
 from engineer_helper.route_estimates import request_actions
 from engineer_helper.route_totals import summarize
@@ -100,6 +100,36 @@ class WorkTests(unittest.TestCase):
         self.assertIn(
             "количество деталей партии", str(self.op["direct_issues"])
         )
+
+    def test_conditional_repair_stays_visible_without_charging_each_part(self):
+        self.op["kind"] = "deburring"
+        self.op["action"] = "Зачистить отливку"
+        self.evidence["b"]["label"] = "7.Дефекты литья исправить заваркой."
+        self.actions = [action("Снять заусенцы", "a", 4)]
+        graph = self.check_route()
+        self.assertEqual(graph["main"]["value"], 1)
+        self.assertEqual(self.op["conditional_repairs"], ["b"])
+        self.assertEqual(self.op["drawing_refs"], ["a", "b"])
+        self.actions.append(action("Ремонт", "b", 1))
+        self.check_route()
+        self.assertTrue(self.op["direct_issues"])
+
+    def test_explicit_repair_job_is_not_excluded(self):
+        self.op.update(kind="deburring", action="Ремонт отливки")
+        self.evidence["b"]["label"] = "Дефекты литья исправить заваркой."
+        request = action_task(self.op, self.evidence, [])
+        self.assertEqual(request["required"], ["a", "b"])
+        self.assertFalse(request["conditional_repairs"])
+
+    def test_defect_rule_cannot_hide_a_combined_requirement(self):
+        self.op.update(kind="deburring", action="Зачистить")
+        self.evidence["b"]["label"] = "Литейные дефекты устранить заваркой."
+        self.assertEqual(
+            action_task(self.op, self.evidence, [])["conditional_repairs"],
+            ["b"],
+        )
+        self.evidence["b"]["label"] += " Удалить облой."
+        self.assertIn("b", action_task(self.op, self.evidence, [])["required"])
 
     def test_group_and_separate_measurement(self):
         graph = self.check_route()

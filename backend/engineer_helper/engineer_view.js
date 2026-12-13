@@ -217,6 +217,7 @@ export function engineerView(draft, openDrawing) {
       details.querySelector("summary").focus({preventScroll:true});
     };
     add(details, "p", op.action);
+    for (const warning of new Set(row.warnings || [])) add(details, "p", warning);
     if (row.machines.length) add(details, "p", "Оборудование · " + row.machines.join(", "));
     if (row.tools.length) add(details, "p", "Инструмент · " + row.tools.join(", "));
     if (op.explanation) add(details, "p", "Комментарий Qwen · " + op.explanation);

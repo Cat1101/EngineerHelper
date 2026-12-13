@@ -28,6 +28,11 @@ def time_row(operation, gaps):
     values = {row["name"]: row["value"] for row in result.get("summary", [])}
     missing = list(dict.fromkeys(gaps.get(number, [])))
     warnings = batch_checks(fields)
+    if operation.get("conditional_repairs"):
+        warnings.append(
+            "Заварка дефектов литья в Тшт не включена. При обнаружении дефектов "
+            "требуется отдельная оценка ремонта."
+        )
     machines = selected(operation, "machines")
     tools = selected(operation, "tools")
     if operation.get("machine_note"):
