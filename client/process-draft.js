@@ -108,7 +108,7 @@ function surfaceTree(draft, review, controls) {
     const check = node("input");
     check.type = "checkbox";
     check.checked = Boolean(review[surface.id]);
-    check.disabled = controls.stale || controls.pending || draft.decisions_pending;
+    check.disabled = controls.readOnly || controls.stale || controls.pending || draft.decisions_pending;
     check.addEventListener("change", () => {
       controls.check(surface.id, check.checked);
       status.textContent = check.checked ? "Сверено" : "На сверку";
@@ -128,7 +128,7 @@ function decisionField(issue, draft, controls) {
   input.rows = 2;
   input.maxLength = 600;
   input.placeholder = "Уточнение для пересборки маршрута";
-  input.disabled = controls.stale || controls.pending;
+  input.disabled = controls.readOnly || controls.stale || controls.pending;
   input.value = draft.decisions.find(item => item.issue === issue)?.note || "";
   const save = node("button", "Сохранить решение", "button small");
   save.disabled = true;
@@ -141,7 +141,8 @@ function decisionField(issue, draft, controls) {
     controls.decide(issue, input.value.trim());
   });
   label.append(input);
-  form.append(label, save);
+  form.append(label);
+  if (!controls.readOnly) form.append(save);
   return form;
 }
 
@@ -266,7 +267,7 @@ function operationEntry(operation, draft, review, controls) {
   const checkbox = node("input");
   checkbox.type = "checkbox";
   checkbox.checked = done;
-  checkbox.disabled = controls.stale || controls.pending || draft.decisions_pending;
+  checkbox.disabled = controls.readOnly || controls.stale || controls.pending || draft.decisions_pending;
   checkbox.addEventListener("change", () => {
     controls.check(operation.number, checkbox.checked);
     summary.lastElementChild.textContent = checkbox.checked ? "Сверено"
@@ -283,13 +284,14 @@ export function processPanel(draft, review, controls) {
   const panel = node("section", "", "process-panel");
   const header = node("div", "", "process-header");
   const intro = node("div", "", "process-intro");
-  intro.append(node("h3", draft?.approval && !controls.stale ? "Согласованный маршрут" : "Черновик техпроцесса"));
+  intro.append(node("h3", controls.approvedWork ? "Утверждённая версия" : draft?.localReview && !controls.stale ? "Локальная сверка" : "Черновик техпроцесса"));
   if (draft) {
     intro.append(node("p", `${draft.operations.length} операций`, "operation-message"));
   }
   const run = button(draft ? "Пересобрать по PDF" : "Собрать по PDF", controls.start, "button primary small");
   run.disabled = !controls.available || controls.pending;
-  header.append(intro, run);
+  header.append(intro);
+  if (!controls.readOnly) header.append(run);
   panel.append(header);
 
   if (controls.variants.length) {
@@ -322,7 +324,7 @@ export function processPanel(draft, review, controls) {
     controls.error,
     controls.stale ? "Карточка изменилась. Пересоберите маршрут с правками инженера." : "",
     !controls.stale && draft?.corrections ? `Учтено правок инженера · ${draft.corrections}` : "",
-    !controls.available ? controls.unavailableMessage : "",
+    !controls.available && !controls.readOnly ? controls.unavailableMessage : "",
     draft?.warning,
   ].filter(Boolean);
   for (const message of messages) {
@@ -334,7 +336,7 @@ export function processPanel(draft, review, controls) {
   panel.append(routeToolbar(draft, controls));
   if (draft.operations.every(item => item.setups)) panel.append(timeOverview(draft));
   if (controls.plantArchive && !controls.stale && !controls.pending && !draft.decisions_pending && draft.operations.length) {
-    panel.append(button("Архив предприятия", () => plantArchive(draft)));
+    panel.append(button("Архив предприятия", () => plantArchive(draft, controls.approvedWork)));
   }
   if (draft.surfaces) panel.append(surfaceTree(draft, review, controls));
   if (draft.findings) panel.append(auditPanel(draft, controls));

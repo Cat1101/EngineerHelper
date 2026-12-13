@@ -66,7 +66,6 @@ export function operationForm(resources, saved, save) {
       tool.id, `${tool.name}${tool.status === "no_stock" ? " · нет остатка" : ""}`,
     ])),
     field("resource_evidence", "Что подтверждает совместимость станка и метчика", fields.resource_evidence),
-    field("author", "Технолог · имя или роль", fields.author),
     field("note", "Комментарий технолога", fields.note),
     timing,
     buttons,

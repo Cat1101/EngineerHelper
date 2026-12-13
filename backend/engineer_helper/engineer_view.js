@@ -1,5 +1,5 @@
 // Shared by the report tab, print layout and portable local files.
-export function engineerView(draft, openDrawing) {
+export function engineerView(draft, openDrawing, reviewStatus) {
   const panel = document.createElement("section");
   panel.className = "engineer-view";
   const styles = document.createElement("style");
@@ -197,7 +197,7 @@ export function engineerView(draft, openDrawing) {
     return reason.replace(/^\d+\/(\d+)\/(\d+) · /, "Переход $1.$2 · ");
   }
   add(panel, "h2", data.partial ? "Частичная сумма" : "Трудоёмкость детали");
-  add(panel, "p", (draft.approval ? "Согласовано" : "Черновик") + " · " + rows.length + " операций. Прочерк означает, что данных недостаточно.");
+  add(panel, "p", (reviewStatus || "Черновик") + " · " + rows.length + " операций. Прочерк означает, что данных недостаточно.");
   const grid = add(panel, "div");
   grid.className = "engineer-kpis";
   for (const [key, title] of Object.entries(labels)) {

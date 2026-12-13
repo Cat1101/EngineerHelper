@@ -181,7 +181,7 @@ function editTime(op, draft, controls) {
     controls.calculate(op, inputs, info));
   function render() {
     content.replaceChildren(element("p", "Мелкосерийное производство · загрузка 0,75. Размер партии меняется во всём маршруте. Одинаковый ID наладки в пределах операции учитывается один раз. Пустое поле означает отсутствие данных."));
-    content.append(field("Автор правки", info, "author", { limit: 120 }),
+    content.append(
       reference("Причина изменения", info, "reason"));
     if (inputs.scenario) {
       content.append(element("p", "Условия обработки предложены Qwen. При редактировании сценарий остаётся оценкой.", "scenario-note"),
@@ -266,7 +266,7 @@ function decide(op, controls) {
   }
   content.append(element("p", "Принятые допущения сохранят статус оценки. Отклонение снимет расчёт операции. Предыдущие входы останутся в истории."),
     field("Действие", info, "action", { choices: options, change: refresh }), lookup,
-    field("Автор", info, "author", { limit: 120 }), reference("Основание", info, "reason"));
+    reference("Основание", info, "reason"));
   if (controls.knowledge) {
     const changes = element("section");
     content.append(button("Сверить редакции маршрута", async () => {
@@ -388,6 +388,7 @@ export function calculationPanel(op, draft, controls) {
       section.append(missing);
     }
   }
+  if (controls.readOnly) return section;
   section.append(edit);
   if (result?.fields.scenario && draft.parameter_version) {
     const decision = button("Решение технолога", () => decide(op, controls));

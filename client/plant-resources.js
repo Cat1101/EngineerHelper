@@ -91,7 +91,7 @@ function renderResults(target, result, stale) {
   target.append(queries);
 }
 
-export function plantLookup(saved, stale, pending, search) {
+export function plantLookup(saved, stale, pending, search, readOnly = false) {
   const panel = element("section", "", "operation-summary plant-lookup");
   const form = element("form");
   const label = element("label", "Что подобрать", "editor-field");
@@ -107,7 +107,8 @@ export function plantLookup(saved, stale, pending, search) {
   const status = element("p", pending ? "Ищу в документах завода…" : "", "operation-message");
   status.setAttribute("role", "status");
   form.append(label, actions, status);
-  panel.append(element("h3", "Документация и склад"), form);
+  panel.append(element("h3", "Документация и склад"));
+  if (!readOnly) panel.append(form);
   const results = element("div", "", "plant-results");
   panel.append(results);
   renderResults(results, saved, stale);

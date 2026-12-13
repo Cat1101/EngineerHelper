@@ -5,8 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>EngineerHelper · Разбор чертежа</title>
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js"></script>
-  <script type="module" src="./knowledge.js"></script>
+  <script type="module">
+    import { start } from "./api.js";
+    start();
+  </script>
 </head>
 <body>
   <header class="topbar">
@@ -18,15 +20,28 @@
       <span id="drawing-meta">PDF, PNG или JPEG до 16 МБ</span>
       <strong id="variant-name"></strong>
       <span id="saved" role="status"></span>
+      <span id="account"></span>
+      <button id="logout" type="button" hidden>Выйти</button>
     </div>
   </header>
 
-  <main>
+  <section id="sign-in">
+    <h2>Рабочее место технолога</h2>
+    <p id="login-message" role="status">Проверяем подключение…</p>
+    <a class="button primary" href="/auth/login" id="login" hidden>Войти через Keycloak</a>
+  </section>
+  <main hidden>
     <div class="heading">
       <div class="commands" data-group="Файл">
         <button id="resume" type="button" class="button" hidden>Продолжить работу</button>
         <button id="upload-button" type="button" class="button primary">Открыть чертёж</button>
         <input id="upload" type="file" accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg" hidden>
+      </div>
+      <div class="commands work-commands" data-group="Работы">
+        <button id="works-button">Мои работы</button>
+        <button id="review-queue" hidden>На проверке</button>
+        <button id="share-work" hidden>Создать из чертежа</button>
+        <button id="local-button" hidden>Локально</button>
       </div>
       <div class="commands loaded" data-group="Вид">
         <button id="tree-toggle">Дерево</button>
@@ -45,6 +60,7 @@
         <button id="print">Печать / PDF</button>
       </div>
     </div>
+    <div id="work-controls" hidden></div>
     <p id="notice" class="notice" role="status" hidden></p>
     <form id="pdf-page-form" class="pdf-page-form" hidden>
       <label for="pdf-page">Страница PDF</label>
@@ -130,5 +146,10 @@
     </footer>
     <article id="print-report" hidden></article>
   </main>
+  <dialog id="works-dialog" aria-label="Общие работы">
+    <form method="dialog"><button class="button small">Закрыть</button></form>
+    <p id="works-error" role="alert" hidden></p>
+    <div id="works-panel"></div>
+  </dialog>
 </body>
 </html>

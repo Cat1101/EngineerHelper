@@ -729,3 +729,68 @@ fieldset.operation-time {
     .route-bar { flex-wrap: wrap; gap: 4px; }
   }
 }
+
+#sign-in {
+  margin: auto;
+  width: min(440px, 94vw);
+  background: white;
+  padding: 28px;
+  border: 1px solid #c6cfd9;
+  border-top: 3px solid #145fa8;
+}
+#sign-in h2 { font-size: 19px; }
+#sign-in p { margin: 14px 0 20px; color: #506176; }
+#login { text-decoration: none; }
+#account { max-width: 24vw; font-size: 13px; }
+#logout { background: transparent; color: white; border: 1px solid #8394a7; padding: 3px 10px; flex: none; }
+#logout:hover { background: #145fa8; }
+@media print {
+  #sign-in, #account, #logout { display: none; }
+}
+
+#works-dialog {
+  width: min(940px, 94vw);
+  max-height: 85vh;
+  color: #202b36;
+  border: 1px solid #aebdcb;
+  padding: 18px;
+  background: #e9edf2;
+}
+#works-dialog::backdrop { background: #142a4166; }
+#works-dialog > form { float: right; margin: 0 0 8px 14px; }
+#works-error { color: #922a1e; }
+.work-queue .heading { padding: 0; background: none; border: 0; margin-bottom: 12px; }
+.work-queue h2, #works-panel > h2 { font-size: 18px; }
+.work-form, .work-row, .work-inline-form, .work-title, .work-toolbar, .work-toolbar .actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+.work-form, .work-row, .work-history-entry { padding: 12px; border-bottom: 1px solid #c6cfd9; }
+.work-form { align-items: end; }
+.work-form label { flex: 1 1 140px; min-width: 0; }
+.work-form input[type=number] { width: 90px; }
+.work-form input, .work-form select { max-width: 100%; }
+.work-list, .work-history { padding: 0; list-style: none; }
+.work-row > div { flex: 1; min-width: 160px; }
+.work-row strong, .work-note { overflow-wrap: anywhere; }
+.work-status { color: #145fa8; font-weight: 600; }
+.work-toolbar { padding: 4px 10px; border-bottom: 1px solid #c6cfd9; max-height: 26vh; overflow: auto; }
+.work-toolbar .actions { margin-left: auto; }
+.work-toolbar .operation-message, .work-row p { margin: 0; }
+.work-toolbar .editor-field { display: flex; align-items: center; gap: 6px; margin: 0; }
+.work-toolbar select { max-width: 180px; }
+.work-toolbar .work-note { padding: 2px 6px; color: #78470d; background: #fff3da; }
+.work-return summary { cursor: pointer; color: #145fa8; }
+.work-return[open] { flex-basis: 100%; }
+.work-return textarea { width: min(45vw, 460px); min-height: 50px; }
+.work-title strong { max-width: 24vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@media screen and (max-width: 1550px) {
+  main:has(#workspace:not([hidden])) .commands::before { display: none; }
+  .commands { gap: 2px; padding-right: 4px; }
+}
+@media print {
+  #works-dialog, #work-controls { display: none; }
+}

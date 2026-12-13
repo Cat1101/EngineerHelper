@@ -1,7 +1,8 @@
+import { api, senior } from "./api.js";
 import { button, element } from "./process-editor.js";
 
 async function request(action, payload = {}) {
-  const response = await fetch("/api/knowledge", {
+  const response = await api("/api/knowledge", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, ...payload }),
   });
@@ -94,12 +95,10 @@ async function editions(body) {
         }
       }
       group.append(button("Проверить структуру", () => view(0)));
-      if (!current) {
-        const author = element("input");
-        author.placeholder = "Кто сверил структуру";
-        group.append(author, button("Подтвердить и активировать", async () => {
+      if (!current && senior) {
+        group.append(button("Подтвердить и активировать", async () => {
           try {
-            await request("activate", { id: item.id, author: author.value });
+            await request("activate", { id: item.id });
             await editions(body);
           } catch (error) {
             rows.textContent = error.message;
@@ -170,7 +169,7 @@ function uploadForm(rows) {
         effective: effective.value || null, access: access.value, rights: rights.value,
         external: external.checked, kind: kind.value }));
       if (layout.value.trim()) data.set("options", JSON.stringify(JSON.parse(layout.value)));
-      const response = await fetch("/api/knowledge-upload", { method: "POST",
+      const response = await api("/api/knowledge-upload", { method: "POST",
         headers: { "X-Engineer-Upload": "knowledge" }, body: data });
       const item = await response.json();
       if (!response.ok) throw new Error(item.error);
@@ -194,8 +193,8 @@ function openLibrary() {
   query.required = true;
   const submit = element("button", "Искать", "button primary");
   const rows = element("div", "", "source-list");
-  search.append(query, submit, button("Редакции", () => editions(rows)),
-    button("Загрузить", () => uploadForm(rows)));
+  search.append(query, submit, button("Редакции", () => editions(rows)));
+  if (senior) search.append(button("Загрузить", () => uploadForm(rows)));
   search.onsubmit = async event => {
     event.preventDefault();
     rows.textContent = "Поиск…";
@@ -212,10 +211,4 @@ function openLibrary() {
   query.focus();
 }
 
-const launch = document.getElementById("knowledge-button");
-if (launch) {
-  launch.onclick = openLibrary;
-  fetch("/api/status").then(response => response.json()).then(data => {
-    launch.hidden = !data.knowledge;
-  }).catch(() => { launch.hidden = true; });
-}
+document.getElementById("knowledge-button").onclick = openLibrary;

@@ -60,7 +60,7 @@ export function routeTable(run, choose) {
   const count = data?.modes?.assistant?.coverage;
   const total = draft.operations.length;
   const state = run.stale || draft.decisions_pending ? "Требуется пересборка"
-    : draft.approval ? "Согласовано" : "Черновик";
+    : draft.localReview ? "Сверено локально" : "Черновик";
   const filter = element("label", "Требуют проверки");
   const check = element("input");
   check.type = "checkbox";
