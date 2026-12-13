@@ -18,6 +18,7 @@ from .time_actions import (
     actions_for,
     review_actions,
 )
+from .time_assumptions import TRAVEL, read_assumptions, resolve_modes
 from .time_coverage import CUTTING, final_interval
 from .time_supplements import chain_inputs
 from .transition_resources import apply_machine, tool_review
@@ -161,6 +162,12 @@ def read_step(operation, request, raw):
     }
     for key in NUMERIC:
         value = raw.get(key)
+        if request.get("structured") and key in TRAVEL | {"load"}:
+            if value is not None:
+                step.setdefault("rejected_inputs", {})[key] = (
+                    "Нужно отдельное допущение с единицей и основанием"
+                )
+            continue
         if positive(value) or permitted_zero(method, key, value):
             step[key] = value
     if request.get("zones"):
@@ -215,6 +222,7 @@ def read_step(operation, request, raw):
         if request.get("profile_candidates") and not request.get("zones"):
             verify_profile(step, request["profile_candidates"], issues)
     tool_review(operation, step, raw, label)
+    read_assumptions(step, raw)
     try:
         transition(step)
     except ValueError as error:
@@ -329,6 +337,9 @@ def turning_feedback(request, fields, stock):
                 issues.append(f"{marker} · уточнить подвод и перебег в мм")
             elif not step.get("zero_reason") and any(
                 permitted_zero("turning", key, step[key])
+                and not step.get("assumptions", {})
+                .get(key, {})
+                .get("zero_reason")
                 for key in ("approach", "overrun")
             ):
                 issues.append(
@@ -487,6 +498,8 @@ def request_batch(ask, common, group, by_number, book, legacy):
             number = request["number"]
             op = by_number[number]
             row = proposals.get(number)
+            attempt_record = {"proposal": row, "accepted": False}
+            op.setdefault("estimate_history", []).append(attempt_record)
             try:
                 if (
                     isinstance(row, dict)
@@ -513,6 +526,7 @@ def request_batch(ask, common, group, by_number, book, legacy):
                 issues = list(dict.fromkeys(chain_issues + issues))
                 result = calculate_operation(fields)
             except (ValueError, KeyError, TypeError, AttributeError) as error:
+                attempt_record["reason"] = str(error)
                 feedback[number] = (
                     "Повтори эту операцию со всеми steps по ключам. "
                     "Она остаётся в маршруте. " + str(error)
@@ -538,6 +552,13 @@ def request_batch(ask, common, group, by_number, book, legacy):
                 result["quality"] = list(quality)
                 op["calculation"] = result
                 op["proposal"] = row
+                attempt_record["accepted"] = True
+            else:
+                attempt_record["reason"] = (
+                    "Не уменьшено число пропусков и противоречий"
+                )
+            attempt_record["issues"] = issues
+            attempt_record["missing_steps"] = missing
             if missing and "transition" not in row:
                 feedback[number] = {"missing_steps": missing}
             elif issues:
@@ -615,6 +636,9 @@ def route_requests(operations, surfaces, evidence, stock):
     }
     by_number = {op["number"]: op for op in operations}
     requests = [estimate_request(op, labels) for op in operations]
+    for request in requests:
+        for item in request["steps"]:
+            item["structured"] = True
     mark_stock_entries(requests, stock or {})
     if stock and stock.get("form") == "round":
         dimensions = length_candidates(evidence, stock)
@@ -684,6 +708,7 @@ def estimate_route(
     if retrieve:
         for operation in operations:
             retrieve(operation)
+    resolve_modes(operations, stock or {})
     request_actions(ask, operations, stock or {})
     for operation in operations:
         if operation.get("retrieval") and operation.get("calculation"):

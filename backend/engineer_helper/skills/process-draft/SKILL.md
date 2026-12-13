@@ -353,8 +353,22 @@ setup и только подходящие выноски из drawing для э
 Для каждой операции верни estimates с её номером. В steps каждого ответа
 обязателен каждый переданный ключ id ("i.j"). При corrections повтори только
 перечисленные операции полностью. Ты определяешь переходы и условия.
-Время, коэффициенты, скорость, подачу, обороты и ссылки на карты не назначай.
-Их подбирает программа по справочникам. Числа без единиц, с точкой.
+Не задавай Тшт, Тпз, Тшт-к, обороты, итог партии и ссылки на карты.
+Приоритет у применимой карты и решений технолога. Числа пиши с точкой.
+Внутри steps для конкретного перехода можно предложить assumptions.
+Каждый ключ — отдельное допущение, привязанное к номеру операции, установу,
+переходу и его выноске. Формат значения каждого ключа
+{"value":число,"unit":"единица","reason":"почему здесь","alternative":"другой вариант","verify":"способ проверки"}.
+Подвод approach и перебег overrun предложи раздельно в мм на один проход
+только в assumptions, если их ещё нет в рабочей длине. Для нуля внутри
+каждого допущения обязателен отдельный zero_reason. При отсутствии карты
+можно предложить speed (м/мин), feed (мм/об, для фрезерования мм/зуб,
+для шлифования и шлицев мм/мин), passes (проход). Для резьбы шаг задаёт
+выноска. Укажи материал и инструмент. Для P3 оставь подбор режима программе.
+Для одного ручного действия допустимо minutes (мин) с дополнительным
+полем action — название одного действия, без других работ. Для печи
+minutes — труд оператора на одну загрузку, cycle (мин) — цикл оборудования,
+load (шт.) — размер загрузки, все три в assumptions. Суммы не предлагай.
 Неизвестное — null. В conditions кратко обоснуй условия и допущения.
 
 Резание: turning, boring, drilling, milling, grinding, threading, splines.
@@ -467,8 +481,8 @@ rz20_40_it11 для Rz20–40 и IT11. В остальных случаях ос
 {"estimates":{"005":{"machine_id":"","fixture":"","tool_count":null,"mechanical_feed":null,
 "single_machine":null,"single_tool_cut":null,"change_fixture":null,"complexity":null,
 "clamping":null,"assume_p3":null,"conditions":"","steps":{"1.1":{"cut":null,"before":null,"after":null,
-"diameter":null,"passes":null,"count":null,"length":null,"length_refs":[],"length_basis":"","approach":null,
-"overrun":null,"zero_reason":"","tool_id":"","tool_basis":"","mode_reference":"","turning_class":null}}}}}
+"diameter":null,"passes":null,"count":null,"length":null,"length_refs":[],"length_basis":"",
+"assumptions":{},"zero_reason":"","tool_id":"","tool_basis":"","mode_reference":"","turning_class":null}}}}}
 ```
 
 ## Этап diameter_review

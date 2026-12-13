@@ -237,6 +237,7 @@ def finalize(draft):
 
 
 SCENARIO_INPUTS = (
+    "assumptions",
     "source_inputs",
     "time_basis",
     "actions",
@@ -251,7 +252,9 @@ def has_scenario_data(fields):
     if any(fields.get(key) for key in SCENARIO_INPUTS):
         return True
     return any(
-        step.get("mode_table") or step.get("mode_candidate")
+        step.get("mode_table")
+        or step.get("mode_candidate")
+        or step.get("assumptions")
         for setup in fields["setups"]
         for step in setup["transitions"]
     )
@@ -290,7 +293,7 @@ def check_table_edits(previous, fields):
             if old.get(key) is not None and old[key] != new.get(key):
                 raise ValueError(message)
         for original, revised in zip(old["transitions"], new["transitions"]):
-            protected = set()
+            protected = {"assumptions", *original.get("assumptions", {})}
             if original.get("length_source"):
                 protected.update(
                     ("method", "surface_id", "length", "length_source")

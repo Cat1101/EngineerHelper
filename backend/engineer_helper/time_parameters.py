@@ -92,6 +92,26 @@ def step_units(step):
     return units
 
 
+def trace_assumption(item, row, name):
+    assumption = row.get("assumptions", {}).get(name)
+    if not assumption:
+        return
+    item["proposal"] = assumption
+    if item["value"] != assumption["value"]:
+        item["issues"].append("Допущение расходится с выбранным значением")
+        item["status"] = "incomplete"
+        return
+    item.update(
+        origin="model",
+        alternative=assumption["alternative"],
+        verify=assumption["verify"],
+        reason=assumption["reason"],
+        status="incomplete" if item["issues"] else "estimate",
+    )
+    if name == "minutes":
+        item["action"] = assumption["action"]
+
+
 def inputs(graph, row, scope, units, reference, scenario, proposal, evidence):
     if not isinstance(proposal, dict):
         proposal = {}
@@ -124,13 +144,14 @@ def inputs(graph, row, scope, units, reference, scenario, proposal, evidence):
             verify = (
                 "Проверить материал, инструмент и доступные ступени станка"
             )
+        assumption = row.get("assumptions", {}).get(name, {})
         graph[key] = parameter(
             name,
             scope,
             value,
             unit,
             origin,
-            reason,
+            assumption.get("reason", reason),
             evidence=ids,
             conditional=scenario
             or bool(
@@ -140,8 +161,11 @@ def inputs(graph, row, scope, units, reference, scenario, proposal, evidence):
             verify=verify,
             proposal=proposal.get(name),
             issues=problems,
-            zero_reason=row.get("zero_reason") or "",
+            zero_reason=assumption.get("zero_reason")
+            or row.get("zero_reason")
+            or "",
         )
+        trace_assumption(graph[key], row, name)
         keys.append(key)
     return keys
 
