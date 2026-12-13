@@ -1,4 +1,37 @@
 // Shared by the report tab, print layout and portable local files.
+export function requirementView(draft, groups) {
+  if (!draft?.evidence) return draft;
+  const key = item => JSON.stringify([item.label, item.box]);
+  const index = new Map();
+  for (const group of draft.corrections ? [] : groups || []) {
+    for (const line of group.lines) index.set(key(line), group);
+  }
+  // Keep original IDs and saved versions intact, including references to a middle line.
+  const evidence = { ...draft.evidence };
+  for (const [id, item] of Object.entries(evidence)) {
+    if (item.section !== "annotation") continue;
+    const group = item.lines ? item : index.get(key(item));
+    if (!group) continue;
+    const label = group.label.replace(/^(\d+\.)(?=[^\s\d])/, "$1 ")
+      .replace(/(\d)(мм|шт\.)/g, "$1 $2")
+      .replace(/ ([а-я]\)) /gi, "\n$1 ");
+    evidence[id] = { ...item, ...group, label };
+  }
+  return { ...draft, evidence };
+}
+
+export function distinctRefs(ids, evidence) {
+  const seen = new Set();
+  return [...new Set(ids)].filter(id => {
+    const item = evidence[id];
+    if (!item?.lines) return true;
+    const key = JSON.stringify([item.label, item.box]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function engineerView(draft, openDrawing, reviewStatus) {
   const panel = document.createElement("section");
   panel.className = "engineer-view";
@@ -9,7 +42,7 @@ export function engineerView(draft, openDrawing, reviewStatus) {
     .engineer-view p { margin:.6em 0 }
     .engineer-view .conflict { border-left:3px solid #ba3f32; background:#fff0eb; padding:8px; color:#85271c }
     .engineer-view .drawing-refs { display:flex; flex-wrap:wrap; gap:4px }
-    .engineer-view .drawing-refs button { max-width:100%; overflow-wrap:anywhere }
+    .engineer-view .drawing-refs button, .engineer-view .drawing-refs span { max-width:100%; overflow-wrap:anywhere; white-space:pre-line }
     .engineer-view .engineer-scroll tbody tr:hover { background:#edf5ff }
     .engineer-view .engineer-scroll th { color:#243444; font-weight:600 }
     .engineer-view .engineer-scroll td { vertical-align:middle }
@@ -91,7 +124,7 @@ export function engineerView(draft, openDrawing, reviewStatus) {
   function drawing(parent, ids) {
     const group = add(parent, "div");
     group.className = "drawing-refs";
-    for (const id of new Set(ids)) {
+    for (const id of distinctRefs(ids, evidence)) {
       const ref = evidence[id];
       if (!ref) continue;
       if (openDrawing && ref.box) {

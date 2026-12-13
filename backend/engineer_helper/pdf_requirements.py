@@ -104,6 +104,8 @@ def requirement_groups(labels, scale):
         parts = [first.text]
         if first.text.endswith("±"):
             members, parts = _tolerances(first, lines)
+            if not members:
+                continue
         elif not WORDS.search(first.text):
             continue
         previous = first

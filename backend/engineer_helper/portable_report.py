@@ -6,7 +6,13 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import pdfplumber
+from PIL import Image
+
+from .drawing_variants import drawing_variants
+from .pdf_dimensions import page_labels
 from .pdf_input import RENDER_SIDE, render_pdf
+from .pdf_requirements import requirement_groups, visible_groups
 
 VIEWER = """
 <style>
@@ -24,7 +30,7 @@ button:hover, button:focus-visible { background:#e4ebf3 }
 document.addEventListener("DOMContentLoaded", () => {
   for (const archive of document.querySelectorAll(".route-archive")) {
     const data = archive.querySelector("script");
-    const route = JSON.parse(data.textContent);
+    const route = archive.displayRoute || JSON.parse(data.textContent);
     const dialog = archive.querySelector("dialog");
     const sheet = archive.querySelector("img");
     const canvas = dialog.querySelector("canvas");
@@ -59,7 +65,8 @@ document.addEventListener("DOMContentLoaded", () => {
       reveal(event.detail);
     });
     const refs = archive.querySelector(".sheet-refs");
-    for (const [id, field] of Object.entries(route.evidence)) {
+    for (const id of archive.displayRefs || Object.keys(route.evidence)) {
+      const field = route.evidence[id];
       if (!Array.isArray(field.box) || field.box.length !== 4 || !field.box.every(Number.isFinite)) continue;
       const button = document.createElement("button");
       button.textContent = field.label;
@@ -72,7 +79,7 @@ document.addEventListener("DOMContentLoaded", () => {
 """
 
 
-def sheet_data(trial):
+def sheet_data(trial, groups=None):
     source = trial["draft"].get("source", {})
     if source.get("format") != "pdf" or source.get("max_side") != RENDER_SIDE:
         return ""
@@ -84,6 +91,18 @@ def sheet_data(trial):
     with TemporaryDirectory() as directory:
         target = Path(directory) / "sheet.png"
         render_pdf(data, target, page=source["page"])
+        if groups is not None and not trial["draft"].get("corrections"):
+            identity = (trial["draft"].get("variant") or {}).get("id")
+            variants = drawing_variants(source)
+            variant = next((v for v in variants if v.id == identity), None)
+            if variant or (not identity and not variants):
+                with Image.open(target) as image:
+                    size = image.size
+                with pdfplumber.open(path) as document:
+                    page = document.pages[source["page"] - 1]
+                    scale = size[0] / page.width, size[1] / page.height
+                    notes = requirement_groups(page_labels(page), scale)
+                    groups.extend(visible_groups(notes, size, variant))
         return base64.b64encode(target.read_bytes()).decode("ascii")
 
 
@@ -96,12 +115,16 @@ def engineer_page(trial):
     return (
         VIEWER
         + "<main></main>"
-        + portable_archive(trial)
+        + portable_archive(trial, include_requirements=True)
         + '<script type="module">'
         + viewer
         + """
 const archive = document.querySelector(".route-archive");
-const draft = JSON.parse(archive.querySelector("script").textContent);
+const original = JSON.parse(archive.querySelector("script").textContent);
+const groups = JSON.parse(archive.querySelector(".requirements").textContent);
+const draft = requirementView(original, groups);
+archive.displayRoute = draft;
+archive.displayRefs = distinctRefs(Object.keys(draft.evidence), draft.evidence);
 function openDrawing(id) {
   archive.dispatchEvent(new CustomEvent("drawing", { detail: id }));
 }
@@ -112,20 +135,24 @@ document.querySelector("main").append(engineerView(draft, open));
     )
 
 
-def portable_archive(trial):
+def portable_archive(trial, *, include_requirements=False):
     """No absolute paths or API calls are needed for the embedded evidence."""
     serialized = json.dumps(
         trial["draft"], ensure_ascii=False, allow_nan=False
     )
     serialized = serialized.replace("<", "\\u003c")
     drawing = ""
-    if encoded := sheet_data(trial):
+    groups = [] if include_requirements else None
+    if encoded := sheet_data(trial, groups):
         drawing = (
             "<details><summary>Открыть выноски на чертеже</summary>"
             "<p>Выберите обозначение для просмотра его места на листе.</p>"
             '<div class="sheet-refs"></div></details>'
             f'<img hidden alt="" src="data:image/png;base64,{encoded}">'
         )
+    if include_requirements:
+        notes = json.dumps(groups, ensure_ascii=False).replace("<", "\\u003c")
+        drawing += f'<script type="application/json" class="requirements">{notes}</script>'
     return (
         '<section class="route-archive">'
         f'<script type="application/json">{serialized}</script>'

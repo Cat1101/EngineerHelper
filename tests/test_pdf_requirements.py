@@ -1,10 +1,15 @@
+import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from engineer_helper.pdf_requirements import requirement_groups, visible_groups
 from engineer_helper.process_audit import group_conflicts
-from engineer_helper.process_draft import stage_instructions
+from engineer_helper.process_draft import inspect_sheet, stage_instructions
 from engineer_helper.surfaces import add_surface_evidence
+from PIL import Image
 
 
 def line(text, y, x=100, right=300, height=10, angle=0):
@@ -79,3 +84,44 @@ class RequirementTest(unittest.TestCase):
         )
         self.assertIn(title, stage_instructions("plan"))
         self.assertNotIn(title, stage_instructions("estimate"))
+
+    def test_request_for_detail_includes_whole_note_on_second_read(self):
+        labels = [line("5.Пятно", 80), line("контакта 80%", 90)]
+        evidence = {}
+        add_surface_evidence(evidence, labels, (1, 1))
+        client = Mock()
+        client.complete.side_effect = [
+            {"content": '{"get_drawing_region":["text1"]}'},
+            {"content": '{"observations":[]}'},
+        ]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "sheet.png"
+            Image.new("RGB", (500, 300)).save(path)
+            with patch("engineer_helper.process_draft.encode_image") as encode:
+                inspect_sheet(
+                    client,
+                    {"stage": "observe"},
+                    [],
+                    evidence,
+                    path,
+                    {},
+                    None,
+                    None,
+                )
+                self.assertEqual(encode.call_args.args[0].size, (320, 140))
+        self.assertEqual(client.complete.call_count, 2)
+        messages = client.complete.call_args.args[0]
+        self.assertIn("Сверка выносок", messages[0]["content"])
+        task = json.loads(messages[1]["content"][0]["text"])
+        self.assertEqual(task["inspected"], ["text1"])
+
+    def test_stacked_fraction_needs_both_components(self):
+        labels = [
+            line("IT14", 22, 200, 220),
+            line("13.H14, h14, ±", 30, 100, 200),
+            line("2", 34, 202, 209),
+        ]
+        self.assertFalse(requirement_groups(labels[:2], (1, 1)))
+        (note,) = requirement_groups(labels, (1, 1))
+        self.assertEqual(note["box"], [100, 22, 220, 44])
+        self.assertTrue(note["label"].endswith("± IT14/2"))

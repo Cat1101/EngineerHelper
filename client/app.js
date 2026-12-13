@@ -8,7 +8,7 @@ import { processPanel } from "./process-draft.js";
 import { engineerRoute } from "./process-editor.js";
 import { calculationLabel, metricText, timeInputs } from "./process-time.js";
 import { evidenceLines, parameterLines, standardPanel } from "./route-standard.js";
-import { engineerView } from "./engineer-view.js";
+import { distinctRefs, engineerView, requirementView } from "./engineer-view.js";
 import { inspector, related, routeTable, surfaceRefs } from "./route-workspace.js";
 
 const byId = (id) => document.getElementById(id);
@@ -526,7 +526,9 @@ function show(result, filename) {
   renderCardHeader();
   setTab("dimensions");
   selectRegion(null, false);
-  if (current.pdf_text && !current.process_variants) loadProcessVariants(current);
+  if (current.pdf_text && (!current.process_variants || (workState && !current.pdf_text.requirements))) {
+    loadProcessVariants(current);
+  }
 }
 
 function renderCardHeader() {
@@ -775,12 +777,13 @@ async function attachPdf(file) {
       reviewNotice("Выбран другой PDF. Укажите исходный файл этой карточки.");
       return;
     }
-    if (drawing.layout_issue === undefined) {
+    if (drawing.layout_issue === undefined || !drawing.pdf_text.requirements) {
       const preview = await json(`./api/preview?page=${drawing.source.page}`, {
         method: "POST", headers: { "Content-Type": "application/pdf" }, body: file,
       });
       if (current !== drawing) return;
       drawing.process_variants = preview.process_variants || [];
+      if (preview.pdf_text) drawing.pdf_text = preview.pdf_text;
       drawing.layout_issue = preview.layout_issue || "";
       if (!drawing.process_variants.some(item => item.id === drawing.process_variant)) {
         drawing.process_variant = "";
@@ -957,6 +960,7 @@ async function loadProcessVariants(drawing) {
     const result = await json(workState ? sharedPath("variants") : `./api/process-variants?${query}`);
     if (drawing !== current) return;
     drawing.process_variants = result.variants;
+    if (result.requirements) drawing.pdf_text.requirements = result.requirements;
     byId("open-route").hidden = !canEdit();
   } catch (error) {
     processErrors.set(drawing, error.message);
@@ -970,6 +974,13 @@ function activeProcess(drawing) {
   if (drawing.process_variants?.length) return drawing.process_runs?.[drawing.process_variant] || {};
   return { draft: drawing.process_draft, review: drawing.process_review, stale: drawing.process_stale,
     imported: drawing.process_imported };
+}
+
+function displayDraft(drawing) {
+  const { draft, stale } = activeProcess(drawing);
+  if (!draft || stale || draft.source?.sha256 !== drawing.source?.sha256 ||
+      draft.source?.page !== drawing.source?.page) return draft;
+  return requirementView(draft, drawing.pdf_text?.requirements?.[draft.variant?.id || ""]);
 }
 
 function withdrawStandard(draft) {
@@ -1017,7 +1028,7 @@ function renderProcess(drawing) {
     run.draft.status = "draft";
   }
   const chooseVariant = Boolean(drawing.process_variants?.length && !variant);
-  return processPanel(run.draft, run.review || {}, {
+  return processPanel(displayDraft(drawing), run.review || {}, {
     readOnly: !canEdit(),
     approvedWork: workState?.work.approved_version === workState?.viewed_version &&
       workState?.work.status === "approved" ? workState.work : null,
@@ -1462,7 +1473,8 @@ function renderReportControls() {
   });
   note.addEventListener("blur", saveReportNote);
   report.append(checkedLabel, noteLabel, reportActions);
-  const { draft, stale } = activeProcess(current);
+  const { stale } = activeProcess(current);
+  const draft = displayDraft(current);
   if (draft?.standard?.modes && !stale && !draft.decisions_pending) {
     report.prepend(engineerView(draft, key => showReportDetail(draft.evidence[key]), routeStatus(draft)));
   }
@@ -1531,7 +1543,8 @@ function buildPrintReport() {
     item.operation, item.candidate, item.status, item.reason, item.checks,
   ].filter(Boolean).join(" · ")));
   printSection(page, "Сверить по листу", card.review);
-  const { draft, review: marks, stale } = activeProcess(current);
+  const { review: marks, stale } = activeProcess(current);
+  const draft = displayDraft(current);
   if (draft?.surfaces) {
     const title = draft.variant?.name || "Текущее исполнение";
     const state = stale || draft.decisions_pending ? "Требуется пересборка"
@@ -1549,7 +1562,7 @@ function buildPrintReport() {
     printSection(page, "Правки и локальная сверка", draft.history?.map(event => [
       new Date(event.at).toLocaleString("ru-RU"), event.action, event.author, event.note,
     ].join(" · ")));
-    const labels = keys => keys.map(key => draft.evidence[key]?.label).filter(Boolean).join(", ");
+    const labels = keys => distinctRefs(keys, draft.evidence).map(key => draft.evidence[key]?.label).filter(Boolean).join(", ");
     printSection(page, title + " · " + state, draft.surfaces.map(surface => [
       surface.name, labels(surface.dimension_refs), labels(surface.tolerance_refs),
       labels(surface.roughness_refs), labels(surface.requirement_refs),
@@ -1604,7 +1617,7 @@ function selectRegion(region, scroll = true) {
   for (const entry of ui.details.querySelectorAll("[data-region]")) {
     entry.setAttribute("aria-pressed", String(entry.dataset.region === region));
   }
-  const processEvidence = current ? activeProcess(current).draft?.evidence[region] : undefined;
+  const processEvidence = current ? displayDraft(current)?.evidence[region] : undefined;
   const nativeEvidence = current?.regions[region];
   const binding = processEvidence?.binding || nativeEvidence?.binding;
   const selectedBox = binding?.box || processEvidence?.box || nativeEvidence?.box;
@@ -1615,7 +1628,7 @@ function selectRegion(region, scroll = true) {
     ui.caption.textContent = "Выберите запись в карточке, чтобы увидеть её на листе.";
     return;
   }
-  paintSelection(selectedBox);
+  paintSelection(selectedBox, Boolean(processEvidence?.lines));
   if (binding) paintBinding(binding.path);
   if (binding && processEvidence?.box) {
     const [x, y, right, bottom] = processEvidence.box;
@@ -1648,7 +1661,7 @@ function selectRegion(region, scroll = true) {
   }
 }
 
-function paintSelection(box) {
+function paintSelection(box, requirement = false) {
   const [width, height] = current.size;
   const [left, top, right, bottom] = box;
   const percent = (value, total) => `${100 * value / total}%`;
@@ -1658,6 +1671,7 @@ function paintSelection(box) {
   });
   ui.selection.replaceChildren();
   ui.selection.classList.remove("selection-vector");
+  ui.selection.classList.toggle("selection-requirement", requirement);
   ui.selection.hidden = false;
 }
 
@@ -1990,7 +2004,7 @@ function clearWorkspace() {
 }
 
 function renderWorkspace() {
-  const { draft } = activeProcess(current);
+  const draft = displayDraft(current);
   const old = ui.workspace.querySelector(".route-dock");
   const offset = old?.querySelector(".operation-scroll").scrollTop || 0;
   const folded = old?.classList.contains("folded");
@@ -2095,14 +2109,17 @@ function showRelations(ref) {
 
 function locate(ref) {
   if (!current) return;
-  const item = activeProcess(current).draft?.evidence?.[ref] || current.regions[ref];
+  const item = displayDraft(current)?.evidence?.[ref] || current.regions[ref];
   selectRegion(ref, false);
   if (!item?.box) return;
   const [x, y, right, bottom] = item.box;
   const [width, height] = current.size;
   const view = ui.viewport;
-  const target = Math.min(700, width / Math.max(1, ui.sheet.offsetWidth) * zoom);
-  setZoom(Math.max(zoom, target));
+  const nativeZoom = width / Math.max(1, ui.sheet.offsetWidth) * zoom;
+  const target = Math.min(700, nativeZoom);
+  const fitting = nativeZoom * Math.min((view.clientWidth - 48) / (right - x),
+    (view.clientHeight - 48) / (bottom - y));
+  setZoom(item.lines ? Math.min(fitting, Math.max(zoom, target)) : Math.max(zoom, target));
   view.scrollTo((x + right) / 2 / width * ui.sheet.offsetWidth - view.clientWidth / 2 + 12,
     (y + bottom) / 2 / height * ui.sheet.offsetHeight - view.clientHeight / 2 + 12);
 }
@@ -2125,7 +2142,7 @@ function chooseOperation(op) {
     }
   }
   const properties = byId("properties");
-  properties.replaceChildren(inspector(run, op, ref, {
+  properties.replaceChildren(inspector({ ...run, draft: displayDraft(current) }, op, ref, {
     locate: key => {
       locate(key);
       chooseOperation(op);

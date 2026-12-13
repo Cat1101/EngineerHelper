@@ -1,3 +1,5 @@
+import { distinctRefs } from "./engineer-view.js";
+
 const formatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 5 });
 const number = value => value == null ? "—" : formatter.format(value);
 const origins = { estimate: "Оценка", calculated: "По источнику", incomplete: "Нужны данные" };
@@ -170,8 +172,9 @@ export function inspector(run, op, ref, actions) {
     const item = op.sources.find(source => source.id === id);
     if (item?.document) basis.append(element("p", [item.document, item.page && "с. " + item.page].filter(Boolean).join(" · ")));
   }
-  const links = group("Выноски · " + op.drawing_refs.length, false);
-  for (const key of op.drawing_refs) {
+  const refs = distinctRefs(op.drawing_refs, draft.evidence);
+  const links = group("Выноски · " + refs.length, false);
+  for (const key of refs) {
     const item = draft.evidence[key];
     if (item?.box) links.append(button(item.label, () => actions.locate(key)));
   }
