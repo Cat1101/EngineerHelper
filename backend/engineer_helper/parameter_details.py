@@ -1,8 +1,9 @@
 """Attach supporting references and revision-aware alternatives to time inputs."""
 
+from .metric_parameters import link_input, trace_metrics
 from .parameters import derive
 from .time_coverage import input_steps
-from .turning_norms import CITATION, SOURCE
+from .turning_norms import CITATION, SOURCE, transition_minutes
 
 ALTERNATIVES = {
     "batch_size": "Пересчитать по фактической партии из заказа",
@@ -89,6 +90,32 @@ def trace_dimensions(graph, calculation, evidence):
                 if key != "travel"
                 else list(step.get("length_source", {}).get("refs", []))
             )
+        trace_metrics(graph, prefix, step, result)
+
+
+def trace_action_counts(graph, calculation):
+    rules = {
+        "mount": "Одна установка на каждый установ",
+        "remove": "Одно снятие на каждый установ",
+        "change": "Число инструментов по условиям наладки минус один",
+        "measure": "По одному измерению на переход без нормы из карты",
+        "position": "Сумма произведений числа проходов и повторений",
+    }
+    for action in calculation["fields"].get("actions", []):
+        name = action["action"]
+        key = f"action.{name}.count"
+        graph[key].update(
+            origin="derived",
+            reason=rules.get(name, "Один раз на общую наладку партии"),
+            evidence_ids=["backend/engineer_helper/time_actions.py"],
+        )
+        if name != "position":
+            continue
+        for (i, j), step, _ in input_steps(calculation):
+            if transition_minutes(step):
+                continue
+            for field in ("passes", "count"):
+                link_input(graph, key, f"step.{i + 1}.{j + 1}.{field}")
 
 
 def trace_supplements(graph, fields, calculation):
@@ -136,6 +163,7 @@ def annotate_parameters(operation, graph, evidence):
     calculation = operation["calculation"]
     fields = calculation["fields"]
     trace_dimensions(graph, calculation, evidence)
+    trace_action_counts(graph, calculation)
     trace_supplements(graph, fields, calculation)
     batch = graph["order.batch_size"]
     edits = set(operation.get("engineer_inputs", []))
@@ -146,6 +174,8 @@ def annotate_parameters(operation, graph, evidence):
     ):
         batch.update(origin="document", evidence_ids=["docs/process-draft.md"])
     for key, item in graph.items():
+        if item["origin"] == "derived" and "." in key:
+            item["scope"], item["parameter"] = key.rsplit(".", 1)
         if key in edits and item["origin"] == "model":
             item["origin"] = "engineer"
             item["verify"] = "Проверить основание правки технолога"

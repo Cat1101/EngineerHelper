@@ -15,7 +15,10 @@ const parameters = { ...labels, batch_size: "Партия", auxiliary: "Тв", s
   load: "Загрузка", cycle: "Цикл", teeth: "Зубья", rpm_limit: "Предел оборотов",
   rpm_min: "Минимум оборотов", feed_limit: "Предел подачи", diameter_limit: "Предел диаметра",
   stroke_mm: "Ход станка", seconds: "Длительность", allowance: "Припуск на сторону",
-  depth: "Глубина за проход", travel: "Путь инструмента", supplements: "Обслуживание и отдых" };
+  depth: "Глубина за проход", travel: "Путь инструмента", supplements: "Обслуживание и отдых",
+  start_speed: "Начальная скорость", end_speed: "Конечная скорость", rpm: "Частота вращения",
+  actual_speed: "Фактическая скорость", minute_feed: "Минутная подача", loads: "Загрузки",
+  occupancy: "Занятость оборудования" };
 const origins = { drawing: "Чертёж", document: "Документ", model: "Qwen",
   engineer: "Технолог", derived: "Расчёт" };
 
@@ -26,7 +29,8 @@ export function parameterLines(op) {
     const scope = key.startsWith("step.") ? "Переход " + key.split(".").slice(1, 3).join(".") :
       key.startsWith("setup.") ? "Установ " + key.split(".")[1] :
       key.startsWith("action.") ? op.calculation.fields.actions?.find(a => a.action === key.split(".")[1])?.name : "";
-    const title = [scope, parameters[name] || name].filter(Boolean).join(" · ");
+    const pass = key.includes(".pass.") ? "Проход " + key.split(".")[4] : "";
+    const title = [scope, pass, parameters[name] || name].filter(Boolean).join(" · ");
     const value = item.status === "incomplete" ? "—" : number(item.value) + " " + item.unit;
     const reference = item.source ? [item.source.metadata.title, item.source.table,
       item.source.sheet || "с. " + item.source.page, item.source.row + "/" + item.source.column].join(" · ") : null;

@@ -206,6 +206,15 @@ class TurningTests(unittest.TestCase):
         annotate_parameters(op, graph, {})
         self.assertEqual(graph["step.1.1.allowance"]["value"], 19.5)
         self.assertEqual(graph["step.1.1.depth"]["value"], 4.875)
+        third = "step.1.1.pass.3."
+        self.assertEqual(graph[third + "rpm"]["value"], 800)
+        self.assertEqual(graph[third + "rpm"]["scope"], "step.1.1.pass.3")
+        self.assertIn(third + "minutes", graph["step.1.1.main"]["depends"])
+        self.assertIn(third + "rpm", graph[third + "minute_feed"]["depends"])
+        self.assertIn("step.1.1.depth", graph[third + "before"]["depends"])
+        self.assertAlmostEqual(
+            graph[third + "minutes"]["value"], 82 / (800 * 0.21)
+        )
         self.assertEqual(
             graph["operation.service_rest_percent"]["origin"], "document"
         )
