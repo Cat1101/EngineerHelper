@@ -89,13 +89,13 @@ def register(server, account, store, docs, catalog, origin):
 
         def issue(source, decision, question, region=None):
             findings.append(
-                dict(
-                    source=source,
-                    decision=decision,
-                    question=question,
-                    region=region,
-                    page=data["work"]["page"],
-                )
+                {
+                    "source": source,
+                    "decision": decision,
+                    "question": question,
+                    "region": region,
+                    "page": data["work"]["page"],
+                }
             )
 
         for row in card["dimensions"]:
@@ -292,19 +292,19 @@ def register(server, account, store, docs, catalog, origin):
                         ),
                         chosen,
                     )
-                value = dict(
-                    raw=available["raw"],
-                    region=region,
-                    source_version=version
+                value = {
+                    "raw": available["raw"],
+                    "region": region,
+                    "source_version": version
                     if proposal.strip()
                     else prev.get("source_version", version),
-                    author=actor.payload()
+                    "author": actor.payload()
                     if proposal.strip()
                     else prev.get("author", actor.payload()),
-                    proposal=proposal.strip() or prev.get("proposal", ""),
-                    machine=machine or prev.get("machine"),
-                    tool=tool or prev.get("tool"),
-                )
+                    "proposal": proposal.strip() or prev.get("proposal", ""),
+                    "machine": machine or prev.get("machine"),
+                    "tool": tool or prev.get("tool"),
+                }
                 db.execute(
                     "INSERT INTO versions VALUES(?,?,?)",
                     (work_id, version + 1, encoded(snapshot)),
@@ -379,17 +379,17 @@ def register(server, account, store, docs, catalog, origin):
                 raise ValueError(
                     "Для available/repair необходим конкретный инвентарный объект."
                 )
-            data = dict(
-                model=machine["model"],
-                shop=machine["shop"],
-                inventory_number=machine.get("inventory_number"),
-                record=machine["source"],
-                field=field,
-                before=machine.get(field),
-                after=value,
-                basis=basis,
-                source=source,
-            )
+            data = {
+                "model": machine["model"],
+                "shop": machine["shop"],
+                "inventory_number": machine.get("inventory_number"),
+                "record": machine["source"],
+                "field": field,
+                "before": machine.get(field),
+                "after": value,
+                "basis": basis,
+                "source": source,
+            }
             result = ledger.once(
                 db,
                 actor,

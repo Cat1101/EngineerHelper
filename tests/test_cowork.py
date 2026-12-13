@@ -18,9 +18,10 @@ from engineer_helper.plant_catalog import Catalog, tap_record
 @unittest.skipUnless(find_spec("mcp"), "Установите extra mcp")
 class CoworkTest(unittest.TestCase):
     def test_access_token_contract(self):
+        from unittest.mock import Mock
+
         import jwt
         from cryptography.hazmat.primitives.asymmetric import rsa
-        from unittest.mock import Mock
         from engineer_helper.mcp_server import Verifier
 
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -29,16 +30,16 @@ class CoworkTest(unittest.TestCase):
         verifier.keys.get_signing_key_from_jwt.return_value.key = (
             key.public_key()
         )
-        claims = dict(
-            iss=test_work.ISSUER,
-            aud=verifier.audience,
-            sub="engineer",
-            azp="gigacowork",
-            typ="Bearer",
-            iat=int(time.time()),
-            exp=int(time.time()) + 120,
-            engineer_helper_roles=["engineer"],
-        )
+        claims = {
+            "iss": test_work.ISSUER,
+            "aud": verifier.audience,
+            "sub": "engineer",
+            "azp": "gigacowork",
+            "typ": "Bearer",
+            "iat": int(time.time()),
+            "exp": int(time.time()) + 120,
+            "engineer_helper_roles": ["engineer"],
+        }
 
         def verify(changes):
             token = jwt.encode({**claims, **changes}, key, algorithm="RS256")
@@ -58,10 +59,10 @@ class CoworkTest(unittest.TestCase):
 
     def test_individual_connector_and_web_confirmation(self):
         import uvicorn
+        from engineer_helper.mcp_server import build
         from mcp import ClientSession
         from mcp.client.streamable_http import streamablehttp_client
         from mcp.server.auth.provider import AccessToken
-        from engineer_helper.mcp_server import build
 
         web = test_work.WorkApiTest()
         self.addCleanup(web.doCleanups)
@@ -87,18 +88,23 @@ class CoworkTest(unittest.TestCase):
                         },
                     )
 
-        machine = dict(
-            model="Training",
-            inventory_number="demo-1",
-            shop="Demo",
-            operations=["drilling"],
-            source={"document": "test.pdf", "page": 5},
-            id="m",
-        )
+        machine = {
+            "model": "Training",
+            "inventory_number": "demo-1",
+            "shop": "Demo",
+            "operations": ["drilling"],
+            "source": {"document": "test.pdf", "page": 5},
+            "id": "m",
+        }
         tap = tap_record(
             "Метчик M8 6Н, шт",
             4,
-            dict(file_id="xlsx", row=4, sheet="Sheet", date="2026-01-01"),
+            {
+                "file_id": "xlsx",
+                "row": 4,
+                "sheet": "Sheet",
+                "date": "2026-01-01",
+            },
         )
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
@@ -131,12 +137,14 @@ class CoworkTest(unittest.TestCase):
 
         @asynccontextmanager
         async def connect(actor):
-            async with streamablehttp_client(
-                url, headers={"Authorization": "Bearer " + actor.sub}
-            ) as (r, w, _):
-                async with ClientSession(r, w) as c:
-                    await c.initialize()
-                    yield c
+            async with (
+                streamablehttp_client(
+                    url, headers={"Authorization": "Bearer " + actor.sub}
+                ) as (r, w, _),
+                ClientSession(r, w) as c,
+            ):
+                await c.initialize()
+                yield c
 
         async def run():
             async with (
@@ -158,7 +166,7 @@ class CoworkTest(unittest.TestCase):
                     await call(other, "find_works", title="Корпус"), []
                 )
                 w = (await call(eng, "find_works", title="Корпус"))[0]
-                args = dict(work_id=w["id"], version=w["version"])
+                args = {"work_id": w["id"], "version": w["version"]}
                 self.assertTrue(
                     (await other.call_tool("read_callouts", args)).isError
                 )
@@ -182,14 +190,14 @@ class CoworkTest(unittest.TestCase):
                     ],
                     [],
                 )
-                write = dict(
-                    work_id=work["id"],
-                    region="d1",
-                    revision=1,
-                    request_id="req",
-                    asset=asset,
-                    proposal="Проверить глубину.",
-                )
+                write = {
+                    "work_id": work["id"],
+                    "region": "d1",
+                    "revision": 1,
+                    "request_id": "req",
+                    "asset": asset,
+                    "proposal": "Проверить глубину.",
+                }
                 saved = await call(eng, "save_operation", **write)
                 self.assertEqual(
                     await call(eng, "save_operation", **write), saved
@@ -201,15 +209,15 @@ class CoworkTest(unittest.TestCase):
                         )
                     ).isError
                 )
-                change = dict(
-                    asset=asset,
-                    revision=0,
-                    field="availability",
-                    value="repair",
-                    source="Demo ticket",
-                    basis="Учебный ремонт",
-                    request_id="repair",
-                )
+                change = {
+                    "asset": asset,
+                    "revision": 0,
+                    "field": "availability",
+                    "value": "repair",
+                    "source": "Demo ticket",
+                    "basis": "Учебный ремонт",
+                    "request_id": "repair",
+                }
                 self.assertTrue(
                     (await eng.call_tool("prepare_change", change)).isError
                 )
@@ -288,6 +296,9 @@ class CoworkTest(unittest.TestCase):
 
                 store = web.server.works
                 snapshot = store.get(web.engineer, w["id"])["snapshot"]
+                manual = snapshot["card"]["dimensions"][0].copy()
+                manual["region"] = ""
+                snapshot["card"]["dimensions"].append(manual)
                 snapshot["review_state"]["note"] = "Проверены источники."
                 response = web.change(
                     web.engineer, w, "save", snapshot=snapshot, revision=2

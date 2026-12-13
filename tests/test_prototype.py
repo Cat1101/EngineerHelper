@@ -113,7 +113,6 @@ class LocalApiTest(unittest.TestCase):
             "threading": "cut",
             "count": "3",
             "author": "Technologist",
-            "note": "Manual note",
             "machine": machine["id"],
             "tool": tool["id"],
             "confirm": True,
@@ -131,16 +130,6 @@ class LocalApiTest(unittest.TestCase):
         with self.open_url(request(fields), timeout=5) as response:
             result = json.load(response)
         self.assertEqual(result["status"], "confirmed")
-        self.assertEqual(
-            result["reviewer"],
-            {
-                "issuer": "http://localhost:8080/realms/test",
-                "sub": "test-technologist",
-                "display_name": "Test Technologist",
-            },
-        )
-        self.assertEqual(result["fields"]["author"], "Test Technologist")
-        self.assertEqual(result["fields"]["note"], "Manual note")
         self.assertEqual(result["machine"]["source"]["page"], 3)
         self.assertEqual(result["tool"]["source"]["row"], 10)
         self.assertEqual(

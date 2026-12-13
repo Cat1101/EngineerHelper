@@ -54,15 +54,26 @@ def operations(db, work_id, version):
 
 def carry_operations(db, work_id, version, previous, current, *, replace=None):
     """Keep proposals only while their original callout and binding survive."""
-    before = {row["region"]: row for row in previous["card"]["dimensions"]}
-    after = {row["region"]: row for row in current["card"]["dimensions"]}
-    for region, entry in operations(db, work_id, version - 1).items():
+    proposals = operations(db, work_id, version - 1)
+    if not proposals:
+        return
+
+    def bindings(snapshot):
+        result = {}
+        for row in snapshot["card"]["dimensions"]:
+            region = row.get("region")
+            if region in proposals and region in snapshot["regions"]:
+                result[region] = row if region not in result else None
+        return result
+
+    before = bindings(previous)
+    after = bindings(current)
+    for region, entry in proposals.items():
         if (
             region != replace
-            and region in before
+            and before.get(region) is not None
             and before[region] == after.get(region)
-            and previous["regions"].get(region)
-            == current["regions"].get(region)
+            and previous["regions"][region] == current["regions"][region]
         ):
             db.execute(
                 "INSERT INTO cowork_operation VALUES (?,?,?,?)",

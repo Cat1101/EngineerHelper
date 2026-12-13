@@ -11,11 +11,15 @@
 Get-Command pdftoppm
 ```
 
-До первого импорта realm задайте новый случайный `MCP_CLIENT_SECRET` в рабочем .env. Для существующего realm создайте конфиденциальный клиент `gigacowork` по записи в `keycloak/engineer-helper-realm.json` или настройте его вручную. Включите Standard Flow и PKCE S256, в Credentials задайте собственный секрет. Для локальной проверки разрешите точный callback `http://127.0.0.1:8767/callback`. В dedicated scope настройте User Realm Role mapper с именем claim `engineer_helper_roles`, типом String, Multivalued и Add to access token. В Audience mapper укажите Included Custom Audience `http://127.0.0.1:8766/mcp` и Add to access token. Роли и тестовых пользователей создайте по основному README. Повторный запуск Compose не обновляет уже импортированный realm.
+Запустите Keycloak и настройте роли по [основной инструкции](../README.md).
 
 ```powershell
 docker compose up -d
 ```
+
+Для коннектора добавьте клиент в существующий realm `engineer-helper` через **Clients → Import client**. Используйте [client.example.json](../integrations/gigacowork/client.example.json). Если клиент `gigacowork` уже есть, сверьте его параметры с примером. Оставьте клиент веб-приложения без изменений. В разделе Credentials получите секрет клиента коннектора для ввода при проверке. Храните его вне репозитория.
+
+Для локальной проверки в примере заданы Standard Flow, PKCE S256, callback `http://127.0.0.1:8767/callback`, роли `engineer_helper_roles` и аудитория `http://127.0.0.1:8766/mcp` в access token.
 
 Из локального комплекта скопируйте только каталог `.local/plant-case` в одноимённый каталог проекта. В двух окнах PowerShell из корня задайте одинаковые пути. PDF для поиска должен иметь то же имя, что в machines.json.
 
@@ -41,7 +45,7 @@ $sources = @("--plant-pdf", "$case/source/Оборудование предпр�
 
 ## Подключение на стенде
 
-1. Администратор согласует передачу возвращаемых фрагментов, маршрут и TLS. MCP слушает loopback. HTTPS reverse proxy должен направлять `/mcp` и `/.well-known/oauth-protected-resource/mcp` на порт 8766 с исходным Host и Authorization. Пример конфигурации для Caddy — [Caddyfile.example](../integrations/gigacowork/Caddyfile.example). Укажите внешние URL через `--resource https://<mcp-host>/mcp --issuer https://<keycloak-host>/realms/engineer-helper --app-origin https://<web-host>`. Веб-приложение и коннектор должны использовать одинаковый issuer и хранилище работ. Настройте внешний адрес веб-приложения по README. Выставьте внешнюю аудиторию в Keycloak и `MCP_RESOURCE_URL`.
+1. Администратор согласует передачу возвращаемых фрагментов, маршрут и TLS. MCP слушает loopback. HTTPS reverse proxy должен направлять `/mcp` и `/.well-known/oauth-protected-resource/mcp` на порт 8766 с исходным Host и Authorization. Пример конфигурации для Caddy — [Caddyfile.example](../integrations/gigacowork/Caddyfile.example). Укажите внешние URL через `--resource https://<mcp-host>/mcp --issuer https://<keycloak-host>/realms/engineer-helper --app-origin https://<web-host>`. Веб-приложение и коннектор должны использовать одинаковый issuer и хранилище работ. Настройте внешний адрес веб-приложения по README. В настройках Audience mapper клиента `gigacowork` задайте Included Custom Audience, совпадающий с `--resource`.
 2. В администрировании GigaCowork добавьте коннектор **EngineerHelper**. Для описания используйте «Работы технолога, выноски чертежей, подбор станков и инструмента, предложения операций и изменения оборудования». Укажите внешний HTTPS URL с путём `/mcp`. Подтвердите у администратора поддержку Streamable HTTP, доступность issuer и точный callback этого стенда. Зарегистрируйте его в Keycloak.
 3. Выберите индивидуальный OAuth 2.0 Authorization Code, PKCE S256, client ID `gigacowork`, его секрет и scope `openid`. Для адресов авторизации, токена и отзыва добавьте к issuer соответственно `/protocol/openid-connect/auth`, `/protocol/openid-connect/token`, `/protocol/openid-connect/revoke`. Администратор подключает коннектор, каждый инженер отдельно входит через раздел коннекторов. Общая авторизация администратора даёт всем один аккаунт и несовместима с разграничением работ.
 4. В **Каталоги → Навыки → Создать навык → Загрузить файл навыка** импортируйте пять файлов из [integrations/gigacowork](../integrations/gigacowork), каждый отдельным навыком. Добавьте их в пространство команды. При ручном вводе перенесите поля name, description, topic и тело Markdown. В новом чате выберите EngineerHelper и проверьте сценарий каждым аккаунтом. [Навыки](https://cowork.ru/docs/GigaCowork/26.11.3/skills.html) · [Коннекторы](https://cowork.ru/ai-platform/docs/GigaCowork/26.8.4/admin_connectors.html)

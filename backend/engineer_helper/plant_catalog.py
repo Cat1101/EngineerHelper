@@ -160,7 +160,7 @@ def read_machines(path):
         key = (shop.strip().casefold(), name.strip().casefold())
         inventory_number = row.get("inventory_number", "")
         if not isinstance(inventory_number, str):
-            raise ValueError("Инвентарный номер должен быть строкой.")
+            raise TypeError("Инвентарный номер должен быть строкой.")
         inventory_number = inventory_number.strip()
         if inventory_number:
             if inventory_number.casefold() in inventory_numbers:

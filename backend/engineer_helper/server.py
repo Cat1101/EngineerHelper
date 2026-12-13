@@ -1351,8 +1351,10 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 result = create_draft(
                     dimension,
                     self.server.catalog,
-                    payload["fields"],
-                    reviewer=self.session.account.payload(),
+                    {
+                        **payload["fields"],
+                        "author": self.session.account.display_name[:120],
+                    },
                 )
             else:
                 result = operation_resources(dimension, self.server.catalog)

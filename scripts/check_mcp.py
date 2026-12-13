@@ -9,9 +9,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlsplit
 
 from authlib.integrations.requests_client import OAuth2Session
+from engineer_helper.auth import checked_url
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
-from engineer_helper.auth import checked_url
 
 
 def login(issuer):
@@ -60,19 +60,19 @@ def login(issuer):
 
 
 async def check(url, token):
-    async with streamablehttp_client(
-        url, headers={"Authorization": "Bearer " + token}
-    ) as (read, write, _):
-        async with ClientSession(read, write) as client:
-            await client.initialize()
-            print([tool.name for tool in (await client.list_tools()).tools])
-            result = await client.call_tool(
-                "search_document", {"query": "2Н135"}
-            )
-            if result.isError or not result.content:
-                raise RuntimeError("Поиск не вернул фрагменты.")
-            for item in result.content:
-                print(item.text)
+    async with (
+        streamablehttp_client(
+            url, headers={"Authorization": "Bearer " + token}
+        ) as (read, write, _),
+        ClientSession(read, write) as client,
+    ):
+        await client.initialize()
+        print([tool.name for tool in (await client.list_tools()).tools])
+        result = await client.call_tool("search_document", {"query": "2Н135"})
+        if result.isError or not result.content:
+            raise RuntimeError("Поиск не вернул фрагменты.")
+        for item in result.content:
+            print(item.text)
 
 
 if __name__ == "__main__":
