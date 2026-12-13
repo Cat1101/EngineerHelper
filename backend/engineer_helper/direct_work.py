@@ -72,6 +72,20 @@ def action_step(raw, task):
         ]
         if groups and zones < max(groups):
             raise ValueError("В группе пропущены зоны")
+    if task["kind"] == "blank" and (
+        count == task.get("batch_size") or repeats == task.get("batch_size")
+    ):
+        raise ValueError(
+            "Укажите зоны на одной заготовке, не количество деталей партии"
+        )
+    if task["kind"] == "deburring" and re.search(
+        r"заварк\w*|устранени\w* дефект",
+        name,
+        re.IGNORECASE,
+    ):
+        raise ValueError(
+            "Условное исправление дефекта нельзя начислять каждой детали"
+        )
     if not name or re.search(
         r"вся деталь|все переходы|всех размеров|комплекс работ",
         name,
@@ -145,7 +159,7 @@ def process_actions(task, row):
         or not check_text(row.get("method"), 250)
     ):
         issues.append("Уточнить способ получения и границы работ предприятия")
-    if not check_text(row.get("conditions"), 600):
+    if not check_text(row.get("conditions"), 1200):
         issues.append("Не описаны условия выполнения")
     return accepted, issues
 
@@ -178,7 +192,7 @@ def apply_actions(operation, task, proposal):
         "batch_size": 10,
         "batch_assumption": True,
         "batch_reference": "Допущение для сравнения · N = 10, заменить размером заказа",
-        "conditions": check_text(proposal.get("conditions"), 600),
+        "conditions": check_text(proposal.get("conditions"), 1200),
         "piece_reference": "",
         "setups": [{"setup_reference": "", "transitions": steps}],
     }
@@ -200,6 +214,61 @@ def direct_groups(tasks):
         yield group
 
 
+def direct_reply(answer, tasks):
+    if not isinstance(answer, dict):
+        return {}
+    if set(answer) == {"operations"} and isinstance(
+        answer["operations"], dict
+    ):
+        answer = answer["operations"]
+    if (
+        len(tasks) == 1
+        and ("actions" in answer or "corrections" in answer)
+        and not set(answer).intersection(tasks)
+    ):
+        return {next(iter(tasks)): answer}
+    return answer
+
+
+def locked_actions(operation):
+    previous = operation["direct_proposal"].get("actions")
+    if not isinstance(previous, list) or len(previous) > 40:
+        return []
+    rejected = {
+        int(match[1])
+        for issue in operation["direct_issues"]
+        if (match := re.match(r"Приём (\d+) ·", issue))
+    }
+    return [i for i in range(1, len(previous) + 1) if i not in rejected]
+
+
+def combine_actions(request, answer):
+    if (
+        isinstance(answer, dict)
+        and isinstance(answer.get("actions"), list)
+        and request["locked"]
+        and not any(
+            row in request["previous"]["actions"] for row in answer["actions"]
+        )
+        and len(answer["actions"]) < len(request["previous"]["actions"])
+        and "corrections" not in answer
+    ):
+        answer = dict(answer)
+        answer["corrections"] = answer.pop("actions")
+    if not isinstance(answer, dict) or "corrections" not in answer:
+        return answer
+    edits = answer["corrections"]
+    if not isinstance(edits, list) or not set(answer).issubset(
+        {"corrections", "conditions", "complete", "method", "boundary"}
+    ):
+        return None
+    previous = request["previous"]
+    saved = [previous["actions"][i - 1] for i in request["locked"]]
+    proposed = {**previous, **answer}
+    proposed["actions"] = saved + edits
+    return proposed
+
+
 def repair_direct(ask, task, operations):
     pending = {}
     for number, request in task["operations"].items():
@@ -212,6 +281,7 @@ def repair_direct(ask, task, operations):
             pending[number] = {
                 **request,
                 "previous": operation["direct_proposal"],
+                "locked": locked_actions(operation),
                 "issues": operation["direct_issues"],
             }
     if not pending:
@@ -220,13 +290,22 @@ def repair_direct(ask, task, operations):
         reply = ask({**task, "operations": pending, "repair": True})
     except MODEL_ERRORS:
         return
+    reply = direct_reply(reply, pending)
     for number, request in pending.items():
         operation = operations[number]
         answer = reply.get(number) if isinstance(reply, dict) else None
         trial = deepcopy(operation)
         trial["setups"] = trial.get("original_setups", trial["setups"])
-        apply_actions(trial, request, answer)
+        apply_actions(trial, request, combine_actions(request, answer))
         accepted = not trial["direct_issues"]
+        if accepted and operation.get("calculation"):
+            previous = operation["calculation"]["fields"]["setups"][0][
+                "transitions"
+            ]
+            revised = trial["calculation"]["fields"]["setups"][0][
+                "transitions"
+            ]
+            accepted = all(step in revised for step in previous)
         operation["direct_review"] = {
             "previous": request["previous"],
             "issues": request["issues"],
@@ -239,7 +318,7 @@ def repair_direct(ask, task, operations):
 
 def estimate_direct(ask, operations, stock, evidence, surfaces):
     tasks = {
-        number: action_task(op, evidence, surfaces)
+        number: {**action_task(op, evidence, surfaces), "batch_size": 10}
         for number, op in operations.items()
         if op["kind"] in DIRECT and op.get("action") and op.get("setups")
     }
@@ -255,6 +334,7 @@ def estimate_direct(ask, operations, stock, evidence, surfaces):
             answer = ask(task)
         except MODEL_ERRORS:
             answer = {}
+        answer = direct_reply(answer, group)
         for number, request in group.items():
             proposal = answer.get(number) if isinstance(answer, dict) else None
             apply_actions(operations[number], request, proposal)

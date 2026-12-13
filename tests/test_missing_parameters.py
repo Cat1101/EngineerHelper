@@ -106,6 +106,21 @@ class ParameterReviewTests(unittest.TestCase):
         self.assertEqual(len(event["accepted"]), 10)
         self.assertIn("speed", event["rejected"]["step.1.1"])
 
+    def test_flat_parameter_addresses_still_validate_units(self):
+        def ask(task):
+            return {
+                "tool": "check_parameters",
+                "values": {
+                    "step.1.1.approach": input_value(2),
+                    "step.1.1.overrun": {**input_value(3), "unit": "мин"},
+                },
+            }
+
+        self.run_fill(ask)
+        event = self.op["parameter_review"][0]
+        self.assertEqual(event["accepted"], ["step.1.1.approach"])
+        self.assertIn("overrun", event["rejected"]["step.1.1"])
+
     def test_inspect_then_compute(self):
         def ask(task):
             names = list(task["targets"])

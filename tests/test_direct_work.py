@@ -63,12 +63,43 @@ class WorkTests(unittest.TestCase):
             if task.get("repair"):
                 self.assertIn("issues", task["operations"]["300"])
                 proposal["conditions"] = "Пооперационный контроль"
-            return {"300": proposal}
+                return proposal
+            return {"operations": {"300": proposal}}
 
         estimate_direct(ask, {"300": self.op}, {}, self.evidence, [])
         self.assertTrue(self.op["direct_review"]["accepted"])
         self.assertEqual(self.op["direct_issues"], [])
         self.assertEqual(len(self.op["setups"][0]["transitions"]), 2)
+
+    def test_only_broken_actions_need_to_be_returned(self):
+        def ask(task):
+            if task.get("repair"):
+                self.assertEqual(task["operations"]["300"]["locked"], [2])
+                return {
+                    "300": {"corrections": [self.actions[0]], "complete": True}
+                }
+            return {
+                "300": {
+                    "conditions": "Контроль",
+                    "complete": True,
+                    "actions": [
+                        action("Проверить отверстия", "a", 1),
+                        self.actions[1],
+                    ],
+                }
+            }
+
+        estimate_direct(ask, {"300": self.op}, {}, self.evidence, [])
+        self.assertTrue(self.op["direct_review"]["accepted"])
+        self.assertEqual(self.op["calculation"]["summary"][0]["value"], 1.25)
+
+    def test_cutting_a_blank_cannot_bill_the_whole_batch_to_each_part(self):
+        self.op["kind"] = "blank"
+        self.actions[0].update(zones=1, repeats=10, count=10)
+        self.check_route()
+        self.assertIn(
+            "количество деталей партии", str(self.op["direct_issues"])
+        )
 
     def test_group_and_separate_measurement(self):
         graph = self.check_route()

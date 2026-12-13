@@ -95,6 +95,8 @@ def supplement_allowed(operation):
         for record in group:
             if record["call"].get("parameter") != "service_rest_percent":
                 continue
+            if record["call"].get("tool") == "search_handbook":
+                continue
             result = record["result"]
             if (
                 result.get("matches")
@@ -301,7 +303,16 @@ def apply_answer(operation, targets, reply, stock):
         return {}, {"reply": "Нет объекта values"}
     fields = deepcopy(operation["calculation"]["fields"])
     rejected = {}
+    addressed = {}
     for scope, changes in values.items():
+        parent, _, name = scope.rpartition(".")
+        if parent in targets and name in targets[parent]["missing"]:
+            if parent in values:
+                return {}, {"reply": "Дублирование адреса параметра"}
+            addressed.setdefault(parent, {})[name] = changes
+        else:
+            addressed[scope] = changes
+    for scope, changes in addressed.items():
         if scope not in targets or not isinstance(changes, dict):
             rejected[scope] = "Адрес не запрошен или нет объекта"
             continue

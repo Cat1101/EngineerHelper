@@ -733,6 +733,9 @@ def normalize_plan(answer, evidence):
 
 def stage_instructions(stage):
     instructions = process_skill()
+    instructions, _, repair = instructions.partition("## Этап repair_direct")
+    if stage == "repair_direct":
+        return instructions.partition("## Границы исполнения")[0] + repair
     instructions, _, direct = instructions.partition("## Этап direct_work")
     if stage == "direct_work":
         return (
@@ -789,6 +792,8 @@ def stage_instructions(stage):
 
 
 def model_json(client, task, *, images=(), max_tokens):
+    if task.get("stage") == "direct_work" and task.get("repair"):
+        task = {**task, "stage": "repair_direct"}
     content = json.dumps(task, ensure_ascii=False)
     if images:
         content = [{"type": "text", "text": content}, *images]
