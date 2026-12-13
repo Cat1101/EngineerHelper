@@ -6,6 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from time import perf_counter
 
+from .handbook_reader import handbook_results, keep_readings, requested_topics
 from .knowledge_search import search_knowledge
 from .knowledge_store import KnowledgeStore, canonical
 from .knowledge_tables import choose_cell, lookup_table
@@ -19,7 +20,6 @@ from .transition_library import (
     TOPICS,
     choose_transition,
     reference_context,
-    search_handbook,
     transition_context,
     transition_targets,
 )
@@ -31,6 +31,7 @@ TARGETS = {
 }
 TOOLS = (
     "search_handbook",
+    "read_handbook",
     "search_knowledge",
     "lookup_table",
     "search_equipment",
@@ -60,6 +61,15 @@ class SearchLimits:
 
 
 def command_signature(command):
+    if command.get("tool") in {"search_handbook", "read_handbook"}:
+        return canonical(
+            {
+                "tool": command["tool"],
+                "topics": requested_topics(command),
+                "query": command.get("query"),
+                "id": command.get("id"),
+            }
+        )
     keys = ("tool", "parameter", "kind", "query", "id", "evidence_id")
     if command.get("tool") == "lookup_table":
         keys = ("tool", "parameter", "kind")
@@ -106,6 +116,17 @@ def review_images(store, results, reply):
         reading = check_text(answer.get("reading"), 600)
         if not reading or answer.get("headers_match") is not True:
             reason = "Не подтверждены значение и заголовки"
+        elif (
+            item["metadata"]["kind"] == "handbook"
+            and item.get("type") != "cell"
+        ):
+            line = " ".join(reading.split()).casefold()
+            page = " ".join(str(expected).split()).casefold()
+            reason = (
+                "Строка найдена на странице, требуется проверка технолога"
+                if len(line) >= 8 and line in page
+                else "Не удалось сверить строку со страницей"
+            )
         elif reading.strip() != str(expected).strip():
             reason = "Расхождение с оригиналом"
         else:
@@ -113,7 +134,7 @@ def review_images(store, results, reply):
         yield {
             "id": key,
             "reading": reading,
-            "expected": expected,
+            "expected": expected if len(str(expected)) <= 600 else None,
             "message": f"OCR · {item['key']} · {reason}",
         }
 
@@ -299,31 +320,35 @@ class RouteSearch:
         tool = command["tool"]
         if tool not in TOOLS:
             raise ValueError("Инструмент недоступен")
-        if tool == "open_source_region":
+        if tool in {"open_source_region", "read_handbook"}:
             if log["visuals"] >= self.limits.visuals:
                 raise ValueError("Лимит визуальных сверок")
-            key = command["id"]
-            if key not in log["sent"]:
-                raise ValueError("Ссылка вне отправленной выдачи")
-            region = open_source_region(self.store, key, offered=offered)
-            log["visuals"] += 1
-            start = len(images) + 1
-            for view in region.pop("images"):
-                images.append(
-                    {"type": "image_url", "image_url": {"url": view["image"]}}
+            if tool == "read_handbook" and not command.get("id"):
+                result = handbook_results(
+                    self.store, context["process"], command, pages_only=True
                 )
-            region["image_numbers"] = list(range(start, len(images) + 1))
+                if not result["matches"]:
+                    return result
+                key = result["matches"][0]["id"]
+                offered.add(key)
+            else:
+                key = command["id"]
+                if key not in log["sent"]:
+                    raise ValueError("Ссылка вне отправленной выдачи")
+                if (
+                    tool == "read_handbook"
+                    and self.store.fragment(key)["metadata"]["kind"]
+                    != "handbook"
+                ):
+                    raise ValueError("Нужна страница справочника")
+            region = open_source_region(self.store, key, offered=offered)
+            self.append_region(region, images, log)
             return region
         target = command.get("parameter")
         if target is not None and not isinstance(target, str):
             raise TypeError("Требуется имя параметра")
         if tool == "search_handbook":
-            result = search_handbook(
-                self.store,
-                target,
-                context["process"],
-                check_text(command.get("query"), 400),
-            )
+            result = handbook_results(self.store, context["process"], command)
             offered.update(item["id"] for item in result["matches"])
             return result
         transitions = transition_targets(fields)
@@ -382,6 +407,56 @@ class RouteSearch:
             for hit in result[group]:
                 offered.add(hit["id"])
         return result
+
+    def include_page(self, events, images, offered, log):
+        """Deliver a requested handbook match before the final answer is due."""
+        if log["visuals"] >= self.limits.visuals:
+            return
+        opened = {event["result"].get("id") for event in events}
+        for event in events:
+            if event["call"].get("tool") != "search_handbook":
+                continue
+            for hit in event["result"].get("matches", []):
+                key = hit["id"]
+                if (
+                    key in opened
+                    or key not in offered
+                    or not hit.get("review_required")
+                ):
+                    continue
+                try:
+                    item = self.store.fragment(key)
+                    if item["metadata"]["kind"] != "handbook":
+                        continue
+                    region = open_source_region(
+                        self.store, key, offered=offered
+                    )
+                except (PermissionError, ValueError, sqlite3.Error, OSError):
+                    continue
+                if not region["images"]:
+                    continue
+                self.append_region(region, images, log)
+                events.append(
+                    {
+                        "call": {
+                            "tool": "read_handbook",
+                            "id": key,
+                            "prefetch": True,
+                        },
+                        "result": region,
+                    }
+                )
+                return
+
+    @staticmethod
+    def append_region(region, images, log):
+        log["visuals"] += 1
+        start = len(images) + 1
+        for view in region.pop("images"):
+            images.append(
+                {"type": "image_url", "image_url": {"url": view["image"]}}
+            )
+        region["image_numbers"] = list(range(start, len(images) + 1))
 
     def initial_tables(self, fields, context, offered, log):
         """Find eligible rows locally before the first choice by the model."""
@@ -501,7 +576,7 @@ class RouteSearch:
             results = self.initial_tables(fields, context, offered, log)
             log["initial_tables"] = results
             seen.update(command_signature(event["call"]) for event in results)
-        for _ in range(self.limits.rounds):
+        for index in range(self.limits.rounds):
             if self.exhausted():
                 log["stop"] = "Бюджет поиска исчерпан или расход неизвестен"
                 break
@@ -511,6 +586,10 @@ class RouteSearch:
             task = {
                 "stage": "knowledge",
                 "operation": operation["number"],
+                "action": operation.get("action"),
+                "rounds_left": self.limits.rounds - index - 1,
+                "visuals_left": self.limits.visuals - log["visuals"],
+                "reading_pages": bool(images),
                 "conditions": context,
                 "questions": initial,
                 "parameters": [
@@ -533,6 +612,7 @@ class RouteSearch:
                 log["visual_checks"].extend(
                     review_images(self.store, results, reply)
                 )
+                keep_readings(self.store, reply, log, results)
             except MODEL_ERRORS:
                 self.unpriced = True
                 log["stop"] = "Ошибка API, сохранены локальные основания"
@@ -544,6 +624,12 @@ class RouteSearch:
                 commands = []
             for command in commands[:5]:
                 if not isinstance(command, dict):
+                    continue
+                if not task["rounds_left"] and command.get("tool") in (
+                    "read_handbook",
+                    "open_source_region",
+                ):
+                    log.setdefault("deferred_views", []).append(command)
                     continue
                 if (
                     command.get("tool") == "check_candidate"
@@ -576,6 +662,12 @@ class RouteSearch:
                 ) as exc:
                     output = {"error": str(exc)}
                 results.append({"call": command, "result": output})
+            if (
+                task["rounds_left"] == 1
+                and self.limits.prefetch
+                and not self.exhausted()
+            ):
+                self.include_page(results, images, offered, log)
             log["events"].append(results)
             if not missing_targets(fields) and not transition_targets(fields):
                 log["stop"] = "Все доступные параметры найдены"

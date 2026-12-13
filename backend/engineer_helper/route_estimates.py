@@ -912,6 +912,9 @@ def action_inputs(operation):
         return None
     request = {
         "actions": required,
+        "readings": list(
+            operation.get("retrieval", {}).get("readings", {}).values()
+        ),
         "conditions": fields["conditions"],
         "covered": list(fields["time_basis"]["references"]),
         "operation": operation.get("action"),

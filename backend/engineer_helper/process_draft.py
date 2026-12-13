@@ -130,6 +130,13 @@ def process_skill():
     return path.read_text(encoding="utf-8")
 
 
+@lru_cache(maxsize=2)
+def handbook_skill(reading):
+    directory = Path(__file__).parent / "skills/process-draft"
+    filename = "handbook-reading.md" if reading else "handbook-search.md"
+    return (directory / filename).read_text(encoding="utf-8")
+
+
 def sheet_text(
     path, page, variant=None, *, suppressed=(), size=None, evidence=None
 ):
@@ -817,7 +824,13 @@ def stage_instructions(stage):
         return header + "## Этап diameter_review" + diameters
     actions, _, knowledge = actions.partition("## Этап knowledge")
     if stage == "knowledge":
-        return header + "## Этап knowledge" + knowledge
+        return (
+            header
+            + "## Этап knowledge"
+            + knowledge
+            + "\n"
+            + handbook_skill(False)
+        )
     if stage == "actions":
         return header + "## Этап actions" + actions
     section = explanation if stage == "explain" else inputs
@@ -834,6 +847,8 @@ def model_json(client, task, *, images=(), max_tokens):
     if effort is None and client.model == "qwen/qwen4-35b-a3b":
         effort = "none"
     instructions = stage_instructions(task.get("stage"))
+    if task.get("stage") == "knowledge" and task.get("reading_pages"):
+        instructions += "\n" + handbook_skill(True)
 
     def request(system, limit):
         return client.complete(
@@ -1376,7 +1391,16 @@ def build_process_draft(
         {
             "status": "draft",
             "parameter_version": 2,
-            "versions": calculation_versions(process_skill(), norms),
+            "versions": calculation_versions(
+                "\n".join(
+                    [
+                        process_skill(),
+                        handbook_skill(False),
+                        handbook_skill(True),
+                    ]
+                ),
+                norms,
+            ),
             "axial_profile": inputs.get("axial_profile", {}),
             "preliminary": preliminary,
             "route_review": revision,

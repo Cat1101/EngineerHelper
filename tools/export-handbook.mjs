@@ -34,11 +34,8 @@ const document = new DjVuDocument(original.buffer.slice(
 mkdirSync(destination, {recursive: true});
 const pages = [];
 for (let index = 1; index <= document.getPagesQuantity(); index++) {
-  if (index < 59 || (index > 105 && index < 112) ||
-      (index > 113 && index < 154) || index > 221) continue;
   const page = await document.getPage(index);
-  const text = page.getText();
-  if (!text.trim()) continue;
+  const text = page.getText() || "";
   const image = page.getImageData();
   const data = PNG.sync.write(image);
   writeFileSync(resolve(destination, index + ".png"), data);
@@ -48,4 +45,4 @@ for (let index = 1; index <= document.getPagesQuantity(); index++) {
   });
 }
 writeFileSync(resolve(destination, "pages.json"), JSON.stringify({sha256, pages}));
-console.log("Страниц с текстом и растром", pages.length);
+console.log("Всего страниц", pages.length, "с текстом", pages.filter(page => page.text.trim()).length);

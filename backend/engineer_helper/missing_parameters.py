@@ -213,6 +213,9 @@ def fill_task(operation, stock, targets):
         "limits": fields.get("limits", {}),
         "covered": fields.get("time_basis", {}).get("references", []),
         "handbook": operation.get("reference_context", {}),
+        "readings": list(
+            operation.get("retrieval", {}).get("readings", {}).values()
+        ),
         "targets": targets,
         "purpose": {name: PURPOSE[name] for name in sorted(names)},
     }

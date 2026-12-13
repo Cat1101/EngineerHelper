@@ -128,6 +128,11 @@ export function engineerView(draft, openDrawing) {
           item.scope === "batch" ? "На партию" : "На деталь", item.verify]));
     }
     const proof = fold(parent, "Источники, допущения и формулы");
+    for (const note of Object.values(op.retrieval?.readings || {})) {
+      add(proof, "h4", note.document + " · " + note.edition + " · с. " + note.page);
+      add(proof, "p", "Интерпретация Qwen · " + note.method);
+      add(proof, "p", "Требуется сверка · " + note.verify);
+    }
     for (const line of [fields.conditions, fields.time_basis?.document, ...(fields.time_basis?.references || [])]) {
       if (line) add(proof, "p", line);
     }

@@ -45,7 +45,8 @@ def handbook_pages(folder, data):
     for item in archive["pages"]:
         page = item["page"]
         label = next(
-            title for low, high, title in TOPICS if low <= page <= high
+            (title for low, high, title in TOPICS if low <= page <= high),
+            "Технология машиностроения",
         )
         image = (folder / f"{page}.png").read_bytes()
         if digest(image) != item["digest"]:
@@ -55,7 +56,9 @@ def handbook_pages(folder, data):
             "page": page,
             "region": [0, 0, item["width"], item["height"]],
             "page_png": base64.b64encode(image).decode(),
-            "text": label + " · " + " ".join(item["text"].split()),
+            "text": label
+            + " · "
+            + (" ".join(item["text"].split()) or "Сверить по изображению"),
         }
 
 

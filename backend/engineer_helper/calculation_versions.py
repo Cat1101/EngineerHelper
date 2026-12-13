@@ -11,6 +11,7 @@ FORMULA_MODULES = (
     "diameter_review",
     "direct_work",
     "finishing_allowance",
+    "handbook_reader",
     "machining_time",
     "metric_parameters",
     "missing_parameters",
