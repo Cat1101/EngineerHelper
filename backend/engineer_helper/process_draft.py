@@ -138,6 +138,12 @@ def handbook_skill(reading):
 
 
 @lru_cache(maxsize=1)
+def requirement_skill():
+    path = Path(__file__).parent / "skills/requirement-review/SKILL.md"
+    return path.read_text(encoding="utf-8")
+
+
+@lru_cache(maxsize=1)
 def tapping_skill():
     path = Path(__file__).parent / "skills/process-draft/tapping.md"
     return path.read_text(encoding="utf-8")
@@ -177,10 +183,13 @@ def sheet_text(
         labels = sorted(
             page_labels(sheet), key=lambda item: (item.box[1], item.box[0])
         )
-        if evidence is not None:
-            scale = size[0] / sheet.width, size[1] / sheet.height
-            add_surface_evidence(evidence, labels, scale)
-    compact = "\n".join(item.text for item in labels)
+        scale = (
+            (size[0] / sheet.width, size[1] / sheet.height) if size else (1, 1)
+        )
+        texts = add_surface_evidence(
+            evidence if evidence is not None else {}, labels, scale
+        )
+    compact = "\n".join(texts)
     if len(compact) > 4600:
         compact = compact[:1500] + "\n…\n" + compact[-3000:]
     if variant and variant.extra_text:
@@ -802,6 +811,10 @@ def stage_instructions(stage):
         return header + "## Этап fill_missing_parameters" + fill
     common, _, estimates = instructions.partition("## Этап estimate")
     common, _, scope = common.partition("## Этап turning_scope")
+    if stage in {"observe", "plan"}:
+        return common.replace(
+            "## Этап observe", requirement_skill() + "\n## Этап observe"
+        )
     scope, _, grip = scope.partition("## Этап grip_review")
     if stage == "grip_review":
         return (
@@ -1412,6 +1425,7 @@ def build_process_draft(
                 "\n".join(
                     [
                         process_skill(),
+                        requirement_skill(),
                         handbook_skill(False),
                         handbook_skill(True),
                         tapping_skill(),

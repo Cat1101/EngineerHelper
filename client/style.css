@@ -639,6 +639,7 @@ fieldset.operation-time {
   #sheet-image:not([data-marking]) { cursor: grab; }
   #sheet-image:active:not([data-marking]) { cursor: grabbing; }
   .selection:not(.selection-vector) { outline-color: var(--green); outline-offset: 3px; background: #238aff12; }
+  .selection.selection-requirement:not(.selection-vector) { outline-offset: -1px; }
   .selection-point, .selection-line { background: var(--green); }
   .sheet-caption { padding: 6px 12px; font-size: 14px; }
   .card-panel { grid-column: 3; overflow: auto; border-left: 1px solid var(--border); }
@@ -723,7 +724,8 @@ fieldset.operation-time {
   .op-values div { padding: 8px; font-size: 14px; border-right: 1px solid white; }
   .op-values strong { display: block; color: var(--green); font-size: 21px; }
   .op-values small { font-size: 12px; }
-  .op-properties button { margin: 2px; }
+  .op-properties button { margin: 2px; max-width: 100%; text-align: left; }
+  .op-properties button.button, .process-evidence button.button { white-space: pre-line; overflow-wrap: anywhere; }
   @media (max-width: 900px) {
     .route-dock { order: 1; }
     .route-bar { flex-wrap: wrap; gap: 4px; }

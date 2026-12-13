@@ -55,6 +55,10 @@ async function check(browser, url, pdf, json) {
     const report = page.locator(".engineer-view");
     await report.waitFor();
     const counts = draft.standard.modes.assistant.coverage;
+    const totals = draft.standard.modes.assistant.totals;
+    const minutes = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    assert.deepEqual(await report.locator(".engineer-kpis strong").allTextContents(),
+      ["piece", "setup", "unit", "batch"].map(key => totals[key] == null ? "—" : minutes.format(totals[key])));
     assert((await report.locator(".engineer-kpis small").first().innerText())
       .startsWith(counts.piece + " из " + expected.length));
     assert.doesNotMatch(await report.innerText(), /\b(pdf|text|sheet)\d+\b/);

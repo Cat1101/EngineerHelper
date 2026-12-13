@@ -1,4 +1,5 @@
 import { sourceEntry } from "./plant-resources.js";
+import { distinctRefs } from "./engineer-view.js";
 import { routeToolbar } from "./process-editor.js";
 import { plantArchive } from "./plant-archive.js";
 import { calculationPanel, timeOverview } from "./process-time.js";
@@ -34,7 +35,7 @@ const surfaceFields = {
 
 function evidenceLinks(refs, draft, controls) {
   const strip = node("div", "", "actions process-evidence");
-  for (const key of refs) {
+  for (const key of distinctRefs(refs, draft.evidence)) {
     const item = draft.evidence[key];
     if (!item) continue;
     const label = item.label.replaceAll("\uf03e", ">");
