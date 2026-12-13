@@ -6,6 +6,7 @@ from copy import deepcopy
 from .machining_time import TIMED, calculate_operation
 from .plant_resources import MODEL_ERRORS, check_text
 from .route_plan import GROUP, positive
+from .thread_labels import external_thread_callout, thread_callout
 from .time_assumptions import select_assumption
 
 DIRECT = set(TIMED) - {"timed"}
@@ -55,6 +56,75 @@ def action_task(operation, evidence, surfaces):
     }
 
 
+def minimum_zones(label):
+    group = GROUP.search(label)
+    if not group:
+        return 1
+    separate_surface = re.search(
+        r"поверхност[ьи]\s+[⌀Ø∅]\s*\d+(?:[.,]\d+)?(?:\s*[a-zа-я]\d+)?\s*(?:,|и)\s*$",
+        label[: group.start()],
+        re.IGNORECASE,
+    )
+    return int(group[1]) + int(bool(separate_surface))
+
+
+def inspection_method(name, reason):
+    """Keep the named action and positive tool selections in its justification."""
+    parts = [name]
+    for sentence in re.split(r"(?<=[.!?])\s+", str(reason).casefold()):
+        if re.search(r"\bнеприменим[аоы]?\s*[.!]?$", sentence):
+            continue
+        if re.fullmatch(
+            r"(?:пробка|кольцо)\s*[-–—]\s*для (?:внутренней|наружной) резьбы[.]?",
+            sentence,
+        ):
+            continue
+        positive_clause = re.sub(
+            r",\s*а\s+не\s+(?:пробкой|кольцом)[.!]?$", "", sentence
+        )
+        parts.append(positive_clause)
+    return " ".join(parts).casefold()
+
+
+def check_inspection(name, reason, labels):
+    if re.match(
+        r"(?:маркировка|маркировать|нанесение маркировки|нанести маркировку)\b",
+        name,
+        re.IGNORECASE,
+    ):
+        raise ValueError(
+            "На контроле проверить маркировку, не наносить повторно"
+        )
+    description = inspection_method(name, reason)
+    outside = any(external_thread_callout(label) for label in labels)
+    inside = any(
+        thread.get("tolerance") or thread.get("count")
+        for label in labels
+        if (thread := thread_callout(label))
+    )
+    if outside and not inside and re.search(r"\bпробк\w*", description):
+        raise ValueError(
+            "Сверить калибр для наружной резьбы изделия, пробка не подходит"
+        )
+    if (
+        inside
+        and not outside
+        and re.search(r"(?:калибр|резьбов)\w*[- ]кольц\w*", description)
+    ):
+        raise ValueError(
+            "Сверить калибр для внутренней резьбы изделия, кольцо не подходит"
+        )
+    ranges = re.findall(
+        r"микрометр\w*\s+(\d+)\s*[-–—]\s*(\d+)\s*мм", description
+    )
+    if len(labels) == 1 and len(ranges) == 1:
+        diameter = re.fullmatch(r"[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)", labels[0])
+        low, high = map(int, ranges[0])
+        value = positive(diameter[1]) if diameter else None
+        if value and not low <= value <= high:
+            raise ValueError("Размер вне указанного диапазона микрометра")
+
+
 def action_step(raw, task):
     if not isinstance(raw, dict):
         raise TypeError("Нет объекта приёма")
@@ -73,6 +143,10 @@ def action_step(raw, task):
         raise ValueError("Нужно целое число повторений")
     if set(refs).intersection(task.get("conditional_repairs", [])):
         raise ValueError("Не включайте условный ремонт в штатные приёмы")
+    if task["kind"] == "inspection":
+        check_inspection(
+            name, raw.get("reason"), [task["labels"][ref] for ref in refs]
+        )
     zones = positive(raw.get("zones"))
     repeats = positive(raw.get("repeats"))
     if (
@@ -86,11 +160,7 @@ def action_step(raw, task):
             "Повторы не совпадают с числом зон и действий на зону"
         )
     if task["kind"] in {"marking", "deburring", "fitting", "inspection"}:
-        groups = [
-            int(match[1])
-            for ref in refs
-            if (match := GROUP.search(task["labels"][ref]))
-        ]
+        groups = [minimum_zones(task["labels"][ref]) for ref in refs]
         if groups and zones < max(groups):
             raise ValueError("В группе пропущены зоны")
     if task["kind"] == "blank" and (
@@ -307,9 +377,9 @@ def repair_direct(ask, task, operations):
                 "locked": locked_actions(operation),
                 "issues": operation["direct_issues"],
                 "minimum_zones": {
-                    ref: int(match[1])
+                    ref: minimum_zones(label)
                     for ref, label in request["labels"].items()
-                    if (match := GROUP.search(label))
+                    if GROUP.search(label)
                 },
             }
     if not pending:

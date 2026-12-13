@@ -1,6 +1,10 @@
 import unittest
 
-from engineer_helper.direct_work import action_task, estimate_direct
+from engineer_helper.direct_work import (
+    action_task,
+    check_inspection,
+    estimate_direct,
+)
 from engineer_helper.machining_time import calculate_operation
 from engineer_helper.route_estimates import request_actions
 from engineer_helper.route_totals import summarize
@@ -130,6 +134,44 @@ class WorkTests(unittest.TestCase):
         )
         self.evidence["b"]["label"] += " Удалить облой."
         self.assertIn("b", action_task(self.op, self.evidence, [])["required"])
+
+    def test_check_gauge_kind_measuring_range_and_marking_scope(self):
+        for title, refs in (
+            ("Проверить калибром-пробкой", ["M48×1,5-6g"]),
+            ("Проверить калибром-кольцом", ["М12-6Н"]),
+            ("Маркировка отверстий", ["Маркировать отверстия"]),
+            ("Контроль микрометром 75–100 мм", ["Ø109"]),
+        ):
+            with self.assertRaises(ValueError):
+                check_inspection(title, "", refs)
+        check_inspection("Калибр-кольцо", "", ["M48×1,5-6g"])
+        check_inspection("Проверить калибром-пробкой", "", ["М12-6Н"])
+        check_inspection("Контроль маркировки", "", ["Маркировать отверстия"])
+        check_inspection("Контроль", "Микрометр 100–125 мм", ["Ø109"])
+
+    def test_combined_surface_and_group_and_excluded_gauge(self):
+        self.evidence["a"]["label"] = "Обработать поверхность Ø40 h8, 6 сфер"
+        self.actions[0].update(zones=6, count=6)
+        self.check_route()
+        self.assertIn("пропущены зоны", str(self.op["direct_issues"]))
+        check_inspection(
+            "Калибр-кольцо", "Пробка неприменима.", ["М48×1,5-6g"]
+        )
+        with self.assertRaises(ValueError):
+            check_inspection(
+                "Калибр-пробка", "Пробка неприменима.", ["М48×1,5-6g"]
+            )
+
+    def test_rejected_gauge_in_explanation_is_not_the_selected_gauge(self):
+        check_inspection(
+            "Контроль резьбы",
+            "Проверять кольцом, а не пробкой. Пробка — для внутренней резьбы.",
+            ["М48×1,5-6g"],
+        )
+        with self.assertRaises(ValueError):
+            check_inspection(
+                "Контроль", "Проверять пробкой, а не кольцом.", ["М48×1,5-6g"]
+            )
 
     def test_group_and_separate_measurement(self):
         graph = self.check_route()
