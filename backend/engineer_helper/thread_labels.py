@@ -17,6 +17,20 @@ def normalize_thread_text(text):
     )
 
 
+def external_thread_callout(raw):
+    """Keep external tolerances distinct from internal tap searches."""
+    text = unicodedata.normalize("NFKC", raw).strip()
+    if not re.fullmatch(
+        r"[MМ]\d+\s*(?:[xх×]\s*\d+(?:[.,]\d+)?)?\s*[-−–—]\s*\d{1,2}[gh]", text
+    ):
+        return None
+    designation, tolerance = re.split(r"\s*[-−–—]\s*", text)
+    thread = thread_callout(designation)
+    if not thread:
+        return None
+    return {**thread, "tolerance": tolerance}
+
+
 def thread_callout(raw):
     text = unicodedata.normalize("NFKC", raw)
     if not re.search(r"[MМ]\d", text) or re.search(r"\d[hн]\b", text):

@@ -14,6 +14,10 @@ from engineer_helper.route_estimates import (
     route_requests,
     turning_feedback,
 )
+from engineer_helper.thread_labels import (
+    external_thread_callout,
+    thread_callout,
+)
 from engineer_helper.transition_resources import incompatibility
 
 
@@ -217,6 +221,35 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(step["before"], "0,00")
         self.assertEqual(step["overrun"], 0)
         self.assertEqual(step["zero_reason"], raw["zero_reason"])
+
+    def test_external_pitch_does_not_authorize_taps_or_invent_preparation(
+        self,
+    ):
+        for label in ["M48х1,5-6g", "М48×1.5–6h"]:
+            self.assertIsNone(thread_callout(label))
+            external = external_thread_callout(label)
+            self.assertEqual(external["pitch_mm"], 1.5)
+            request = {
+                "labels": {"thread": label},
+                "count": 1,
+                "surface_id": "S01",
+                "drawing_ref": "thread",
+            }
+            tap = {"quantity": 1, "name": "Метчик", "thread": external}
+            self.assertIn(
+                "Метчик", incompatibility(tap, external, "threading", {})
+            )
+            step = read_step(
+                {"kind": "threading", "sources": []},
+                request,
+                {"diameter": 48, "before": 46.5, "internal": True},
+            )
+            self.assertEqual(step["feed"], 1.5)
+            self.assertIsNone(step["before"])
+            self.assertIn("Наружная", str(step["issues"]))
+            self.assertIn("подготовки", str(step["issues"]))
+        self.assertIsNone(external_thread_callout("M12-6H"))
+        self.assertIsNone(external_thread_callout("M48×1,5-6g постороннее"))
 
     def test_turning_feedback_requires_zero_reason(self):
         request = {"kind": "turning", "axial_dimensions": {}}

@@ -14,7 +14,11 @@ from .plant_resources import MODEL_ERRORS, check_text
 from .route_knowledge import questions
 from .route_plan import positive
 from .stroke_edges import check_proposed_exits
-from .thread_labels import normalize_thread_text, thread_callout
+from .thread_labels import (
+    external_thread_callout,
+    normalize_thread_text,
+    thread_callout,
+)
 from .time_actions import (
     action_request,
     action_scenarios,
@@ -103,7 +107,8 @@ def estimate_request(operation, labels):
 def validate_geometry(step, request):
     labels = request["labels"]
     label = labels.get(request["drawing_ref"], "")
-    group = thread_callout(label)
+    external = external_thread_callout(label)
+    group = external or thread_callout(label)
     method = step["method"]
     issues = []
     if request["count"]:
@@ -144,6 +149,8 @@ def validate_geometry(step, request):
                 step["diameter"] = None
             issues.append("Нет отдельной выноски диаметра подготовки резьбы")
     if method == "threading":
+        if external and step.get("internal"):
+            issues.append("Наружная резьба обозначена как внутренняя")
         if not group:
             group = thread_callout(thread or "")
         if not group or not group["pitch_mm"]:

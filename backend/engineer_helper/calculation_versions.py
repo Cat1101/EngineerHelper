@@ -24,6 +24,7 @@ FORMULA_MODULES = (
     "route_plan",
     "route_totals",
     "stroke_edges",
+    "thread_labels",
     "time_actions",
     "time_assumptions",
     "time_coverage",
