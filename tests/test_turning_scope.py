@@ -178,6 +178,44 @@ class ScopeTests(unittest.TestCase):
         history = op["scope_review"]["grip_review"]
         self.assertEqual(history["previous"][0]["clamped_ids"], ["S02"])
 
+    def test_contact_zone_is_bound_once_without_supplying_a_grip_size(self):
+        response = deepcopy(self.answer)
+        for group in response["setups"]:
+            group.pop("name")
+            group["fixture"] = "soft_jaws"
+        result = self.run_review(response)
+        first = result["operations"][1]["setups"][0]
+        self.assertIn("S02 (⌀50 по чертежу)", first["name"])
+        self.assertEqual(first["fixture"], "soft_jaws")
+        for change in (
+            {"fixture": "unknown"},
+            {"fixture": []},
+            {"clamped_ids": ["S01"]},
+            {"clamped_ids": ["S02", "S01"]},
+            {"name": "Патрон за Ø70"},
+        ):
+            invalid = deepcopy(response)
+            invalid["setups"][0].update(change)
+            self.assertEqual(self.run_review(invalid), self.plan)
+
+    def test_flip_strategy_requires_two_distinct_grips_and_no_other_cuts(self):
+        response = deepcopy(self.answer)
+        response["strategy"] = "defer_grip"
+        response["setups"] = [
+            {"fixture": "chuck", "grip": "S02"},
+            {"fixture": "soft_jaws", "grip": "S01"},
+        ]
+        op = self.run_review(response)["operations"][1]
+        self.assertEqual(op["scope_review"]["strategy"], "defer_grip")
+        self.assertEqual(op["setups"][0]["surface_ids"], ["S01"])
+        self.assertEqual(op["setups"][1]["surface_ids"], ["S02"])
+        for key in ("S02", "S03", None, {}, 1):
+            invalid = deepcopy(response)
+            invalid["setups"][1]["grip"] = key
+            self.assertEqual(self.run_review(invalid), self.plan)
+        response["setups"][0]["surface_ids"] = ["S02"]
+        self.assertEqual(self.run_review(response), self.plan)
+
     def test_jaws_must_leave_the_cutting_surface_free(self):
         for grip in (["S01"], ["S01", "S02"], ["unknown"], []):
             proposal = deepcopy(self.answer)

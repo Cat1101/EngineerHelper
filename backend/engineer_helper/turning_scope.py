@@ -8,6 +8,12 @@ from .plant_resources import MODEL_ERRORS, check_text
 from .surfaces import known_ids
 from .time_coverage import TARGET, decimal, final_interval
 
+FIXTURES = {
+    "chuck": "Патрон",
+    "soft_jaws": "Патрон с мягкими кулачками",
+    "collet": "Цанга",
+}
+
 
 def assignment_issues(groups, cylinders):
     seen = set()
@@ -87,6 +93,7 @@ def scope_request(raw, surfaces, evidence):
     return {
         "longitudinal": " ".join(main),
         "cylinders": cylinders,
+        "fixtures": FIXTURES,
         "work": extras,
         "drawing": remaining,
         "initial_issues": assignment_issues(raw.get("setups"), cylinders),
@@ -126,16 +133,55 @@ def clamping(group, cylinders, ids, name):
     return clamped
 
 
-def setup_groups(proposal, cylinders, variant):
+def fixture_name(group, cylinders):
+    """Render the contact zone without treating a drawing size as stock size."""
+    fixture = group.get("fixture")
+    if not isinstance(fixture, str) or fixture not in FIXTURES:
+        return ""
+    if set(group) != {"fixture", "clamped_ids", "surface_ids"}:
+        return ""
+    ids = known_ids(group["clamped_ids"], cylinders, limit=1)
+    if len(ids) != 1 or ids != group["clamped_ids"]:
+        return ""
+    key = ids[0]
+    return f"{FIXTURES[fixture]} · зажим в зоне {key} ({cylinders[key]['label']} по чертежу)"
+
+
+def expand_setups(proposal, cylinders):
+    """Unpack an explicit two-grip strategy selected by the planner."""
     groups = proposal.get("setups")
     if not isinstance(groups, list) or not groups:
         return []
+    if "strategy" not in proposal:
+        return groups
+    if proposal["strategy"] != "defer_grip" or len(groups) != 2:
+        return []
+    checked = []
+    for group in groups:
+        if not isinstance(group, dict) or set(group) != {"fixture", "grip"}:
+            return []
+        grip = group["grip"]
+        if not isinstance(grip, str) or grip not in cylinders:
+            return []
+        checked.append({"fixture": group["fixture"], "clamped_ids": [grip]})
+    held = groups[0]["grip"]
+    checked[0]["surface_ids"] = [key for key in cylinders if key != held]
+    checked[1]["surface_ids"] = [held]
+    return checked
+
+
+def setup_groups(proposal, cylinders, variant):
+    groups = expand_setups(proposal, cylinders)
     seen = set()
     checked = []
     for group in groups:
         if not isinstance(group, dict):
             return []
-        name = check_text(group.get("name"), 200)
+        name = (
+            fixture_name(group, cylinders)
+            if "fixture" in group
+            else check_text(group.get("name"), 200)
+        )
         ids = known_ids(group.get("surface_ids"), cylinders, limit=100)
         if not name or (variant and variant.conflicts(name)):
             return []
@@ -145,9 +191,10 @@ def setup_groups(proposal, cylinders, variant):
         if not clamped:
             return []
         seen.update(ids)
-        checked.append(
-            {"name": name, "surface_ids": ids, "clamped_ids": clamped}
-        )
+        setup = {"name": name, "surface_ids": ids, "clamped_ids": clamped}
+        if "fixture" in group:
+            setup["fixture"] = group["fixture"]
+        checked.append(setup)
     return checked if seen == set(cylinders) else []
 
 
@@ -227,6 +274,7 @@ def separate_work(raw, request, proposal, variant):
             "original": raw["action"],
             "reason": reason,
             "setups": groups,
+            "strategy": proposal.get("strategy"),
         },
     }
     return [*before, longitudinal, *after]
@@ -276,6 +324,8 @@ def review_grips(ask, requests, proposals):
         ):
             continue
         groups = proposal.get("setups")
+        if "strategy" in proposal:
+            continue
         cylinders = request["cylinders"]
         issues = assignment_issues(groups, cylinders)
         if issues and all("Зажим за Ø" in message for message in issues):
@@ -350,9 +400,9 @@ def review_turning_plan(
                     "Недостаточно места в маршруте для разделения работ"
                 ]
             elif isinstance(proposal, dict):
-                problems = assignment_issues(
-                    proposal.get("setups"), request["cylinders"]
-                ) or [
+                cylinders = request["cylinders"]
+                assigned = expand_setups(proposal, cylinders)
+                problems = assignment_issues(assigned, cylinders) or [
                     "Проверить выноски, зажим и обоснование разделения работ"
                 ]
             audit[len(expanded)] = {
