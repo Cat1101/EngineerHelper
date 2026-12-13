@@ -1,3 +1,4 @@
+import { api, senior } from "./api.js";
 import { button, element, field, openDialog } from "./process-editor.js";
 
 const captions = {
@@ -8,7 +9,7 @@ const captions = {
 const value = number => number == null ? "—" : number.toLocaleString("ru-RU", { maximumFractionDigits: 4 });
 
 async function request(payload) {
-  const response = await fetch("./api/experience", {
+  const response = await api("./api/experience", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
   });
   const result = await response.json();
@@ -72,16 +73,18 @@ function review(output, result, draft, change) {
   }
 }
 
-export function plantArchive(draft) {
+export function plantArchive(draft, approvedWork) {
   const numbers = Object.fromEntries(draft.operations.map(op => [op.number, op.number + " · " + op.title]));
   const info = { mode: "analogues", number: draft.operations[0]?.number, split: "reference" };
-  const labels = { analogues: "Поиск аналогов", observe: "Добавить замер", review: "Проверка и публикация" };
-  if (draft.approval && draft.status === "approved") labels.archive = "Записать согласованный маршрут";
+  const labels = { analogues: "Поиск аналогов", observe: "Добавить замер" };
+  if (senior) labels.review = "Проверка и публикация";
+  if (senior && approvedWork) labels.archive = "Записать согласованный маршрут";
   const inputs = element("section");
   const output = element("section");
   const { content, footer } = openDialog("Архив предприятия", "Найти аналоги", async () => {
     const payload = { ...info, action: info.mode };
-    if (["archive", "analogues"].includes(info.mode)) payload.draft = draft;
+    if (info.mode === "analogues") payload.draft = draft;
+    if (info.mode === "archive") Object.assign(payload, { work_id: approvedWork.id, revision: approvedWork.revision });
     const result = await request(payload);
     output.replaceChildren();
     if (info.mode === "analogues") showExamples(output, result.matches);
@@ -92,7 +95,7 @@ export function plantArchive(draft) {
   });
   async function change(action, id) {
     try {
-      await request({ action, id, author: info.author, reason: info.reason });
+      await request({ action, id, reason: info.reason });
       const result = await request({ action: "review" });
       output.replaceChildren();
       review(output, result, draft, change);
@@ -120,7 +123,7 @@ export function plantArchive(draft) {
         field("Фактическое штучное время, мин", info, "minutes", { numeric: true }));
     }
     if (mode === "observe" || mode === "review") {
-      inputs.append(field("Ответственный", info, "author"), field("Основание записи", info, "reason", { long: true }));
+      inputs.append(field("Основание записи", info, "reason", { long: true }));
     }
   }
   content.append(element("p", "Локальный архив. Расчёты и фактические замеры хранятся отдельно. Новый заказ сохраняется после согласования маршрута."),

@@ -729,3 +729,21 @@ fieldset.operation-time {
     .route-bar { flex-wrap: wrap; gap: 4px; }
   }
 }
+
+#sign-in {
+  margin: auto;
+  width: min(440px, 94vw);
+  background: white;
+  padding: 28px;
+  border: 1px solid #c6cfd9;
+  border-top: 3px solid #145fa8;
+}
+#sign-in h2 { font-size: 19px; }
+#sign-in p { margin: 14px 0 20px; color: #506176; }
+#login { text-decoration: none; }
+#account { max-width: 24vw; font-size: 13px; }
+#logout { background: transparent; color: white; border: 1px solid #8394a7; padding: 3px 10px; flex: none; }
+#logout:hover { background: #145fa8; }
+@media print {
+  #sign-in, #account, #logout { display: none; }
+}

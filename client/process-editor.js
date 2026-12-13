@@ -219,39 +219,38 @@ function editRoute(draft, controls) {
   });
   content.append(field("Заготовка и основание выбора", changes, "blank", { long: true, limit: 600 }),
     element("p", "После правки программа снимет сверку и пересчитает маршрут. Параметры, потерявшие основание, останутся пустыми.", "audit-muted"), list, add,
-    field("Технолог", changes, "author", { limit: 120 }), field("Основание правки", changes, "note", { limit: 600 }));
+    field("Основание правки", changes, "note", { limit: 600 }));
   render();
 }
 
 function approveRoute(draft, controls) {
   const decision = { author: "", note: "" };
-  const { content } = openDialog("Согласование маршрута", "Согласовать", () => {
-    if (!decision.author.trim() || !decision.note.trim()) throw new Error("Укажите технолога и основание решения.");
+  const { content } = openDialog("Локальная сверка", "Отметить", () => {
+    if (!decision.note.trim()) throw new Error("Укажите основание решения.");
     controls.approve(decision);
   });
   const held = draft.operations.filter(op => op.hold).length;
   content.append(element("p", "Замечаний — " + (draft.findings?.length || 0) + ". Операций на согласовании — " + held + "."),
-    element("p", "Отметка фиксирует решение технолога по этой версии. Открытые замечания и ограничения остаются видимыми."),
-    field("Технолог", decision, "author", { limit: 120 }),
-    field("Основание и условия согласования", decision, "note", { long: true, limit: 600 }));
+    element("p", "Отметка локальная. Версию утверждает старший технолог в разделе «Работы». Открытые замечания и ограничения остаются видимыми."),
+    field("Основание сверки", decision, "note", { long: true, limit: 600 }));
 }
 
 export function routeToolbar(draft, controls) {
   const section = element("section", "", "route-tools");
   const actions = element("div", "", "actions");
   const edit = button("Править маршрут", () => editRoute(draft, controls));
-  const approve = button("Согласовать маршрут", () => approveRoute(draft, controls));
+  const approve = button("Отметить сверку", () => approveRoute(draft, controls));
   edit.disabled = controls.pending || controls.stale;
-  approve.disabled = edit.disabled || draft.decisions_pending || Boolean(draft.sequence_check || draft.approval);
+  approve.disabled = edit.disabled || draft.decisions_pending || Boolean(draft.sequence_check || draft.localReview);
   actions.append(edit, approve);
   section.append(actions, element("p", "Заготовка · " + (draft.blank || "Требует уточнения")));
   if (draft.sequence_check) section.append(element("p", draft.sequence_check, "route-error"));
-  if (draft.approval && !controls.stale) {
-    section.append(element("p", "Согласовано · " + draft.approval.author + " · " + draft.approval.note, "process-message"));
+  if (draft.localReview && !controls.stale) {
+    section.append(element("p", "Сверено локально · " + draft.localReview.author + " · " + draft.localReview.note, "process-message"));
   }
   if (draft.history?.length) {
     const history = element("details", "", "audit-section");
-    history.append(element("summary", "История согласования · " + draft.history.length));
+    history.append(element("summary", "История правок · " + draft.history.length));
     for (const item of [...draft.history].reverse()) {
       const entry = element("div", "", "audit-body");
       entry.append(element("strong", item.action + " · " + item.author),

@@ -283,7 +283,7 @@ export function processPanel(draft, review, controls) {
   const panel = node("section", "", "process-panel");
   const header = node("div", "", "process-header");
   const intro = node("div", "", "process-intro");
-  intro.append(node("h3", draft?.approval && !controls.stale ? "Согласованный маршрут" : "Черновик техпроцесса"));
+  intro.append(node("h3", draft?.localReview && !controls.stale ? "Локальная сверка" : "Черновик техпроцесса"));
   if (draft) {
     intro.append(node("p", `${draft.operations.length} операций`, "operation-message"));
   }
@@ -334,7 +334,7 @@ export function processPanel(draft, review, controls) {
   panel.append(routeToolbar(draft, controls));
   if (draft.operations.every(item => item.setups)) panel.append(timeOverview(draft));
   if (controls.plantArchive && !controls.stale && !controls.pending && !draft.decisions_pending && draft.operations.length) {
-    panel.append(button("Архив предприятия", () => plantArchive(draft)));
+    panel.append(button("Архив предприятия", () => plantArchive(draft, controls.approvedWork)));
   }
   if (draft.surfaces) panel.append(surfaceTree(draft, review, controls));
   if (draft.findings) panel.append(auditPanel(draft, controls));

@@ -1,3 +1,4 @@
+import { api, session } from "./api.js";
 import { applyEdit, dimensionDescription, editorFields, GEAR_FIELDS, processChanges, RECORD_GROUPS, TITLE_FIELDS } from "./card-editor.js";
 import { readDraft, saveDraft } from "./draft.js";
 import { operationForm, operationSummary } from "./operation.js";
@@ -122,13 +123,13 @@ function setBusy(value) {
 }
 
 async function json(url, options) {
-  const response = await fetch(url, options);
+  const response = await api(url, options);
   const type = response.headers.get("Content-Type") || "";
   if (!type.includes("application/json")) {
     throw new Error("Сервер анализа недоступен.");
   }
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || `Ошибка ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(result.error || `Ошибка ${response.status}`), { status: response.status });
   return result;
 }
 
@@ -596,7 +597,7 @@ async function openSavedRoute(file) {
     if (id ? drawing.process_runs?.[id]?.draft : drawing.process_draft) {
       throw new Error("Для этого исполнения уже есть маршрут. Откройте исходный PDF отдельно.");
     }
-    if (!draft.operations?.length || !draft.evidence || draft.status === "approved" || draft.approval) {
+    if (!draft.operations?.length || !draft.evidence || draft.status === "approved" || draft.approval || draft.approved || draft.localReview) {
       throw new Error("Выберите непустой черновой маршрут до согласования.");
     }
     // Validate compatibility with both views before mutating the working drawing.
@@ -650,11 +651,11 @@ function withdrawStandard(draft) {
 
 function invalidateProcess(draft) {
   if (!draft) return draft;
-  const { approval, ...previousDraft } = draft;
+  const { localReview, ...previousDraft } = draft;
   withdrawStandard(previousDraft);
   const history = [...(draft.history || [])];
-  if (approval) history.push({
-    action: "Согласование снято", author: "Технолог",
+  if (localReview) history.push({
+    action: "Сверка снята", author: "Технолог",
     note: "Изменилась карточка детали. Требуется пересборка.",
     at: new Date().toISOString(),
   });
@@ -678,9 +679,9 @@ function renderProcess(drawing) {
     return event;
   }
   function withdrawApproval(note) {
-    if (!run.draft.approval) return;
-    record("Согласование снято", "Технолог", note);
-    delete run.draft.approval;
+    if (!run.draft.localReview) return;
+    record("Сверка снята", "Технолог", note);
+    delete run.draft.localReview;
     run.draft.status = "draft";
   }
   const chooseVariant = Boolean(drawing.process_variants?.length && !variant);
@@ -755,9 +756,8 @@ function renderProcess(drawing) {
       renderDetails();
       await persistDraft();
     },
-    approve: ({author, note}) => {
-      run.draft.approval = record("Согласование", author, note);
-      run.draft.status = "approved";
+    approve: ({note}) => {
+      run.draft.localReview = record("Локальная сверка", session.display_name, note);
       renderDetails();
       persistDraft();
     },
@@ -779,7 +779,7 @@ function renderProcess(drawing) {
     check: (number, checked) => {
       if (current !== drawing || run.stale) return;
       const review = { ...run.review, [number]: checked };
-      const withdrawn = !checked && run.draft.approval;
+      const withdrawn = !checked && run.draft.localReview;
       if (withdrawn) withdrawApproval("Снята сверка " + number);
       if (variant) {
         run.review = review;
@@ -1183,7 +1183,7 @@ function buildPrintReport() {
   if (draft?.surfaces) {
     const title = draft.variant?.name || "Текущее исполнение";
     const state = stale || draft.decisions_pending ? "Требуется пересборка"
-      : draft.approval ? "Согласовано" : "Черновик";
+      : draft.localReview ? "Сверено локально" : "Черновик";
     const showTime = !stale && !draft.decisions_pending;
     const engineering = showTime && draft.standard?.modes;
     if (engineering) {
@@ -1612,6 +1612,7 @@ readDraft().then((draft) => {
 }).catch(() => {});
 setZoom(100);
 json("./api/status").then((status) => {
+  byId("knowledge-button").hidden = !status.knowledge;
   ui.connection.dataset.plantArchive = String(status.plant_archive === true);
   ui.connection.dataset.online = String(status.available);
   ui.connection.textContent = status.available ? "Анализ доступен" : "Сервер подключён · анализ недоступен";

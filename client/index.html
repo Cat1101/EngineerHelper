@@ -5,8 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>EngineerHelper · Разбор чертежа</title>
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js"></script>
-  <script type="module" src="./knowledge.js"></script>
+  <script type="module">
+    import { start } from "./api.js";
+    start();
+  </script>
 </head>
 <body>
   <header class="topbar">
@@ -18,10 +20,17 @@
       <span id="drawing-meta">PDF, PNG или JPEG до 16 МБ</span>
       <strong id="variant-name"></strong>
       <span id="saved" role="status"></span>
+      <span id="account"></span>
+      <button id="logout" type="button" hidden>Выйти</button>
     </div>
   </header>
 
-  <main>
+  <section id="sign-in">
+    <h2>Рабочее место технолога</h2>
+    <p id="login-message" role="status">Проверяем подключение…</p>
+    <a class="button primary" href="/auth/login" id="login" hidden>Войти через Keycloak</a>
+  </section>
+  <main hidden>
     <div class="heading">
       <div class="commands" data-group="Файл">
         <button id="resume" type="button" class="button" hidden>Продолжить работу</button>
