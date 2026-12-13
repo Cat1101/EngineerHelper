@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from .plant_resources import check_text
 from .process_audit import route_gaps
 from .process_draft import KINDS, NITRIDING_STEP, SURFACE_REMOVAL
+from .revision_time import recalculate_revision, remap_calculation, same_steps
+from .route_totals import finalize
 
 
 def required(value, label, limit=500):
@@ -92,6 +94,7 @@ def remap_sources(operation):
         item["id"] = key
     for field in ("machines", "tools"):
         operation[field] = [ids[key] for key in operation[field]]
+    remap_calculation(operation, ids)
     assessment = operation.get("feasibility")
     if assessment:
         assessment["alternatives"] = [
@@ -156,7 +159,7 @@ def revision_event(payload, action):
     }
 
 
-def revise_route(payload):
+def revise_route(payload, *, book=None):
     draft = deepcopy(payload["draft"])
     event = revision_event(payload, "Правка маршрута")
     blank = required(payload.get("blank"), "Заготовка", 600)
@@ -165,6 +168,7 @@ def revise_route(payload):
     renumber = {}
     operations = []
     affected = blank != draft.get("blank", "")
+    new_chain = affected
     event["before"] = {
         "blank": draft.get("blank", ""),
         "operations": [editable_operation(op) for op in originals.values()],
@@ -192,7 +196,8 @@ def revise_route(payload):
             "number": number,
         }
         operation.pop("original")
-        if changed:
+        if not same_steps(previous, operation):
+            new_chain = True
             operation["action"] = " ".join(
                 step
                 for setup in edit["setups"]
@@ -206,21 +211,37 @@ def revise_route(payload):
                 )
             )
         if affected:
-            operation.pop("calculation", None)
+            operation.pop("time_decision", None)
+            new_chain = new_chain or key != number
+            recalculate_revision(
+                previous,
+                operation,
+                new_chain=new_chain,
+                book=book,
+                stock=draft.get("stock")
+                if blank == draft.get("blank")
+                else None,
+            )
             operation.pop("feasibility", None)
             operation["needs_review"] = True
         remap_sources(operation)
         operations.append(operation)
     if not affected and len(operations) == len(originals):
         raise ValueError("Маршрут не изменился.")
+    if blank != draft.get("blank", ""):
+        draft["stock"] = {
+            "status": "incomplete",
+            "missing": ["Перепроверить изменённую заготовку"],
+        }
     draft.update(
         operations=operations, blank=blank, status="draft", edited=True
     )
-    draft.pop("approval", None)
+    if approval := draft.pop("approval", None):
+        event["withdrawn_approval"] = approval
     refresh_links(draft, renumber)
     event["after"] = {
         "blank": blank,
         "operations": [editable_operation(op) for op in operations],
     }
     draft.setdefault("history", []).append(event)
-    return draft
+    return finalize(draft)

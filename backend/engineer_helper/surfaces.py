@@ -84,6 +84,7 @@ def surface_map(answer, evidence, variant):
     if not isinstance(raw, list):
         raw = []
     surfaces = []
+    seen = set()
     for row in raw[:100]:
         if not isinstance(row, dict):
             continue
@@ -96,6 +97,23 @@ def surface_map(answer, evidence, variant):
         }
         if not refs["dimension_refs"]:
             continue
+        signature = tuple(sorted(refs["dimension_refs"]))
+        if signature in seen:
+            original = next(
+                item
+                for item in surfaces
+                if tuple(sorted(item["dimension_refs"])) == signature
+            )
+            for field, keys in refs.items():
+                original[field] = list(dict.fromkeys(original[field] + keys))
+            nitriding = known_ids(
+                row.get("nitriding_refs"), refs["requirement_refs"]
+            )
+            original["nitriding_refs"] = list(
+                dict.fromkeys(original["nitriding_refs"] + nitriding)
+            )
+            continue
+        seen.add(signature)
         for key in refs["dimension_refs"]:
             if (
                 has_tolerance(evidence[key])
@@ -110,6 +128,7 @@ def surface_map(answer, evidence, variant):
                 "id": f"S{len(surfaces) + 1:02}",
                 "name": name,
                 "source": "qwen",
+                "exclusion": check_text(row.get("exclusion"), 240),
                 "nitriding_refs": nitriding,
                 "status": "needs_review",
                 **refs,

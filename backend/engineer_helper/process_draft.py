@@ -7,8 +7,9 @@ from pathlib import Path
 import pdfplumber
 from PIL import Image
 
+from .axial_profile import axial_profile
+from .calculation_versions import calculation_versions
 from .drawing_variants import REFERENCE_SIZE, mask_image, overlaps, project_box
-from .machining_time import calculate_operation
 from .pdf_dimensions import (
     DEVIATION,
     FIT,
@@ -25,7 +26,10 @@ from .process_audit import (
     route_gaps,
 )
 from .process_changes import scoped_changes
-from .qwen import QwenClient, parse_response
+from .qwen import QwenClient, TruncatedResponse, parse_response
+from .route_estimates import estimate_route, proposed_inputs
+from .route_plan import plan_work, stock_review
+from .route_totals import finalize
 from .surfaces import (
     REFERENCE_FIELDS,
     add_surface_evidence,
@@ -34,6 +38,9 @@ from .surfaces import (
     surface_map,
 )
 from .thread_labels import normalize_thread_text, thread_callout
+from .time_coverage import CUTTING, input_steps
+from .time_explanation import explain_results
+from .turning_scope import review_turning_plan
 from .vision import encode_image
 
 MAX_OPERATIONS = 18
@@ -201,6 +208,11 @@ def sheet_inputs(raster, native, page, variant=None, changes=None):
             overlaps(binding["box"], mask) for mask in masks
         ):
             evidence[key]["binding"] = binding
+        candidate = native["regions"][key].get("axial_candidate")
+        if candidate and not any(
+            overlaps(candidate["box"], mask) for mask in masks
+        ):
+            evidence[key]["axial_candidate"] = candidate
 
     with image:
         visuals = [
@@ -242,10 +254,19 @@ def sheet_inputs(raster, native, page, variant=None, changes=None):
                 ]
             )
 
+    lines = [
+        line
+        for line in native.get("profile_lines", [])
+        if not any(
+            overlaps(line[:4], mask) for mask in [*masks, *suppressed.values()]
+        )
+    ]
+    profile = axial_profile(evidence, lines) if lines else {}
     return (
         evidence,
         {
             "stage": "plan",
+            "axial_profile": profile,
             "page": page,
             "sheet_text": sheet_text(
                 raster.with_suffix(".pdf"),
@@ -710,6 +731,50 @@ def normalize_plan(answer, evidence):
     return operations, text_list(answer.get("sheet_checks"), limit=7)
 
 
+def stage_instructions(stage):
+    instructions = process_skill()
+    common, _, estimates = instructions.partition("## Этап estimate")
+    common, _, scope = common.partition("## Этап turning_scope")
+    scope, _, grip = scope.partition("## Этап grip_review")
+    if stage == "grip_review":
+        return (
+            common.partition("## Границы исполнения")[0]
+            + "## Этап grip_review"
+            + grip
+        )
+    if stage == "turning_scope":
+        return (
+            common.partition("## Границы исполнения")[0]
+            + "## Этап turning_scope"
+            + scope
+        )
+    if stage not in {
+        "estimate",
+        "batch_plan",
+        "actions",
+        "knowledge",
+        "explain",
+        "diameter_review",
+    }:
+        return common
+    header = common.partition("## Границы исполнения")[0]
+    inputs, _, explanation = estimates.partition("## Этап explain")
+    inputs, _, actions = inputs.partition("## Этап actions")
+    inputs, _, batch = inputs.partition("## Этап batch_plan")
+    if stage == "batch_plan":
+        return header + "## Этап batch_plan" + batch
+    inputs, _, diameters = inputs.partition("## Этап diameter_review")
+    if stage == "diameter_review":
+        return header + "## Этап diameter_review" + diameters
+    actions, _, knowledge = actions.partition("## Этап knowledge")
+    if stage == "knowledge":
+        return header + "## Этап knowledge" + knowledge
+    if stage == "actions":
+        return header + "## Этап actions" + actions
+    section = explanation if stage == "explain" else inputs
+    return header + "## Этап " + stage + section
+
+
 def model_json(client, task, *, images=(), max_tokens):
     content = json.dumps(task, ensure_ascii=False)
     if images:
@@ -717,15 +782,31 @@ def model_json(client, task, *, images=(), max_tokens):
     effort = os.getenv("QWEN_PROCESS_REASONING_EFFORT")
     if effort is None and client.model == "qwen/qwen4-35b-a3b":
         effort = "none"
-    reply = client.complete(
-        [
-            {"role": "system", "content": process_skill()},
-            {"role": "user", "content": content},
-        ],
-        max_tokens=max_tokens,
-        reasoning_effort=effort,
-        json_object=True,
-    )
+    instructions = stage_instructions(task.get("stage"))
+
+    def request(system, limit):
+        return client.complete(
+            [
+                {"role": "system", "content": system},
+                {"role": "user", "content": content},
+            ],
+            max_tokens=limit,
+            reasoning_effort=effort,
+            json_object=True,
+        )
+
+    try:
+        reply = request(instructions, max_tokens)
+    except TruncatedResponse:
+        if task.get("stage") not in {"observe", "plan"}:
+            raise
+        if task["stage"] == "observe":
+            instructions = instructions.partition("## Этап plan")[0]
+        instructions += (
+            "\nОтвет не поместился. Верни целый JSON без отступов. "
+            "Сохрани все привязки, используй короткие формулировки."
+        )
+        reply = request(instructions, 16384)
     return parse_response(reply.get("content") or "")
 
 
@@ -812,99 +893,59 @@ def thread_without_diameter(labels):
     ) and not any(DIAMETER_LABEL.search(label) for label in labels)
 
 
-def estimate_operations(client, operations, surfaces, evidence, blank, checks):
+def estimate_operations(
+    client,
+    operations,
+    surfaces,
+    evidence,
+    blank,
+    checks,
+    *,
+    stock=None,
+    book=None,
+    images=(),
+    retrieval=None,
+):
     labels = {
         row["id"]: [evidence[key]["label"] for key in row["dimension_refs"]]
         for row in surfaces
     }
-    candidates = []
-    for op in operations:
-        if op["kind"] not in {"turning", "boring", "drilling", "milling"}:
-            continue
-        available = [
-            key
-            for key in op["surface_ids"]
-            if not thread_without_diameter(labels[key])
-        ]
-        if available:
-            candidates.append(op)
-        elif op["surface_ids"]:
-            op["checks"].append(
-                "Для расчёта подготовки резьбы укажите диаметр и источник. "
-                "Одного обозначения резьбы недостаточно."
-            )
-    selected = sorted(candidates, key=lambda op: bool(op.get("hold")))[:3]
-    if not selected:
-        return
-    task = {
-        "stage": "estimate",
-        "blank": blank,
-        "production": "Мелкосерийное",
-        "operations": [
-            {
-                "number": op["number"],
-                "kind": op["kind"],
-                "setups": op["setups"],
-                "hold": op.get("hold"),
-                "surfaces": {
-                    key: labels[key]
-                    for key in op["surface_ids"]
-                    if not thread_without_diameter(labels[key])
-                },
-                "resources": [
-                    item.get("text") or item.get("name")
-                    for item in op["sources"]
-                    if item["id"] in op["machines"] + op["tools"]
-                ],
-            }
-            for op in selected
-        ],
-    }
-    remaining = {op["number"]: op for op in selected}
-    for attempt in range(2):
-        try:
-            answer = model_json(client, task, max_tokens=5000)
-            if not isinstance(answer, dict) or not isinstance(
-                answer.get("estimates"), dict
-            ):
-                raise TypeError("Ожидался набор исходных данных.")
-        except MODEL_ERRORS:
-            checks.append(
-                "Qwen не завершила сценарии расчёта. Проверьте исходные данные в операциях."
-            )
-            break
-        feedback = {}
-        for number, op in list(remaining.items()):
-            row = answer["estimates"].get(number)
-            try:
-                fields = estimate_fields(row, op, labels)
-                result = calculate_operation(fields)
-            except (ValueError, KeyError, TypeError, AttributeError) as error:
-                feedback[number] = str(error)
-                continue
-            previous = op.get("calculation")
-            if not previous or len(result["missing"]) < len(
-                previous["missing"]
-            ):
-                op["calculation"] = result
-            if result["missing"]:
-                feedback[number] = result["missing"]
-            else:
-                del remaining[number]
-        if not remaining or attempt:
-            break
-        task = {
-            **task,
-            "corrections": feedback,
-            "operations": [
-                row for row in task["operations"] if row["number"] in remaining
-            ],
-        }
-    for op in remaining.values():
-        if not op.get("calculation"):
-            op["checks"].append(
-                "Недостаточно данных для сценария. Уточните параметры расчёта."
-            )
+
+    def ask(task):
+        visuals = images[:2] if task.get("axial_dimensions") else ()
+        return model_json(client, task, images=visuals, max_tokens=8500)
+
+    def legacy(row, operation):
+        return estimate_fields(row, operation, labels)
+
+    def retrieve(operation):
+        def consult(task, visuals, limit):
+            answer = model_json(client, task, images=visuals, max_tokens=limit)
+            return answer, getattr(client, "last_usage", None)
+
+        retrieval.run(consult, operation, stock or {})
+
+    estimate_route(
+        ask,
+        operations,
+        surfaces,
+        evidence,
+        blank,
+        stock,
+        book,
+        legacy,
+        retrieve=retrieve if retrieval else None,
+    )
+    if retrieval:
+        for operation in operations:
+            fields = operation.get("calculation", {}).get("fields", {})
+            basis = fields.get("time_basis", {})
+            if basis.get("shared_setup") or basis.get("batch_setups"):
+                retrieval.nii.link(operation, stock or {})
+    if any("calculation" not in op for op in operations):
+        checks.append(
+            "Часть операций без расчёта. Проверьте незавершённые запросы."
+        )
 
 
 def estimate_fields(row, operation, labels):
@@ -922,40 +963,20 @@ def estimate_fields(row, operation, labels):
         raise ValueError(
             "Не суммируйте группы. Выберите одну выноску и проверьте count."
         )
-    transition = {
-        key: step.get(key)
-        for key in (
-            "before",
-            "after",
-            "diameter",
-            "speed",
-            "feed",
-            "passes",
-            "count",
-            "length",
-            "teeth",
-            "surface_id",
-        )
-    }
-    transition["method"] = operation["kind"]
-    transition["mode_reference"] = check_text(step.get("mode_reference"), 600)
-    return {
-        "scenario": True,
-        "batch_size": row.get("batch_size"),
-        "batch_reference": check_text(row.get("batch_reference"), 600),
-        "piece_reference": check_text(row.get("piece_reference"), 600),
-        "auxiliary": row.get("auxiliary"),
-        "service": row.get("service"),
-        "rest": row.get("rest"),
-        "setups": [
+    request = {
+        "steps": [
             {
-                "prepare": row.get("prepare"),
-                "finish": row.get("finish"),
-                "setup_reference": check_text(row.get("setup_reference"), 600),
-                "transitions": [transition],
+                "id": "1.1",
+                "surface_id": step["surface_id"],
+                "drawing_ref": None,
+                "labels": dict(enumerate(labels[step["surface_id"]])),
+                "count": step.get("count") or 1,
             }
-        ],
+        ]
     }
+    return proposed_inputs(
+        operation, request, {"steps": {"1.1": step}}, None, None
+    )
 
 
 def build_process_draft(
@@ -966,8 +987,10 @@ def build_process_draft(
     catalog,
     *,
     client=None,
+    norms=None,
     variant=None,
     changes=None,
+    retrieval=None,
 ):
     if client is None:
         client = QwenClient()
@@ -982,6 +1005,7 @@ def build_process_draft(
     updates = inputs.get("engineer_records", {})
     decisions = review_decisions(changes, variant)
     inputs["engineer_decisions"] = decisions
+    inputs["stock_sources"] = (norms or {}).get("stock", {})
     prior = (changes or {}).get("route")
     if prior is not None:
         if (
@@ -1012,6 +1036,7 @@ def build_process_draft(
                 if item["status"] == "zone"
             },
             "bound_annotations": {key: evidence[key] for key in bound_refs},
+            "axial_profile": inputs.get("axial_profile"),
             "labels": {
                 key: [item["label"], item.get("box")]
                 for key, item in evidence.items()
@@ -1038,8 +1063,44 @@ def build_process_draft(
             for item in observations
             if not variant or not variant.conflicts(item["text"])
         ]
+        if inputs.get("axial_profile"):
+            for key, zone in inputs["axial_profile"]["zones"].items():
+                evidence[key]["profile_candidates"] = zone["candidates"]
         plan = model_json(client, inputs, max_tokens=10000)
         operations, checks = normalize_plan(plan, evidence)
+        if not inputs.get("engineer_route"):
+            scope_audit = {}
+            expanded = review_turning_plan(
+                lambda task: model_json(client, task, max_tokens=3000),
+                plan,
+                surfaces,
+                evidence,
+                variant,
+                MAX_OPERATIONS,
+                audit=scope_audit,
+            )
+            if expanded is not plan:
+                plan = expanded
+                operations, checks = normalize_plan(plan, evidence)
+                checks.extend(plan.get("scope_warnings", []))
+                for op, raw in zip(operations, plan["operations"]):
+                    if raw.get("scope_hold"):
+                        op["hold"] = raw["scope_hold"]
+                    if raw.get("scope_review"):
+                        op["scope_review"] = raw["scope_review"]
+                        op["checks"].append(raw["scope_review"]["reason"])
+                        replacement = raw["scope_review"].get(
+                            "replaced_common_pass"
+                        )
+                        if replacement:
+                            op["checks"].append(
+                                "Замена общего прохода · "
+                                + replacement["reason"]
+                            )
+                for index, event in scope_audit.items():
+                    op = operations[index]
+                    op["scope_audit"] = event
+                    op["checks"].extend(event["rejected"])
         link_operations(surfaces, operations, plan)
     except MODEL_ERRORS as error:
         raise ProcessUnavailable(
@@ -1078,6 +1139,8 @@ def build_process_draft(
                 "transitions": [operation["action"]],
             }
         ]
+    preliminary = plan_work(plan, operations, surfaces, evidence, variant)
+    stock = stock_review(plan, evidence, inputs["stock_sources"])
     blank = check_text(plan.get("blank"), 600)
     if variant and variant.conflicts(blank):
         blank = ""
@@ -1192,7 +1255,30 @@ def build_process_draft(
             **sources_loaded,
         )
 
-    estimate_operations(client, operations, surfaces, evidence, blank, checks)
+    estimate_operations(
+        client,
+        operations,
+        surfaces,
+        evidence,
+        blank,
+        checks,
+        stock=stock,
+        book=(norms or {}).get("handbook"),
+        images=images,
+        retrieval=retrieval,
+    )
+    for operation in operations:
+        if operation["kind"] not in CUTTING or not operation.get(
+            "calculation"
+        ):
+            continue
+        operation["tools"] = list(
+            dict.fromkeys(
+                item["resource"]["tool_id"]
+                for _, item, _ in input_steps(operation["calculation"])
+                if item.get("resource", {}).get("tool_id")
+            )
+        )
     if not surfaces:
         checks.append(
             "Qwen не вернула карту с привязками. Полнота маршрута не подтверждена."
@@ -1209,24 +1295,45 @@ def build_process_draft(
         refs.update(item["id"] for item in variant_info["lengths"])
     refs.update(bound_refs)
     refs.update(updates)
-    return {
-        "status": "draft",
-        "blank": blank,
-        "operation_kinds": {key: title for key, (title, _) in KINDS.items()},
-        "history": [],
-        "corrections": len(set(removed) | set(updates)),
-        "model": client.model,
-        "variant": variant_info,
-        "surfaces": surfaces,
-        "audit_status": audit_status,
-        "findings": findings,
-        "decisions": decisions,
-        "operations": operations,
-        "bound_refs": bound_refs,
-        "evidence": {
-            key: item for key, item in evidence.items() if key in refs
-        },
-        "checks": checks,
-        "warning": warning,
-        "sources_loaded": sources_loaded,
-    }
+    refs.update(stock["drawing_refs"])
+    for operation in operations:
+        for _, step, _ in input_steps(operation.get("calculation", {})):
+            refs.update(step.get("length_source", {}).get("refs", []))
+    draft = finalize(
+        {
+            "status": "draft",
+            "parameter_version": 2,
+            "versions": calculation_versions(process_skill(), norms),
+            "axial_profile": inputs.get("axial_profile", {}),
+            "preliminary": preliminary,
+            "stock": stock,
+            "blank": blank,
+            "operation_kinds": {
+                key: title for key, (title, _) in KINDS.items()
+            },
+            "history": [],
+            "corrections": len(set(removed) | set(updates)),
+            "model": client.model,
+            "variant": variant_info,
+            "surfaces": surfaces,
+            "audit_status": audit_status,
+            "findings": findings,
+            "decisions": decisions,
+            "operations": operations,
+            "bound_refs": bound_refs,
+            "evidence": {
+                key: item for key, item in evidence.items() if key in refs
+            },
+            "checks": checks,
+            "warning": warning,
+            "sources_loaded": sources_loaded,
+        }
+    )
+
+    def explain(task):
+        return model_json(client, task, max_tokens=3500)
+
+    explain_results(explain, draft)
+    if retrieval:
+        draft["retrieval"] = retrieval.report()
+    return draft

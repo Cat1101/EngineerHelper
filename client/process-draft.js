@@ -317,6 +317,9 @@ export function processPanel(draft, review, controls) {
   }
   if (!draft) return panel;
   panel.append(routeToolbar(draft, controls));
+  if (controls.openPlantArchive && !controls.stale && !controls.pending && !draft.decisions_pending && draft.operations.length) {
+    panel.append(button("Архив предприятия", controls.openPlantArchive));
+  }
   if (draft.surfaces) panel.append(surfaceTree(draft, review, controls));
   if (draft.findings) panel.append(auditPanel(draft, controls));
   if (draft.decisions?.length) {

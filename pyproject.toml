@@ -23,6 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 archived-scans = ["onnxruntime>=1.17,<2"]
 plant-catalog = ["openpyxl>=3.1,<4"]
+knowledge = ["openpyxl>=3.1,<4", "onnxruntime>=1.17,<2", "tokenizers>=0.21,<1"]
 dev = ["ruff>=0.15,<0.16"]
 
 [project.scripts]
@@ -33,7 +34,7 @@ engineer-analyze = "engineer_helper.cli:main"
 where = ["backend"]
 
 [tool.setuptools.package-data]
-engineer_helper = ["page.html", "skills/qwen-scan-dimensions/*.md", "skills/qwen-scan-dimensions/references/*.md", "skills/pdf-geometry/*.md", "skills/plant-resources/*.md", "skills/process-draft/*.md"]
+engineer_helper = ["page.html", "labor.html", "skills/qwen-scan-dimensions/*.md", "skills/qwen-scan-dimensions/references/*.md", "skills/pdf-geometry/*.md", "skills/plant-resources/*.md", "skills/process-draft/*.md"]
 
 [tool.ruff]
 line-length = 79
