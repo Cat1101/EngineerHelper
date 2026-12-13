@@ -547,19 +547,71 @@ async function buildProcess(drawing) {
       }];
       drawing.review_state.checked = false;
     }
-    if (variant) {
-      drawing.process_runs = { ...drawing.process_runs, [variant]: { draft: result, review: {}, stale: false } };
-    } else {
-      drawing.process_draft = result;
-      drawing.process_review = {};
-      drawing.process_stale = false;
-    }
+    storeProcess(drawing, result);
     await persistDraft();
   } catch (error) {
     processErrors.set(drawing, error.message);
   } finally {
     processRequests.delete(drawing);
     if (drawing === current && activeTab === "process") renderDetails();
+  }
+}
+
+function storeProcess(drawing, result, imported = false) {
+  const variant = result.variant?.id;
+  if (variant) {
+    drawing.process_variant = variant;
+    drawing.process_runs = {
+      ...drawing.process_runs, [variant]: { draft: result, review: {}, stale: false, imported },
+    };
+  } else {
+    drawing.process_draft = result;
+    drawing.process_review = {};
+    drawing.process_stale = false;
+    drawing.process_imported = imported;
+  }
+}
+
+async function openSavedRoute(file) {
+  const drawing = current;
+  if (!file || !drawing?.pdf_text) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (drawing !== current || processRequests.has(drawing)) return;
+    const run = data.process_runs?.[data.process_variant];
+    const draft = run?.draft || data.process_draft || data;
+    if (draft.source?.sha256 !== drawing.source.sha256 || draft.source?.page !== drawing.source.page) {
+      throw new Error("Маршрут относится к другому PDF или листу.");
+    }
+    const variants = drawing.process_variants;
+    const id = draft.variant?.id;
+    if (!variants || (variants.length ? !variants.some(v => v.id === id) : id)) {
+      throw new Error("Проверьте исполнение чертежа и повторите загрузку.");
+    }
+    if (run?.stale || data.process_stale || draft.corrections || processChanges(drawing) || edit) {
+      throw new Error("Для загрузки нужен исходный лист без правок и актуальный маршрут.");
+    }
+    if (id ? drawing.process_runs?.[id]?.draft : drawing.process_draft) {
+      throw new Error("Для этого исполнения уже есть маршрут. Откройте исходный PDF отдельно.");
+    }
+    if (!draft.operations?.length || !draft.evidence || draft.status === "approved" || draft.approval) {
+      throw new Error("Выберите непустой черновой маршрут до согласования.");
+    }
+    // Validate compatibility with both views before mutating the working drawing.
+    const preview = { ...drawing };
+    storeProcess(preview, draft, true);
+    renderProcess(preview);
+    if (draft.standard?.modes) engineerView(draft);
+    storeProcess(drawing, draft, true);
+    drawing.review_state.checked = false;
+    processErrors.delete(drawing);
+    selectRegion(null, false);
+    setTab("process");
+    notice();
+    await persistDraft();
+  } catch (error) {
+    notice(error instanceof TypeError || error instanceof SyntaxError
+      ? "Откройте файл маршрута EngineerHelper в формате JSON." : error.message, true);
   }
 }
 
@@ -570,6 +622,7 @@ async function loadProcessVariants(drawing) {
     const result = await json(`./api/process-variants?${query}`);
     if (drawing !== current) return;
     drawing.process_variants = result.variants;
+    byId("open-route").hidden = false;
   } catch (error) {
     processErrors.set(drawing, error.message);
   } finally {
@@ -580,7 +633,8 @@ async function loadProcessVariants(drawing) {
 function activeProcess(drawing) {
   if (drawing.pdf_text && !drawing.process_variants) return {};
   if (drawing.process_variants?.length) return drawing.process_runs?.[drawing.process_variant] || {};
-  return { draft: drawing.process_draft, review: drawing.process_review, stale: drawing.process_stale };
+  return { draft: drawing.process_draft, review: drawing.process_review, stale: drawing.process_stale,
+    imported: drawing.process_imported };
 }
 
 function withdrawStandard(draft) {
@@ -750,7 +804,9 @@ function renderDetails() {
   if (!current) return;
   ui.workspace.dataset.tab = activeTab;
   const variant = current.process_variants?.find(item => item.id === current.process_variant);
-  byId("variant-name").textContent = variant?.name || "";
+  byId("open-route").hidden = !current.pdf_text || !current.process_variants || processRequests.has(current);
+  byId("variant-name").textContent = [variant?.name, activeProcess(current).imported && "Сохранённый расчёт"]
+    .filter(Boolean).join(" · ");
   byId("card-panel-title").textContent = tabs.find(item => item.dataset.tab === activeTab).textContent;
   const { card, machine_hints: machines } = current;
   if (activeTab === "dimensions") {
@@ -1338,6 +1394,11 @@ for (const [index, button] of tabs.entries()) {
   });
 }
 ui.uploadButton.addEventListener("click", () => ui.upload.click());
+byId("open-route").onclick = () => byId("route-file").click();
+byId("route-file").onchange = event => {
+  openSavedRoute(event.target.files[0]);
+  event.target.value = "";
+};
 ui.attachPdf.addEventListener("click", () => ui.originalPdf.click());
 ui.originalPdf.addEventListener("change", () => {
   const file = ui.originalPdf.files[0];
