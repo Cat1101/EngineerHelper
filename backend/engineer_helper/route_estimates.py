@@ -12,6 +12,7 @@ from .missing_parameters import fill_missing_parameters
 from .plant_resources import MODEL_ERRORS, check_text
 from .route_knowledge import questions
 from .route_plan import positive
+from .stroke_edges import check_proposed_exits
 from .thread_labels import normalize_thread_text, thread_callout
 from .time_actions import (
     action_request,
@@ -292,6 +293,8 @@ def proposed_inputs(operation, request, row, book, stock):
         fields["setups"][index]["transitions"].append(step)
     apply_machine(operation, row, fields, book, stock)
     if operation["kind"] == "turning":
+        for setup in fields["setups"]:
+            check_proposed_exits(setup["transitions"])
         fields["assume_p3"] = row.get("assume_p3") is True and bool(
             fields["conditions"]
         )
@@ -339,10 +342,8 @@ def turning_feedback(request, fields, stock):
             issues.extend(
                 f"{marker} · {issue}" for issue in step.get("issues", [])
             )
-            if any(step.get(key) is None for key in ("approach", "overrun")):
-                issues.append(f"{marker} · уточнить подвод и перебег в мм")
-            elif not step.get("zero_reason") and any(
-                permitted_zero("turning", key, step[key])
+            if not step.get("zero_reason") and any(
+                permitted_zero("turning", key, step.get(key))
                 and not step.get("assumptions", {})
                 .get(key, {})
                 .get("zero_reason")

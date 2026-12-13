@@ -8,6 +8,7 @@ from time import perf_counter
 from .machining_time import calculate_operation
 from .plant_resources import MODEL_ERRORS
 from .route_knowledge import missing_targets
+from .stroke_edges import adjacent_edges, verify_exit
 from .time_assumptions import (
     MODE,
     TRAVEL,
@@ -164,6 +165,9 @@ def gap_groups(operation, stock, evidence):
             "context": step_context(step, evidence),
             "setup": operation["setups"][i]["name"],
         }
+        edges = adjacent_edges(fields["setups"][i]["transitions"], step)
+        if edges:
+            group[scope]["neighbors"] = edges
         if len(group) == 6 and (i, j) != (
             len(fields["setups"]) - 1,
             len(fields["setups"][-1]["transitions"]) - 1,
@@ -208,7 +212,8 @@ def fill_task(operation, stock, targets):
     }
 
 
-def apply_values(fields, scope, values, units, stock):
+def apply_values(fields, scope, values, target, stock):
+    units = target["missing"]
     errors = {}
     if scope == "operation":
         row = fields
@@ -226,6 +231,8 @@ def apply_values(fields, scope, values, units, stock):
             mode[name] = proposal
             continue
         try:
+            if name == "overrun":
+                verify_exit(proposal, target.get("neighbors"))
             if name == "service_rest_percent":
                 if (
                     not isinstance(proposal, dict)
@@ -294,9 +301,7 @@ def apply_answer(operation, targets, reply, stock):
         if scope not in targets or not isinstance(changes, dict):
             rejected[scope] = "Адрес не запрошен или нет объекта"
             continue
-        issues = apply_values(
-            fields, scope, changes, targets[scope]["missing"], stock
-        )
+        issues = apply_values(fields, scope, changes, targets[scope], stock)
         if issues:
             rejected[scope] = issues
     result = calculate_operation(fields)

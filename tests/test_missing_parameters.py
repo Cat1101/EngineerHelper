@@ -105,6 +105,34 @@ class ParameterReviewTests(unittest.TestCase):
         self.assertIsNotNone(self.op["calculation"]["summary"][1]["value"])
         self.assertIsNone(self.op["calculation"]["summary"][2]["value"])
 
+    def test_adjacent_higher_shoulder_blocks_exit_without_losing_other_steps(
+        self,
+    ):
+        steps = self.fields["setups"][0]["transitions"]
+        steps[0]["after"] = 41
+        for index, step in enumerate(steps[:2]):
+            step["length_source"] = {
+                "ends": [100 + 50 * index, 150 + 50 * index],
+                "axis": "horizontal",
+                "mm": 15,
+                "refs": ["r"],
+            }
+
+        def ask(task):
+            targets = task["targets"]
+            result = response(targets)
+            for scope in targets:
+                result["values"][scope]["overrun"]["edge"] = "start"
+            if "rejected" in task:
+                self.assertIn("уступ", str(task["rejected"]))
+                self.assertEqual(list(targets), ["step.1.2"])
+            return result
+
+        self.run_fill(ask)
+        checked = self.op["calculation"]["fields"]["setups"][0]["transitions"]
+        self.assertIsNone(checked[1]["overrun"])
+        self.assertEqual(checked[0]["overrun"], 2)
+
     def test_budget_and_stagnation(self):
         self.assertEqual(
             self.run_fill(None, budget=FillBudget(max_calls=0)).calls, 0

@@ -19,6 +19,10 @@ def validate_assumption(name, raw, unit):
     if not isinstance(raw, dict):
         raise TypeError("Нет объекта допущения")
     allowed = FIELDS | {"action"} if name == "minutes" else FIELDS
+    if name == "overrun":
+        allowed = allowed | {"edge"}
+        if "edge" in raw and raw["edge"] not in ("start", "end"):
+            raise ValueError("Неизвестный край хода")
     if set(raw) - allowed:
         raise ValueError("Лишнее поле или ссылка вне выдачи")
     if raw.get("unit") != unit:
@@ -39,7 +43,15 @@ def validate_assumption(name, raw, unit):
     if name in {"passes", "load"} and not float(value).is_integer():
         raise ValueError("Требуется целое число")
     for key in sorted(DESCRIPTION):
-        if not check_text(raw.get(key), 450):
+        if key == "reason" and value == 0 and not raw.get("reason"):
+            continue
+        if check_text(raw.get(key), 450).casefold() in {
+            "",
+            "null",
+            "none",
+            "-",
+            "нет",
+        }:
             raise ValueError(
                 f"{key} · требуется строка длиной от 1 до 450 символов"
             )
@@ -77,7 +89,10 @@ def select_assumption(row, name, raw, unit):
         raise ValueError("Нельзя заменять карту или обходить её ограничения")
     value = validate_assumption(name, raw, unit)
     row[name] = value
-    row.setdefault("assumptions", {})[name] = dict(raw)
+    record = dict(raw)
+    if not value and not record.get("reason"):
+        record["reason"] = raw["zero_reason"]
+    row.setdefault("assumptions", {})[name] = record
 
 
 def read_assumptions(step, raw):

@@ -32,6 +32,7 @@ class AssumptionTests(unittest.TestCase):
             offer(0, "мм"),
             offer(3, "мм", evidence_id="made-up"),
             offer(3, "мм", alternative=""),
+            offer(3, "мм", alternative="null"),
             offer(3, "мм", verify=""),
             offer(3, "мм", reason=""),
         ):
