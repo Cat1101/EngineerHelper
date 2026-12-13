@@ -137,6 +137,12 @@ def handbook_skill(reading):
     return (directory / filename).read_text(encoding="utf-8")
 
 
+@lru_cache(maxsize=1)
+def tapping_skill():
+    path = Path(__file__).parent / "skills/process-draft/tapping.md"
+    return path.read_text(encoding="utf-8")
+
+
 def sheet_text(
     path, page, variant=None, *, suppressed=(), size=None, evidence=None
 ):
@@ -847,6 +853,12 @@ def model_json(client, task, *, images=(), max_tokens):
     if effort is None and client.model == "qwen/qwen4-35b-a3b":
         effort = "none"
     instructions = stage_instructions(task.get("stage"))
+    if task.get("stage") == "estimate" and any(
+        step.get("phase") == "tap"
+        for operation in task.get("operations", [])
+        for step in operation.get("steps", [])
+    ):
+        instructions += "\n" + tapping_skill()
     if task.get("stage") == "knowledge" and task.get("reading_pages"):
         instructions += "\n" + handbook_skill(True)
 
@@ -1397,6 +1409,7 @@ def build_process_draft(
                         process_skill(),
                         handbook_skill(False),
                         handbook_skill(True),
+                        tapping_skill(),
                     ]
                 ),
                 norms,

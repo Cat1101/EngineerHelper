@@ -3,6 +3,7 @@
 from .nii_links import link_dependencies
 from .parameters import derive, parameter, status_of
 from .route_plan import positive
+from .thread_preparation import checked_card
 from .time_coverage import CUTTING, input_steps
 from .turning_norms import PASSPORT, model_profile
 from .turning_schedule import CATALOG, SETTINGS, verified_passes
@@ -124,6 +125,15 @@ def inputs(graph, row, scope, units, reference, scenario, proposal, evidence):
         verify = "Сверить основание и условия у технолога" if scenario else ""
         ids = []
         problems = []
+        if name in row.get("pilot_card", {}).get("values", {}):
+            card = checked_card(row, evidence)
+            if not card:
+                problems.append("Проверить строку подготовки резьбы и выноску")
+            else:
+                origin = "document"
+                ids = [row["drawing_ref"], card["material_ref"]]
+                reason = card["source"] + " · " + card["id"]
+                verify = "Проверить подготовку отверстия и допуск под режущий метчик"
         if name == "length" and row.get("length_source"):
             length = row["length_source"]
             ids = length.get("refs", [])

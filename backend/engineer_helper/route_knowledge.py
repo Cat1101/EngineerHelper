@@ -61,7 +61,7 @@ class SearchLimits:
 
 
 def command_signature(command):
-    if command.get("tool") in {"search_handbook", "read_handbook"}:
+    if command.get("tool") in ("search_handbook", "read_handbook"):
         return canonical(
             {
                 "tool": command["tool"],

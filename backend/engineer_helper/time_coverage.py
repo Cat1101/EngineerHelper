@@ -5,6 +5,7 @@ import re
 
 from .finishing_allowance import allowance_issue
 from .pdf_dimensions import spline_signatures
+from .thread_preparation import checked_card, method_for, verify_pair
 
 CUTTING = {
     "turning",
@@ -112,7 +113,8 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
         identity = step.get("surface_id")
         planned = work.get(position)
         if planned and (
-            step.get("method") != operation["kind"]
+            step.get("method") != method_for(operation["kind"], planned)
+            or step.get("phase") != planned.get("phase")
             or identity != planned["surface_id"]
             or step.get("drawing_ref") != planned.get("drawing_ref")
             or step.get("zones") != planned.get("zones")
@@ -126,6 +128,18 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
             linked.add(planned["surface_id"])
             chains.setdefault(planned["surface_id"], []).append((key, {}, {}))
             continue
+        if step.get("phase"):
+            if not planned or not checked_card(step, evidence):
+                reasons.append(
+                    f"{key} · нет подтверждённой строки подготовки резьбы"
+                )
+            if step["phase"] == "tap":
+                transitions = calculation["fields"]["setups"][i]["transitions"]
+                problem = verify_pair(transitions[j - 1] if j else None, step)
+                if problem:
+                    reasons.append(f"{key} · {problem}")
+            elif work.get((i, j + 1), {}).get("phase") != "tap":
+                reasons.append(f"{key} · не учтено нарезание резьбы")
         if step.get("zones") and (
             not planned
             or not planned.get("common_basis")

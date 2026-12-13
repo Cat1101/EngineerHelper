@@ -19,6 +19,12 @@ from .thread_labels import (
     normalize_thread_text,
     thread_callout,
 )
+from .thread_preparation import (
+    apply_pilot,
+    attach_options,
+    method_for,
+    verify_pair,
+)
 from .time_actions import (
     action_request,
     action_scenarios,
@@ -62,6 +68,7 @@ def requests_for(operation, labels):
                 "surface_id": item["surface_id"],
                 "labels": labels.get(item["surface_id"], {}),
                 "drawing_ref": item.get("drawing_ref"),
+                **({"phase": item["phase"]} if item.get("phase") else {}),
                 "count": item.get("count") or 1,
                 "zones": [
                     {**zone, "labels": labels.get(zone["surface_id"], {})}
@@ -136,7 +143,7 @@ def validate_geometry(step, request):
         ),
         None,
     )
-    if thread:
+    if thread and not step.get("pilot_card"):
         diameters = {
             positive(match[1])
             for text in labels.values()
@@ -148,7 +155,7 @@ def validate_geometry(step, request):
             if method == "drilling":
                 step["diameter"] = None
             issues.append("Нет отдельной выноски диаметра подготовки резьбы")
-    if method == "threading":
+    if method == "threading" and not step.get("pilot_card"):
         if external and step.get("internal"):
             issues.append("Наружная резьба обозначена как внутренняя")
         if not group:
@@ -187,7 +194,7 @@ def read_step(operation, request, raw):
     if not isinstance(raw, dict):
         raw = {}
     kind = operation["kind"]
-    method = kind if kind in METHODS else "timed"
+    method = method_for(kind, request) if kind in METHODS else "timed"
     step = {
         "method": method,
         "surface_id": request["surface_id"],
@@ -223,7 +230,19 @@ def read_step(operation, request, raw):
         step.setdefault("approach", None)
         step.setdefault("overrun", None)
     label = request["labels"].get(request["drawing_ref"], "")
-    issues = validate_geometry(step, request)
+    issues = []
+    if request.get("phase"):
+        step["phase"] = request["phase"]
+        issue = apply_pilot(step, request, raw)
+        if issue:
+            issues.append(issue)
+        if step["phase"] == "tap":
+            step["hole_type"] = check_text(raw.get("hole_type"), 20)
+            step["reverse_same_speed"] = raw.get("reverse_same_speed") is True
+            step["reverse_basis"] = check_text(raw.get("reverse_basis"), 400)
+            if not step["reverse_basis"] or not step["reverse_same_speed"]:
+                issues.append("Не обоснован обратный ход метчика")
+    issues.extend(validate_geometry(step, request))
     if "travel_dimensions" in request:
         check_length(step, raw, request["travel_dimensions"], issues)
     if request.get("zones") and step["cut"] not in {
@@ -320,12 +339,37 @@ def proposed_inputs(operation, request, row, book, stock):
         if index == len(fields["setups"]):
             fields["setups"].append({"setup_reference": "", "transitions": []})
         raw = raw_steps.get(item["id"])
+        if item.get("phase") == "pilot" and isinstance(raw, dict):
+            # A single pair can share the cutting process chosen for its tap.
+            tap = raw_steps.get(request["steps"][-1]["id"])
+            if isinstance(tap, dict) and len(request["steps"]) == 2:
+                raw = {
+                    "thread_table_id": tap.get("thread_table_id"),
+                    "thread_process": tap.get("thread_process"),
+                    **raw,
+                }
         if "axial_dimensions" in request:
             item = {**item, "axial_dimensions": request["axial_dimensions"]}
         if "travel_dimensions" in request:
             item = {**item, "travel_dimensions": request["travel_dimensions"]}
         step = read_step(operation, item, raw)
-        fields["setups"][index]["transitions"].append(step)
+        transitions = fields["setups"][index]["transitions"]
+        if step.get("phase") == "tap":
+            problem = verify_pair(
+                transitions[-1] if transitions else None, step
+            )
+            if problem:
+                step["issues"].append(problem)
+                if transitions and "запаса хода" in problem:
+                    transitions[-1]["issues"].append(
+                        "Перепроверить глубину сверления вместе с длиной резьбы"
+                    )
+            tools = positive(row.get("tool_count"))
+            if not tools or not tools.is_integer() or tools < 2:
+                raise ValueError(
+                    "Для сверла и метчика нужны минимум два инструмента"
+                )
+        transitions.append(step)
     apply_machine(operation, row, fields, book, stock)
     if operation["kind"] == "turning":
         for setup in fields["setups"]:
@@ -376,7 +420,7 @@ def travel_feedback(request, fields):
     for i, setup in enumerate(fields["setups"], 1):
         for j, step in enumerate(setup["transitions"], 1):
             for issue in step.get("issues", []):
-                if issue.startswith(retryable):
+                if issue.startswith(retryable) or step.get("phase"):
                     issues.append(f"{i}.{j} · {issue}")
     return issues
 
@@ -774,6 +818,7 @@ def route_requests(operations, surfaces, evidence, stock):
         if request["kind"] in CUTTING:
             request["first_cut"] = True
             break
+    attach_options(requests, stock or {}, evidence)
     return by_number, requests
 
 

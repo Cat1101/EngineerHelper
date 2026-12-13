@@ -104,7 +104,8 @@ export function engineerView(draft, openDrawing) {
     for (const [i, setup] of fields.setups.entries()) {
       for (const [j, step] of setup.transitions.entries()) {
         const result = calc.setups[i].transitions[j];
-        const description = step.assumptions?.minutes?.action || evidence[step.drawing_ref]?.label || op.title;
+        const phase = {pilot: "Сверление под резьбу · ", tap: "Метчик · "}[step.phase] || "";
+        const description = phase + (step.assumptions?.minutes?.action || evidence[step.drawing_ref]?.label || op.title);
         for (const id of [step.drawing_ref, ...(step.length_source?.refs || []), ...(step.action_refs || [])]) refs.add(id);
         entries.push([i + 1 + "." + (j + 1), description, number(step.count), number(step.before), number(step.after),
           number(step.length), number(step.approach), number(step.overrun), number(step.passes),
@@ -128,6 +129,14 @@ export function engineerView(draft, openDrawing) {
           item.scope === "batch" ? "На партию" : "На деталь", item.verify]));
     }
     const proof = fold(parent, "Источники, допущения и формулы");
+    for (const setup of fields.setups) {
+      for (const step of setup.transitions) {
+        const card = step.pilot_card;
+        if (card && step.phase === "pilot") add(proof, "p", card.source + " · Ø" + number(card.pilot_mm) +
+          " +" + number(card.upper_mm) + " мм · шаг " + number(card.pitch_mm) + " мм");
+        if (step.reverse_basis) add(proof, "p", "Обратный ход метчика · " + step.reverse_basis);
+      }
+    }
     for (const note of Object.values(op.retrieval?.readings || {})) {
       add(proof, "h4", note.document + " · " + note.edition + " · с. " + note.page);
       add(proof, "p", "Интерпретация Qwen · " + note.method);

@@ -11,6 +11,7 @@ from .calculation_versions import formula_version
 from .machining_time import calculate_operation
 from .route_totals import summarize
 from .thread_labels import normalize_thread_text
+from .thread_preparation import method_for
 from .time_coverage import CUTTING, input_steps
 
 
@@ -52,10 +53,10 @@ def repeat_count(label):
 def transition_bindings(operations, ref, applicable, expected):
     bindings = []
     for op in operations:
-        if op["kind"] not in applicable:
-            continue
         for i, group in enumerate(op.get("work", []), 1):
             for j, step in enumerate(group, 1):
+                if method_for(op["kind"], step) not in applicable:
+                    continue
                 for zone in step.get("zones") or [step]:
                     if zone.get("drawing_ref") != ref:
                         continue
@@ -166,8 +167,8 @@ def evaluate(draft, spec):
         ]
         == spec["tap"]
         for op in operations
-        if op["kind"] == "threading"
         for _, step, _ in input_steps(op.get("calculation", {}))
+        if step.get("method") == "threading"
         if any(
             label_matches(value, labels.get(step.get("drawing_ref"), ""))
             for value in spec.get("labels", [])

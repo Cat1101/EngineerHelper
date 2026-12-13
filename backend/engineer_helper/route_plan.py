@@ -7,6 +7,7 @@ from copy import deepcopy
 from .finishing_allowance import allowance_issue, declared_allowance
 from .plant_resources import check_text
 from .surfaces import known_ids
+from .thread_preparation import plan_tapping
 from .time_coverage import CUTTING, final_interval
 
 GROUP = re.compile(r"(\d+)\s*(?:отв|сфер|паз|шт)", re.IGNORECASE)
@@ -246,4 +247,5 @@ def plan_work(plan, operations, surfaces, evidence, variant):
                     {"name": name, "transitions": texts}
                 )
                 operation["work"].append(batch)
+    plan_tapping(operations, evidence)
     return deepcopy(operations)

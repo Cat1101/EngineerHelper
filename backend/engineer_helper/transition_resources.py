@@ -15,6 +15,11 @@ def incompatibility(item, callout, method, step):
         return "Нет положительного остатка"
     name = item["name"].casefold()
     if method == "threading" and callout:
+        if step.get("phase") == "tap" and (
+            "метчик" not in name
+            or re.search(r"бесструж|раскат|формующ|выдавлив", name)
+        ):
+            return "Для этой строки нужен режущий метчик"
         if (callout.get("tolerance") or "").endswith(
             ("g", "h")
         ) and "метчик" in name:
@@ -133,7 +138,7 @@ def apply_machine(operation, row, fields, book, stock=None):
                 if key in bounds:
                     step[key] = bounds[key]
             if (
-                operation["kind"] == "drilling"
+                step.get("method") == "drilling"
                 and steel
                 and "steel_drill_mm" in bounds
             ):
