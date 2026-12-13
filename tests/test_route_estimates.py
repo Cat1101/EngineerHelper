@@ -9,9 +9,11 @@ from engineer_helper.route_estimates import (
     check_diameter_chain,
     estimate_route,
     mark_stock_entries,
+    merge_travel_retry,
     previous_sizes,
     read_step,
     route_requests,
+    travel_feedback,
     turning_feedback,
 )
 from engineer_helper.thread_labels import (
@@ -250,6 +252,42 @@ class EstimateTests(unittest.TestCase):
             self.assertIn("подготовки", str(step["issues"]))
         self.assertIsNone(external_thread_callout("M12-6H"))
         self.assertIsNone(external_thread_callout("M48×1,5-6g постороннее"))
+
+    def test_travel_retry_preserves_accepted_geometry_and_machine(self):
+        first = {"length_refs": ["a"]}
+        steps = [{"length_source": {"refs": ["a"]}}, {"issues": ["Нет длины"]}]
+        operation = {
+            "proposal": {
+                "machine_id": "M",
+                "steps": {"1.1": first, "1.2": {}},
+            },
+            "calculation": {"fields": {"setups": [{"transitions": steps}]}},
+        }
+        request = {
+            "travel_dimensions": {"a": {}, "b": {}},
+            "steps": [{"id": "1.1"}, {"id": "1.2"}],
+        }
+        reply = {"steps": {"1.1": {}, "1.2": {"length_refs": ["b"]}}}
+        merged = merge_travel_retry(operation, request, reply)
+        self.assertEqual(merged["steps"]["1.1"], first)
+        self.assertEqual(merged["steps"]["1.2"], reply["steps"]["1.2"])
+        self.assertEqual(operation["proposal"]["steps"]["1.2"], {})
+        with self.assertRaises(ValueError):
+            merge_travel_retry(operation, request, dict(reply, machine_id="X"))
+
+    def test_travel_feedback_requires_drawn_options_and_no_hold(self):
+        request = {"kind": "drilling", "travel_dimensions": {"a": {"mm": 25}}}
+        step = {
+            "issues": [
+                "Не задана осевая длина ступени с привязкой к размерной линии"
+            ]
+        }
+        fields = {"setups": [{"transitions": [{}, step]}]}
+        self.assertIn("1.2 ·", travel_feedback(request, fields)[0])
+        self.assertFalse(
+            travel_feedback(dict(request, hold="Проверить"), fields)
+        )
+        self.assertFalse(travel_feedback({}, fields))
 
     def test_turning_feedback_requires_zero_reason(self):
         request = {"kind": "turning", "axial_dimensions": {}}

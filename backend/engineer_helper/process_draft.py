@@ -13,6 +13,7 @@ from .drawing_variants import REFERENCE_SIZE, mask_image, overlaps, project_box
 from .pdf_dimensions import (
     DEVIATION,
     FIT,
+    HOLES,
     NUMBER,
     page_labels,
     spline_signatures,
@@ -319,6 +320,34 @@ def deviation_signatures(text):
     }
 
 
+def grouped_hole_diameters(operation, evidence):
+    """Confirm only explicit grouped holes referenced by this drilling operation."""
+    if operation.get("kind") != "drilling":
+        return set()
+    confirmed = set()
+    for ref in operation.get("drawing_refs", []):
+        spec = evidence.get(ref, {})
+        label = spec.get("label", "").strip()
+        if (
+            spec.get("status") != "extracted"
+            or spec.get("section", "dimensions") != "dimensions"
+            or spec.get("kind") not in {None, "hole_diameter"}
+            or not HOLES.fullmatch(label)
+        ):
+            continue
+        count = int(re.match(r"\d+", label)[0])
+        diameter = DIAMETER_LABEL.search(label)[1]
+        pattern = (
+            rf"(?<!\d){count}\s*отв(?:ерсти(?:е|я|й)|\.)?\s*"
+            rf"[⌀Ø∅]\s*{re.escape(diameter)}(?!\d|[.,]\d)"
+        )
+        if count > 0 and re.search(
+            pattern, operation["action"], re.IGNORECASE
+        ):
+            confirmed.add(diameter)
+    return confirmed
+
+
 def validate_variant_plan(
     operations, checks, variant, evidence=None, sheet_text=""
 ):
@@ -430,6 +459,7 @@ def validate_variant_plan(
             r"\bрасточ\w*", action, re.IGNORECASE
         ):
             unresolved = set(DIAMETER_LABEL.findall(action)) - verified_holes
+            unresolved -= grouped_hole_diameters(operation, evidence or {})
             if unresolved:
                 labels = ", ".join(f"⌀{value}" for value in sorted(unresolved))
                 operation["hold"] = (

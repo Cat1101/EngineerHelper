@@ -362,6 +362,25 @@ def batches(operations):
         yield group
 
 
+def travel_feedback(request, fields):
+    """Return only fixable errors for a second look at the same drawing."""
+    if not request.get("travel_dimensions") or request.get("hold"):
+        return []
+    retryable = (
+        "Не задана осевая длина",
+        "Диаметр сверла",
+        "Нужен диаметр расточенного",
+        "Не задано число зубьев",
+    )
+    issues = []
+    for i, setup in enumerate(fields["setups"], 1):
+        for j, step in enumerate(setup["transitions"], 1):
+            for issue in step.get("issues", []):
+                if issue.startswith(retryable):
+                    issues.append(f"{i}.{j} · {issue}")
+    return issues
+
+
 def turning_feedback(request, fields, stock):
     if request["kind"] != "turning" or "axial_dimensions" not in request:
         return []
@@ -499,6 +518,36 @@ def check_diameter_chain(fields, previous):
     return issues
 
 
+def merge_travel_retry(operation, request, answer):
+    """Keep accepted steps and their machine when a travel correction is partial."""
+    previous = operation.get("proposal", {})
+    if not request.get("travel_dimensions") or not previous:
+        return answer
+    if not isinstance(answer, dict) or not isinstance(
+        answer.get("steps"), dict
+    ):
+        return answer
+    setups = operation["calculation"]["fields"]["setups"]
+    locked = {
+        f"{i}.{j}"
+        for i, setup in enumerate(setups, 1)
+        for j, step in enumerate(setup["transitions"], 1)
+        if step.get("length_source") and not step.get("issues")
+    }
+    if not locked:
+        return answer
+    if answer.get("machine_id", previous.get("machine_id")) != previous.get(
+        "machine_id"
+    ):
+        raise ValueError("Нельзя менять станок уже проверенного перехода")
+    steps = dict(previous["steps"])
+    for item in request["steps"]:
+        key = item["id"]
+        if key not in locked and key in answer["steps"]:
+            steps[key] = answer["steps"][key]
+    return {**previous, "steps": steps}
+
+
 def request_batch(ask, common, group, by_number, book, legacy):
     remaining = list(group)
     feedback = {}
@@ -559,6 +608,8 @@ def request_batch(ask, common, group, by_number, book, legacy):
             attempt_record = {"proposal": row, "accepted": False}
             op.setdefault("estimate_history", []).append(attempt_record)
             try:
+                if attempt:
+                    row = merge_travel_retry(op, request, row)
                 if (
                     isinstance(row, dict)
                     and "transition" in row
@@ -581,6 +632,7 @@ def request_batch(ask, common, group, by_number, book, legacy):
                 issues = turning_feedback(
                     request, fields, common.get("stock") or {}
                 )
+                issues.extend(travel_feedback(request, fields))
                 issues = list(dict.fromkeys(chain_issues + issues))
                 result = calculate_operation(fields)
             except (ValueError, KeyError, TypeError, AttributeError) as error:

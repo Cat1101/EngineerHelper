@@ -83,6 +83,25 @@ class ProcessDraftTest(unittest.TestCase):
             self.assertEqual("hold" not in operation, confirmed)
             self.assertEqual(bool(operation["searches"]), confirmed)
 
+    def test_grouped_hole_must_match_action_count_reference_and_status(self):
+        for count, ref, status, ok in [
+            (4, "a", "extracted", True),
+            (3, "a", "extracted", False),
+            (4, "b", "extracted", False),
+            (4, "a", "needs_review", False),
+        ]:
+            evidence = {"a": {"status": status, "label": "4 отв. ⌀14"}}
+            operation = {
+                "number": "005",
+                "kind": "drilling",
+                "action": f"Сверление {count} отверстий ⌀14 с фаской.",
+                "drawing_refs": [ref],
+                "checks": [],
+                "searches": [],
+            }
+            validate_variant_plan([operation], [], None, evidence)
+            self.assertEqual("hold" not in operation, ok)
+
     def test_numeric_claims_on_an_unprofiled_page(self):
         actions = [
             "Шлицы 40×h8×2×9g.",
