@@ -40,6 +40,7 @@ from .surfaces import (
 from .thread_labels import normalize_thread_text, thread_callout
 from .time_coverage import CUTTING, input_steps
 from .time_explanation import explain_results
+from .turning_scope import review_turning_plan
 from .vision import encode_image
 
 MAX_OPERATIONS = 18
@@ -733,6 +734,13 @@ def normalize_plan(answer, evidence):
 def stage_instructions(stage):
     instructions = process_skill()
     common, _, estimates = instructions.partition("## Этап estimate")
+    common, _, scope = common.partition("## Этап turning_scope")
+    if stage == "turning_scope":
+        return (
+            common.partition("## Границы исполнения")[0]
+            + "## Этап turning_scope"
+            + scope
+        )
     if stage not in {
         "estimate",
         "actions",
@@ -1048,6 +1056,24 @@ def build_process_draft(
                 evidence[key]["profile_candidates"] = zone["candidates"]
         plan = model_json(client, inputs, max_tokens=10000)
         operations, checks = normalize_plan(plan, evidence)
+        if not inputs.get("engineer_route"):
+            expanded = review_turning_plan(
+                lambda task: model_json(client, task, max_tokens=3000),
+                plan,
+                surfaces,
+                evidence,
+                variant,
+                MAX_OPERATIONS,
+            )
+            if expanded is not plan:
+                plan = expanded
+                operations, checks = normalize_plan(plan, evidence)
+                for op, raw in zip(operations, plan["operations"]):
+                    if raw.get("scope_hold"):
+                        op["hold"] = raw["scope_hold"]
+                    if raw.get("scope_review"):
+                        op["scope_review"] = raw["scope_review"]
+                        op["checks"].append(raw["scope_review"]["reason"])
         link_operations(surfaces, operations, plan)
     except MODEL_ERRORS as error:
         raise ProcessUnavailable(

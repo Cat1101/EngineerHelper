@@ -828,7 +828,9 @@ def labor_rows(parts, criteria):
                 local.get("search"),
                 local.get("find_inventory"),
                 times.get("select"),
-                times.get("plan"),
+                times["plan"] + times.get("turning_scope", 0)
+                if "plan" in times
+                else None,
                 times["estimate"]
                 + times.get("supplement", 0)
                 + times.get("diameter_review", 0)

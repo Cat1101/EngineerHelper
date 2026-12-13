@@ -1,0 +1,134 @@
+import unittest
+from copy import deepcopy
+
+from engineer_helper.process_draft import normalize_plan, stage_instructions
+from engineer_helper.surfaces import link_operations
+from engineer_helper.turning_scope import review_turning_plan
+
+
+class ScopeTests(unittest.TestCase):
+    def setUp(self):
+        self.evidence = {
+            "a": {"label": "⌀70"},
+            "b": {"label": "⌀50"},
+            "c": {"label": "120"},
+            "d": {"label": "2•45°"},
+            "e": {"label": "3•45°"},
+        }
+        self.surfaces = [
+            {"id": "S01", "dimension_refs": ["a"]},
+            {"id": "S02", "dimension_refs": ["b"]},
+        ]
+        self.plan = {
+            "operations": [
+                {
+                    "kind": "turning",
+                    "action": "Черновое точение ступеней. Торцевание. Фаски 2×45° и 3×45°.",
+                    "surface_ids": ["S01", "S02"],
+                    "drawing_refs": list(self.evidence),
+                },
+                {"kind": "inspection", "action": "Контроль"},
+            ]
+        }
+        self.answer = {
+            "reason": "Смена баз между установами",
+            "setups": [
+                {"name": "База справа", "surface_ids": ["S01"]},
+                {"name": "База слева", "surface_ids": ["S02"]},
+            ],
+            "work": {
+                "2": {
+                    "position": "before",
+                    "setup": "За пруток",
+                    "drawing_refs": ["c"],
+                },
+                "3": {
+                    "position": "after",
+                    "setup": "В центрах",
+                    "drawing_refs": ["d", "e"],
+                },
+            },
+        }
+
+    def run_review(self, proposal, maximum=18):
+        def ask(task):
+            self.assertEqual(task["stage"], "turning_scope")
+            self.assertEqual(
+                set(task["operations"]["1"]["drawing"]), {"c", "d", "e"}
+            )
+            return {"operations": {"1": proposal}}
+
+        return review_turning_plan(
+            ask, self.plan, self.surfaces, self.evidence, None, maximum
+        )
+
+    def test_preserve_work_and_bind_each_callout_before_numbering(self):
+        result = self.run_review(self.answer)
+        rows = result["operations"]
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(rows[1]["action"], "Черновое точение ступеней.")
+        self.assertEqual(rows[0]["action"], "Торцевание.")
+        self.assertEqual(rows[2]["action"], "Фаски 2×45° и 3×45°.")
+        self.assertEqual(
+            rows[1]["scope_review"]["original"],
+            self.plan["operations"][0]["action"],
+        )
+        self.assertEqual(rows[1]["drawing_refs"], ["a", "b"])
+        self.assertTrue(rows[0]["scope_hold"])
+        self.assertTrue(rows[2]["scope_hold"])
+        operations, _ = normalize_plan(result, self.evidence)
+        link_operations(self.surfaces, operations, result)
+        self.assertEqual(operations[2]["surface_ids"], ["S04", "S05"])
+        self.assertEqual(self.surfaces[2]["operation_numbers"], ["005"])
+        self.assertEqual(self.surfaces[4]["operation_numbers"], ["015"])
+        self.assertEqual(operations[3]["kind"], "inspection")
+        self.assertEqual(len(self.plan["operations"]), 2)
+
+    def test_never_drop_clauses_or_create_incomplete_assignments(self):
+        for problem in (
+            "unassigned",
+            "duplicate",
+            "missing",
+            "unknown",
+            "omitted_angle",
+            "wrong_angle",
+        ):
+            proposal = deepcopy(self.answer)
+            groups = proposal["setups"]
+            work = proposal["work"]
+            if problem == "unassigned":
+                groups.pop()
+            elif problem == "duplicate":
+                groups[1]["surface_ids"].append("S01")
+            elif problem == "missing":
+                del work["3"]
+            elif problem == "unknown":
+                work["2"]["drawing_refs"] = ["not-offered"]
+            elif problem == "omitted_angle":
+                work["3"]["drawing_refs"] = ["d"]
+            elif problem == "wrong_angle":
+                work["2"]["drawing_refs"] = ["d"]
+            with self.subTest(problem=problem):
+                self.assertEqual(self.run_review(proposal), self.plan)
+                self.assertEqual(len(self.surfaces), 2)
+        self.assertEqual(self.run_review(self.answer, maximum=3), self.plan)
+        self.assertEqual(len(self.surfaces), 2)
+
+    def test_common_pass_is_not_split_and_stages_are_isolated(self):
+        self.plan["operations"][0]["common_pass"] = True
+        result = review_turning_plan(
+            lambda task: self.fail(),
+            self.plan,
+            self.surfaces,
+            self.evidence,
+            None,
+            18,
+        )
+        self.assertEqual(result, self.plan)
+        self.assertNotIn("## Этап turning_scope", stage_instructions("plan"))
+        self.assertNotIn(
+            "## Этап estimate", stage_instructions("turning_scope")
+        )
+        self.assertNotIn(
+            "## Этап diameter_review", stage_instructions("estimate")
+        )
