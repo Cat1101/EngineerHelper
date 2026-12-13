@@ -3,6 +3,7 @@
 import math
 import re
 
+from .finishing_allowance import allowance_issue
 from .pdf_dimensions import spline_signatures
 
 CUTTING = {
@@ -66,6 +67,7 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
     number = operation["number"]
     calculation = operation.get("calculation", {})
     reasons = list(calculation.get("missing", []))
+    reasons.extend(operation.get("allowance_issues", []))
     if not calculation:
         reasons.append("Нет расчёта")
     if operation.get("hold"):
@@ -135,6 +137,12 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
                     continue
                 linked.add(target)
                 item = {**step, "drawing_ref": zone["drawing_ref"]}
+                if operation.get("finishing_allowance") and not step.get(
+                    "internal"
+                ):
+                    item["finishing_allowance"] = operation[
+                        "finishing_allowance"
+                    ]
                 chains.setdefault(target, []).append((key, item, result))
         issue = geometry_issue(
             step, evidence, calculation["fields"].get("limits", {})
@@ -191,18 +199,40 @@ def final_interval(label):
     return [nominal + min(deviations), nominal + max(deviations)]
 
 
+def check_finishing_allowance(step, evidence, before, after, final):
+    allowance = step.get("finishing_allowance")
+    if not allowance:
+        return ""
+    label = evidence.get(step.get("drawing_ref"), {}).get("label", "")
+    target = final_interval(label)
+    if target and final and target[0] <= final <= target[1]:
+        target = [final, final]
+    return allowance_issue(
+        allowance, target, before, after, common=bool(step.get("zones"))
+    )
+
+
 def chain_review(entries, draft, surface):
     steps = []
     issues = []
     previous = None
     removed = 0
     start = None
+    evidence = draft.get("evidence", {})
+    final = None
+    if entries:
+        _, last, result = entries[-1]
+        if last and metric(result, "Припуск на сторону") is not None:
+            final = decimal(last["after"])
     for key, step, result in entries:
         if not step or metric(result, "Припуск на сторону") is None:
             issues.append(f"{key} · нет припуска")
             continue
         before = decimal(step["before"])
         after = decimal(step["after"])
+        issue = check_finishing_allowance(step, evidence, before, after, final)
+        if issue:
+            issues.append(f"{key} · {step['drawing_ref']} · {issue}")
         if start is None:
             start = before
         if previous is not None and not math.isclose(previous, before):
@@ -233,7 +263,6 @@ def chain_review(entries, draft, surface):
         )
     if not entries:
         issues.append("Не назначена обработка или основание исключения")
-    evidence = draft.get("evidence", {})
     labels = {
         ref: evidence[ref]["label"]
         for ref in surface.get("dimension_refs", [])
