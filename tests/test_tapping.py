@@ -1,7 +1,13 @@
 import unittest
 
 from engineer_helper.machining_time import cutting
-from engineer_helper.route_estimates import proposed_inputs, route_requests
+from engineer_helper.process_draft import stage_instructions
+from engineer_helper.route_estimates import (
+    batches,
+    proposed_inputs,
+    request_batch,
+    route_requests,
+)
 from engineer_helper.thread_preparation import (
     checked_card,
     depth_groups,
@@ -173,6 +179,40 @@ class TappingTests(unittest.TestCase):
         self.assertIn("общей базы", verify_pair(pilot, tap))
         tap["length_source"] = dimensions["thread"]
         self.assertFalse(verify_pair(pilot, tap))
+
+    def test_focused_request_does_not_change_other_operations(self):
+        request = self.request()
+        dimensions = {
+            "hole": {"mm": 25},
+            "end": {"mm": 20},
+            "other": {"mm": 55},
+        }
+        request["travel_dimensions"] = dimensions
+        request["depth_groups"] = [{"lines": [["hole", 25], ["end", 20]]}]
+        other = {"kind": "milling", "steps": []}
+        self.assertEqual(list(batches([other, request])), [[other], [request]])
+        self.op["checks"] = []
+        tasks = []
+
+        def ask(task):
+            tasks.append(task)
+            return {}
+
+        request_batch(
+            ask,
+            {"stage": "estimate", "stock": self.stock},
+            [request],
+            {"010": self.op},
+            None,
+            None,
+        )
+        self.assertEqual(tasks[0]["stage"], "estimate_tapping")
+        self.assertIn("reverse_basis", stage_instructions(tasks[0]["stage"]))
+        self.assertEqual(set(tasks[0]["travel_dimensions"]), {"hole", "end"})
+        self.assertEqual(tasks[1]["stage"], "estimate")
+        self.assertEqual(tasks[1]["travel_dimensions"], dimensions)
+        self.assertIn("corrections", tasks[1])
+        self.assertIn("other", request["travel_dimensions"])
 
     def test_return_and_cutting_tap(self):
         _, tap = self.pair()
