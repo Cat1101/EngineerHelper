@@ -3,6 +3,7 @@
 from copy import deepcopy
 from math import fsum
 
+from .batch_setups import batch_checks
 from .machining_time import calculate_operation
 from .parameter_details import annotate_parameters, record_edits
 from .parameters import MODES, permitted, status_of
@@ -26,7 +27,7 @@ def time_row(operation, gaps):
     fields = result.get("fields", {})
     values = {row["name"]: row["value"] for row in result.get("summary", [])}
     missing = list(dict.fromkeys(gaps.get(number, [])))
-    warnings = []
+    warnings = batch_checks(fields)
     machines = selected(operation, "machines")
     tools = selected(operation, "tools")
     if operation.get("machine_note"):

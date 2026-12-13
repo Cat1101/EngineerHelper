@@ -6,10 +6,18 @@ from pathlib import Path
 from .knowledge_store import canonical, digest
 
 FORMULA_MODULES = (
+    "axial_lengths",
+    "batch_setups",
+    "diameter_review",
     "machining_time",
+    "metric_parameters",
+    "nii_links",
+    "nii_tables",
     "norm_sources",
     "parameters",
     "parameter_details",
+    "route_estimates",
+    "route_plan",
     "route_totals",
     "time_actions",
     "time_coverage",
@@ -19,6 +27,7 @@ FORMULA_MODULES = (
     "turning_modes",
     "turning_norms",
     "turning_schedule",
+    "turning_scope",
 )
 
 

@@ -107,6 +107,9 @@ export function evidenceLines(op) {
   }
   for (const issue of op.action_issues || []) result.push("Требует проверки · " + issue);
   const fields = op.calculation?.fields;
+  if (fields?.time_basis?.batch_setups) {
+    result.push("Ручные действия и способы проверки предложены Qwen. Сверьте массы, размеры и условия наладки с технологом.");
+  }
   for (const action of fields?.actions || []) {
     result.push(["Оценка", action.name, number(action.seconds) + " с × " + action.count +
       " = " + number(action.minutes) + (action.scope === "batch" ? " мин/партию" : " мин/шт."),

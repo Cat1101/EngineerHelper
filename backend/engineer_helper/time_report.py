@@ -214,6 +214,16 @@ def operation_details(op, row):
     body = listing(
         [op["action"], *op["checks"], *row["missing"], *row["warnings"]]
     )
+    if review := op.get("action_review"):
+        body += details(
+            "Первый ответ по ручным действиям · принято исправлений "
+            + str(len(review["accepted"])),
+            listing(review["issues"]),
+        )
+    if op.get("action_issues"):
+        body += "<h4>Отклонённые оценки действий</h4>" + listing(
+            op["action_issues"]
+        )
     body += sources(op)
     for zone, review in op.get("diameter_review", {}).items():
         outcome = (
@@ -319,6 +329,11 @@ def operation_details(op, row):
                 ),
             )
         if data.get("actions"):
+            if data.get("time_basis", {}).get("batch_setups"):
+                body += (
+                    "<p>Длительность, основания и способы проверки предложены Qwen. "
+                    "Сверьте их с фактическими условиями каждого установа.</p>"
+                )
             body += table(
                 [
                     "Оценка приёма",

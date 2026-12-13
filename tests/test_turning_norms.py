@@ -2,6 +2,7 @@ import json
 import unittest
 from copy import deepcopy
 
+from engineer_helper.batch_setups import batch_checks
 from engineer_helper.machining_time import calculate_operation
 from engineer_helper.nii_links import components
 from engineer_helper.parameter_details import annotate_parameters
@@ -196,6 +197,11 @@ class TurningTests(unittest.TestCase):
         result = source["calculation"]
         fields = result["fields"]
         self.assertAlmostEqual(result["summary"][2]["value"], 9.6)
+        warnings = " ".join(batch_checks(fields))
+        self.assertIn("массу полуфабриката", warnings)
+        self.assertIn("S01 Ø70", warnings)
+        self.assertIn("S02 Ø65", warnings)
+        self.assertIn("первой детали", warnings)
         self.assertNotIn("setup_total", fields["setups"][1])
         selected = [
             scope

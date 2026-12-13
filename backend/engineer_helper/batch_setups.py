@@ -129,6 +129,38 @@ def apply_batch_setups(fields, positions, reason):
         )
 
 
+def batch_checks(fields):
+    """Keep process assumptions distinct from claims in the model's narrative."""
+    if not fields.get("time_basis", {}).get("batch_setups"):
+        return []
+    actions = {row["action"]: row for row in fields.get("actions", [])}
+    checks = [
+        "Проверить оснастку и возможность обработки всей партии одним резцом на каждом установе"
+    ]
+    if "remove" in actions or "mount" in actions:
+        checks.append(
+            "Для каждого крепления проверить массу полуфабриката и способ перемещения. "
+            "Масса готовой детали не подтверждает массу между установами"
+        )
+    if "measure" in actions:
+        targets = [
+            f"{step['surface_id']} Ø{step['after']:g}"
+            for setup in fields["setups"]
+            for step in setup["transitions"]
+        ]
+        checks.append(
+            "Сверить замеры с размерами после этой операции, мм · "
+            + ", ".join(targets)
+            + ". Конечные допуски из пояснения модели не задают межоперационный контроль"
+        )
+    if any(key.startswith("adjust_") for key in actions):
+        checks.append(
+            "Проверить хронометражом, что пробная установка при наладке "
+            "не дублирует закрепление первой детали партии"
+        )
+    return checks
+
+
 def manual_setup_valid(fields, setup, index):
     if setup.get("setup_total") is not None:
         return False
