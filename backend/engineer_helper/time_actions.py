@@ -7,7 +7,7 @@ from math import fsum
 from .diameter_review import EXTRA_CUTS
 from .machining_time import calculate_operation
 from .parameters import compare_scenarios
-from .plant_resources import check_text
+from .plant_resources import MODEL_ERRORS, check_text
 from .route_plan import positive
 from .turning_norms import CITATION, setup_minutes, transition_minutes
 
@@ -175,10 +175,19 @@ def screen_actions(request, proposal):
         if errors:
             issues.append(" · ".join([name, *errors]))
             checked.pop(key, None)
-    if request.get("contacts"):
+    if len(request.get("setups", [])) > 1 or request.get("contacts"):
         decision = checked.get("setup_plan")
-        if isinstance(decision, dict) and decision.get("shared") is True:
-            reason = check_text(decision.get("reason"), 1200)
+        if (
+            not isinstance(decision, dict)
+            or not isinstance(decision.get("shared"), bool)
+            or not check_text(decision.get("reason"), 1200)
+        ):
+            checked.pop("setup_plan", None)
+            issues.append("Не обоснована схема наладки")
+        elif not decision["shared"]:
+            issues.append("Модель не подтвердила общую наладку")
+        elif request.get("contacts"):
+            reason = decision["reason"]
             if re.search(
                 r"(?:диапазон\w*|рассчитан\w*)[^.]{0,40}\d+\s*(?:мм|[-–—])",
                 reason,
@@ -189,6 +198,109 @@ def screen_actions(request, proposal):
                     "Общая наладка · подтвердить заявленный диапазон оснастки по паспорту"
                 )
     return checked, issues
+
+
+def repair_request(request, checked, issues):
+    """Ask only for rejected entries, keeping approved actions read-only."""
+    missing = {
+        key: spec
+        for key, spec in request["actions"].items()
+        if not isinstance(checked.get(key), dict)
+    }
+    setup_needed = len(request["setups"]) > 1 and "setup_plan" not in checked
+    if not missing and not setup_needed:
+        return None
+    plan = checked.get("setup_plan")
+    if isinstance(plan, dict) and plan.get("shared") is False:
+        return None
+    task = {
+        key: request[key]
+        for key in (
+            "operation",
+            "equipment",
+            "fixture",
+            "contacts",
+            "setups",
+            "covered",
+        )
+        if key in request
+    }
+    task.update(
+        actions=missing,
+        rejected=issues,
+        setup_needed=setup_needed,
+        fixed_actions=[
+            spec["name"]
+            for key, spec in request["actions"].items()
+            if key not in missing
+        ],
+    )
+    return task
+
+
+def review_actions(ask, operations, requests, reply):
+    """Allow one bounded round for otherwise calculable operations."""
+    pending = {}
+    screened = {}
+    for operation in operations:
+        number = operation["number"]
+        if number not in requests:
+            continue
+        request = requests[number]
+        raw = reply.get(number)
+        operation["action_proposal"] = raw
+        checked, issues = screen_actions(request, raw)
+        operation["action_issues"] = issues
+        screened[number] = checked
+        main = operation["calculation"]["summary"][0]
+        if (
+            not issues
+            or not isinstance(raw, dict)
+            or not main["value"]
+            or operation.get("hold")
+            or operation.get("unpriced_work")
+        ):
+            continue
+        correction = repair_request(request, checked, issues)
+        if correction:
+            pending[number] = correction
+    if not pending:
+        return screened
+    try:
+        answer = ask(
+            {"stage": "actions", "repair": True, "operations": pending}
+        )
+    except MODEL_ERRORS:
+        return screened
+    if not isinstance(answer, dict):
+        return screened
+    for operation in operations:
+        number = operation["number"]
+        if number not in pending:
+            continue
+        task = pending[number]
+        replacement = answer.get(number)
+        history = {
+            "issues": operation["action_issues"],
+            "proposal": replacement,
+            "accepted": [],
+        }
+        operation["action_review"] = history
+        allowed = set(task["actions"])
+        if task["setup_needed"]:
+            allowed.add("setup_plan")
+        if (
+            not isinstance(replacement, dict)
+            or not set(replacement) <= allowed
+        ):
+            continue
+        merged = {**screened[number], **replacement}
+        merged.pop("alternatives", None)
+        checked, issues = screen_actions(requests[number], merged)
+        history["accepted"] = sorted(set(replacement).intersection(checked))
+        screened[number] = checked
+        operation["action_issues"] = issues
+    return screened
 
 
 def actions_for(fields, proposal):

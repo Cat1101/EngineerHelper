@@ -14,7 +14,7 @@ from .time_actions import (
     action_request,
     action_scenarios,
     actions_for,
-    screen_actions,
+    review_actions,
 )
 from .time_coverage import CUTTING, final_interval
 from .time_supplements import chain_inputs
@@ -705,15 +705,13 @@ def request_actions(ask, operations, stock):
         return
     if not isinstance(reply, dict):
         return
+    screened = review_actions(ask, operations, requests, reply)
     for operation in operations:
         number = operation["number"]
         if number not in requests:
             continue
         fields = operation["calculation"]["fields"]
-        raw = reply.get(number)
-        operation["action_proposal"] = raw
-        raw, issues = screen_actions(requests[number], raw)
-        operation["action_issues"] = issues
+        raw = screened[number]
         if isinstance(raw, dict) and "alternatives" in raw:
             bounds = action_scenarios(fields, raw)
             if bounds:
