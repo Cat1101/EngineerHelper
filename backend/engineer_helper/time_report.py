@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .acceptance_coverage import independent_coverage
 from .time_acceptance import assigned_sources, compare
+from .trial_integrity import audit_series
 
 STYLE = """
 body {max-width:1280px;margin:2em auto;padding:0 3vw;color:#173633;background:#f8faf9;
@@ -860,6 +861,7 @@ def labor_rows(parts, criteria):
                 times["estimate"]
                 + times.get("supplement", 0)
                 + times.get("diameter_review", 0)
+                + times.get("batch_plan", 0)
                 + times.get("actions", 0)
                 if "estimate" in times
                 else None,
@@ -1046,13 +1048,20 @@ def write_reports(root, parts, criteria, baseline=(), additional=()):
             if "draft" in trial
         ),
     )
-    if len(parts) != len(criteria) or any(
-        len(runs) != 3 for runs in parts.values()
-    ):
+    audit = audit_series(parts, len(criteria))
+    summary += "<h2>Проверка контрольной серии</h2>"
+    summary += (
+        f"<p>Основных запусков {audit['runs']} · "
+        f"уникальных ответов API {audit['distinct_responses']}</p>"
+    )
+    if not audit["complete"]:
         summary += (
             '<p class="flag">Неполная контрольная серия. Для проверки '
             "повторяемости нужны три запуска каждого листа с одинаковыми настройками.</p>"
         )
+        summary += listing(audit["issues"])
+    else:
+        summary += "<p>Архивы и идентификаторы ответов проверены. Различия маршрутов приведены в отчётах по листам.</p>"
     previous = [
         overview(
             item["meta"]["drawing"], item["manifest"]["version"][:7], item
@@ -1105,6 +1114,7 @@ def write_reports(root, parts, criteria, baseline=(), additional=()):
         json.dumps(
             {
                 "columns": COLUMNS,
+                "series_audit": audit,
                 "run_count": len(trials) + len(additional),
                 "additional_results": [
                     {

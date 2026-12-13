@@ -1,4 +1,8 @@
+import json
 import unittest
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from engineer_helper.acceptance_coverage import independent_coverage
@@ -10,9 +14,51 @@ from engineer_helper.time_acceptance import (
     recheck_route,
     reference_coverage,
 )
+from engineer_helper.trial_integrity import audit_series
 
 
 class AcceptanceTest(unittest.TestCase):
+    def test_series_checks_source_hashes_index_and_response_reuse(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "sources").mkdir()
+            drawing = root / "sources" / "part.pdf"
+            drawing.write_bytes(b"sample")
+            manifest = {
+                "version": "version",
+                "model": "qwen",
+                "temperature": 0,
+                "sha256": {drawing.name: sha256(b"sample").hexdigest()},
+            }
+            runs = []
+            for number in range(3):
+                folder = root / str(number)
+                folder.mkdir()
+                response = folder / "call-01.response.json"
+                response.write_text(
+                    json.dumps({"id": str(number)}), encoding="utf-8"
+                )
+                runs.append(
+                    {
+                        "path": str(folder),
+                        "manifest": manifest,
+                        "draft": {"retrieval": {"index": "a"}},
+                        "api_failures": [],
+                        "meta": {"requests": 1, "drawing": drawing.name},
+                    }
+                )
+            self.assertTrue(audit_series({0: runs}, 1)["complete"])
+            self.assertFalse(audit_series({0: runs[:1]}, 1)["complete"])
+            response.write_text(json.dumps({"id": "0"}), encoding="utf-8")
+            drawing.write_bytes(b"modified")
+            runs[0]["draft"]["retrieval"]["index"] = "b"
+            audit = audit_series({0: runs}, 1)
+            self.assertFalse(audit["complete"])
+            self.assertEqual(audit["distinct_responses"], 2)
+            self.assertIn("Изменён входной", str(audit["issues"]))
+            self.assertIn("повторно использованы", str(audit["issues"]))
+            self.assertIn("индексы", str(audit["issues"]))
+
     def test_group_needs_its_own_transition_and_correct_repeat_count(self):
         draft = {
             "surfaces": [{"id": "S01", "dimension_refs": ["a", "b"]}],
