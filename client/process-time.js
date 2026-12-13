@@ -329,15 +329,17 @@ function parameterPanel(op, draft, controls) {
       link.rel = "noopener noreferrer";
       extra.append(link);
     }
-    if (item.dependencies.length) extra.append(element("strong", "Исходные значения"));
-    for (const key of item.dependencies) {
-      const input = byKey.get(key);
-      if (!input) continue;
-      extra.append(button(input.title + " · " + input.value, () => {
-        const target = nodes.get(key);
-        target.line.scrollIntoView({ block: "center" });
-        target.value.focus({ preventScroll: true });
-      }));
+    for (const [heading, keys] of [["Исходные значения", item.dependencies], ["Влияет на", item.affects]]) {
+      if (keys.length) extra.append(element("strong", heading));
+      for (const key of keys) {
+        const input = byKey.get(key);
+        if (!input) continue;
+        extra.append(button(input.title + " · " + input.value, () => {
+          const target = nodes.get(key);
+          target.line.scrollIntoView({ block: "center" });
+          target.value.focus({ preventScroll: true });
+        }));
+      }
     }
     if (!extra.childElementCount && !item.id) extra.append(element("p", "Нет дополнительных оснований"));
     line.append(element("span", item.title), value, note, extra);

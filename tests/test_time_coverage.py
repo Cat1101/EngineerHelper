@@ -56,6 +56,19 @@ def sample_route():
 
 
 class CoverageTests(unittest.TestCase):
+    def test_components_remain_separate_from_piece_totals(self):
+        draft = sample_route()
+        draft["parameter_version"] = 2
+        operation = draft["operations"][0]
+        fields = operation["calculation"]["fields"]
+        fields.update(scenario=True, rest=None)
+        operation["calculation"] = calculate_operation(fields)
+        modes = summarize(draft)["modes"]
+        self.assertIsNone(modes["assistant"]["totals"]["piece"])
+        key = "operation.auxiliary"
+        self.assertEqual(modes["assistant"]["components"][key]["total"], 1)
+        self.assertIsNone(modes["sources"]["components"][key]["total"])
+
     def test_downstream_gap_blocks_finishing_but_not_valid_roughing(self):
         draft = sample_route()
         draft["stock"] = {"form": "round", "diameter": 54}

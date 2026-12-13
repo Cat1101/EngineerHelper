@@ -184,6 +184,30 @@ def mode_totals(rows, mode, problems):
     }
 
 
+def component_totals(operations, mode):
+    """Keep independent components separate from the totals for piece time."""
+    result = {}
+    for key in ("main", "operation.auxiliary"):
+        values = {}
+        estimated = False
+        for operation in operations:
+            graph = operation.get("calculation", {}).get("parameters", {})
+            item = graph.get(key)
+            if item and permitted(item, mode) and item["value"] is not None:
+                values[operation["number"]] = item["value"]
+                estimated = estimated or item["status"] == "estimate"
+        result[key] = {
+            "values": values,
+            "total": fsum(values.values()) if values else None,
+            "status": "incomplete"
+            if not values
+            else "estimate"
+            if estimated
+            else "calculated",
+        }
+    return result
+
+
 def summarize(draft):
     coverage = route_coverage(draft)
     rows = [
@@ -234,6 +258,8 @@ def summarize(draft):
             mode: mode_totals(rows, mode, problems) for mode in sorted(MODES)
         }
         result["modes"] = modes
+        for mode, data in modes.items():
+            data["components"] = component_totals(draft["operations"], mode)
         result["totals"] = modes["assistant"]["totals"]
         result["partial"] = modes["assistant"]["partial"]
         result["estimate"] = any(

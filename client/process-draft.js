@@ -316,6 +316,7 @@ export function processPanel(draft, review, controls) {
   }
   if (!draft) return panel;
   panel.append(routeToolbar(draft, controls));
+  if (draft.operations.every(item => item.setups)) panel.append(timeOverview(draft));
   if (controls.plantArchive && !controls.stale && !controls.pending && !draft.decisions_pending && draft.operations.length) {
     panel.append(button("Архив предприятия", () => plantArchive(draft)));
   }
@@ -332,7 +333,6 @@ export function processPanel(draft, review, controls) {
     panel.append(history);
   }
   if (draft.operations.some(item => item.feasibility)) panel.append(feasibilityPanel(draft));
-  if (draft.operations.every(item => item.setups)) panel.append(timeOverview(draft));
 
   if (draft.variant?.lengths.length) {
     const dimensions = node("div", "", "actions process-variant-length");

@@ -5,7 +5,7 @@ import { plantLookup } from "./plant-resources.js";
 import { processPanel } from "./process-draft.js";
 import { engineerRoute } from "./process-editor.js";
 import { calculationLabel, metricText, timeInputs } from "./process-time.js";
-import { evidenceLines, parameterLines, standardPanel } from "./route-standard.js";
+import { evidenceLines, highlights, parameterLines, standardPanel } from "./route-standard.js";
 
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -998,6 +998,11 @@ function renderReportControls() {
   });
   note.addEventListener("blur", saveReportNote);
   report.append(checkedLabel, noteLabel, reportActions);
+  const { draft, stale } = activeProcess(current);
+  if (draft?.standard?.modes && !stale && !draft.decisions_pending) {
+    report.prepend(highlights(draft.standard, "assistant", true),
+      action("Операции и основания", () => setTab("process"), "button"));
+  }
   ui.details.append(report);
 }
 

@@ -38,8 +38,8 @@ COLUMNS = [
     "Стоимость²",
 ]
 STATUS = {
-    "estimate": "Оценка",
-    "incomplete": "Не подтверждено",
+    "estimate": "Инженерная оценка",
+    "incomplete": "Недостаточно данных",
     "calculated": "По источникам",
 }
 
@@ -298,6 +298,7 @@ def operation_details(op, row):
                         "Основание",
                         "Проверка",
                         "Источник",
+                        "Влияет на",
                     ],
                     (
                         [
@@ -326,6 +327,7 @@ def operation_details(op, row):
                                     *item.get("drawing_refs", []),
                                 ]
                             ),
+                            ", ".join(item.get("affects", [])),
                         ]
                         for key, item in calc["parameters"].items()
                     ),
@@ -539,6 +541,57 @@ def summary_rows(standard):
         if standard["partial"]
         else "По источникам",
     ]
+
+
+def time_highlights(standard):
+    modes = standard.get("modes")
+    if not modes:
+        return ""
+    data = modes["assistant"]
+    total = len(standard["rows"])
+    title = "Частичная сумма" if data["partial"] else "Трудоёмкость детали"
+    rows = []
+    for key in ("piece", "setup", "unit", "batch"):
+        count = data["coverage"][key]
+        value = data["totals"][key]
+        state = (
+            "estimate"
+            if count > modes["sources"]["coverage"][key]
+            else "calculated"
+        )
+        rows.append(
+            [
+                MEASURE_LABELS[key],
+                value,
+                f"{count} из {total}",
+                STATUS[state if count else "incomplete"],
+                ", ".join(data["excluded"][key]),
+            ]
+        )
+    result = f"<h2>{title} · Помощник</h2>"
+    result += table(
+        ["Показатель", "Минуты", "Операции", "Статус", "Исключены"], rows
+    )
+    if components := data.get("components"):
+        result += "<p>Составляющие Тшт показаны отдельно. К итогам их повторно не прибавляют.</p>"
+        result += table(
+            ["Составляющая", "Мин/шт.", "Операции", "Статус", "Включены"],
+            (
+                [
+                    label,
+                    item["total"],
+                    f"{len(item['values'])} из {total}",
+                    STATUS[item["status"]],
+                    ", ".join(item["values"]),
+                ]
+                for key, label in (
+                    ("main", "То · основное"),
+                    ("operation.auxiliary", "Тв · вспомогательное"),
+                )
+                for item in [components[key]]
+            ),
+        )
+    return result
 
 
 def route(trial, index):
@@ -981,7 +1034,7 @@ def write_reports(
     all_rows = []
     note = (
         '<p class="flag">Автономные результаты. Согласования технолога нет. '
-        "Оценка при N = 10 основана на допущении. Показатели неполных операций исключены из суммы.</p>"
+        "Оценка при N = 10 основана на допущении. Охват каждого показателя рассчитан отдельно.</p>"
         "<p>¹ В минутах по включённым операциям. Это частичные суммы при пропусках. "
         "² Стоимость по usage.cost API. Прочерк означает нехватку данных.</p>"
     )
@@ -994,7 +1047,12 @@ def write_reports(
         manifest = runs[0]["manifest"]
         rows = [overview(title, i, run) for i, run in enumerate(runs, 1)]
         all_rows.extend(rows)
-        report = note + table(COLUMNS, rows)
+        highlights = (
+            time_highlights(runs[0]["standard"])
+            if len(runs) == 1 and "draft" in runs[0]
+            else ""
+        )
+        report = highlights + note + table(COLUMNS, rows)
         report += coverage_table({index: runs}, criteria)
         report += f"<p>{text(manifest['model'])} · температура {text(manifest['temperature'])} · {text(manifest['version'][:10])}</p>"
         report += variation(runs)
@@ -1016,7 +1074,7 @@ def write_reports(
         "<p>Число операций с табличными составляющими и пояснениями. "
         "Комплексы Тпз считаются по установам, карты режима и осевые длины по переходам. "
         "Отдельные значения могут быть доступны даже при разрыве цепочки размеров. "
-        "В итог неполная операция не входит.</p>"
+        "Для каждого итога учтены только доступные значения.</p>"
     )
     summary += reference_table(parts, criteria)
     summary += "<h2>Проверка по независимому перечню</h2>"
