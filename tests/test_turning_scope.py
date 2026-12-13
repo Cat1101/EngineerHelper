@@ -123,6 +123,32 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(self.run_review(self.answer, maximum=3), self.plan)
         self.assertEqual(len(self.surfaces), 2)
 
+    def test_partial_original_setup_and_rejected_assignment_are_reported(self):
+        original = self.plan["operations"][0]
+        original["setups"] = [{"name": "Патрон", "surface_ids": ["S01"]}]
+        proposal = deepcopy(self.answer)
+        proposal["setups"] = [
+            {"name": "Патрон", "surface_ids": ["S01"], "clamped_ids": ["S01"]}
+        ]
+
+        def ask(task):
+            request = task["operations"]["1"]
+            self.assertNotIn("setups", request)
+            self.assertIn(
+                "Не назначена обработка S02", request["initial_issues"]
+            )
+            return {"operations": {"1": proposal}}
+
+        audit = {}
+        result = review_turning_plan(
+            ask, self.plan, self.surfaces, self.evidence, None, 18, audit=audit
+        )
+        self.assertEqual(self.plan, result)
+        self.assertIn(
+            "одновременно зажим и обработка S01", str(audit[0]["rejected"])
+        )
+        self.assertIn("Не назначена обработка S02", audit[0]["rejected"])
+
     def test_jaws_must_leave_the_cutting_surface_free(self):
         for grip in (["S01"], ["S01", "S02"], ["unknown"], []):
             proposal = deepcopy(self.answer)

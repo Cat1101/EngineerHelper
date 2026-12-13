@@ -9,6 +9,31 @@ from .surfaces import known_ids
 from .time_coverage import TARGET, decimal, final_interval
 
 
+def assignment_issues(groups, cylinders):
+    seen = set()
+    errors = []
+    if not isinstance(groups, list):
+        groups = []
+    for index, group in enumerate(groups, 1):
+        if not isinstance(group, dict):
+            errors.append(f"Установ {index} · нет данных")
+            continue
+        cuts = set(known_ids(group.get("surface_ids"), cylinders, limit=100))
+        grips = set(known_ids(group.get("clamped_ids"), cylinders, limit=100))
+        if not grips:
+            errors.append(f"Установ {index} · не указаны зоны зажима")
+        for identity in sorted(cuts.intersection(grips)):
+            errors.append(
+                f"Установ {index} · одновременно зажим и обработка {identity}"
+            )
+        for identity in sorted(cuts.intersection(seen)):
+            errors.append(f"Установ {index} · повторная обработка {identity}")
+        seen.update(cuts)
+    if missing := sorted(set(cylinders).difference(seen)):
+        errors.append("Не назначена обработка " + ", ".join(missing))
+    return errors
+
+
 def scope_request(raw, surfaces, evidence):
     if raw.get("kind") != "turning" or raw.get("common_pass"):
         return None
@@ -58,8 +83,8 @@ def scope_request(raw, surfaces, evidence):
         "cylinders": cylinders,
         "work": extras,
         "drawing": remaining,
-        "setup": check_text(raw.get("setup"), 300),
-        "setups": raw.get("setups"),
+        "initial_issues": assignment_issues(raw.get("setups"), cylinders),
+        "phase": raw.get("turning_phase"),
     }
 
 
@@ -225,7 +250,9 @@ def bind_extra_surfaces(operations, surfaces):
         )
 
 
-def review_turning_plan(ask, plan, surfaces, evidence, variant, maximum):
+def review_turning_plan(
+    ask, plan, surfaces, evidence, variant, maximum, *, audit=None
+):
     operations = plan["operations"]
     by_id = {row["id"]: row for row in surfaces}
     requests = {}
@@ -238,10 +265,10 @@ def review_turning_plan(ask, plan, surfaces, evidence, variant, maximum):
     try:
         answer = ask({"stage": "turning_scope", "operations": requests})
     except MODEL_ERRORS:
-        return plan
+        answer = {}
     proposals = answer.get("operations") if isinstance(answer, dict) else None
     if not isinstance(proposals, dict):
-        return plan
+        proposals = {}
     expanded = []
     available = maximum - len(operations)
     for i, original in enumerate(operations, 1):
@@ -251,10 +278,26 @@ def review_turning_plan(ask, plan, surfaces, evidence, variant, maximum):
         identity = str(i)
         request = requests.get(identity)
         split = None
+        proposal = proposals.get(identity)
         if request and len(request["work"]) <= available:
-            split = separate_work(
-                raw, request, proposals.get(identity), variant
-            )
+            split = separate_work(raw, request, proposal, variant)
+        if request and not split and audit is not None:
+            problems = ["Нет согласованной схемы разделения работ"]
+            if len(request["work"]) > available:
+                problems = [
+                    "Недостаточно места в маршруте для разделения работ"
+                ]
+            elif isinstance(proposal, dict):
+                problems = assignment_issues(
+                    proposal.get("setups"), request["cylinders"]
+                ) or [
+                    "Проверить выноски, зажим и обоснование разделения работ"
+                ]
+            audit[len(expanded)] = {
+                "initial": request["initial_issues"],
+                "rejected": problems,
+                "proposal": proposal,
+            }
         if split:
             bind_extra_surfaces(split, surfaces)
             available -= len(split) - 1

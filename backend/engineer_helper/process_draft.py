@@ -1057,6 +1057,7 @@ def build_process_draft(
         plan = model_json(client, inputs, max_tokens=10000)
         operations, checks = normalize_plan(plan, evidence)
         if not inputs.get("engineer_route"):
+            scope_audit = {}
             expanded = review_turning_plan(
                 lambda task: model_json(client, task, max_tokens=3000),
                 plan,
@@ -1064,6 +1065,7 @@ def build_process_draft(
                 evidence,
                 variant,
                 MAX_OPERATIONS,
+                audit=scope_audit,
             )
             if expanded is not plan:
                 plan = expanded
@@ -1074,6 +1076,10 @@ def build_process_draft(
                     if raw.get("scope_review"):
                         op["scope_review"] = raw["scope_review"]
                         op["checks"].append(raw["scope_review"]["reason"])
+                for index, event in scope_audit.items():
+                    op = operations[index]
+                    op["scope_audit"] = event
+                    op["checks"].extend(event["rejected"])
         link_operations(surfaces, operations, plan)
     except MODEL_ERRORS as error:
         raise ProcessUnavailable(
