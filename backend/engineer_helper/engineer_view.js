@@ -5,20 +5,26 @@ export function engineerView(draft, openDrawing) {
   const styles = document.createElement("style");
   styles.textContent = `
     .engineer-view { min-width:0; max-width:100%; overflow-wrap:anywhere; font-size:.91rem; line-height:1.5 }
-    .engineer-view h2, .engineer-view h3 { margin:.85em 0 .4em; color:#07534c; font-weight:680 }
+    .engineer-view h2, .engineer-view h3 { margin:.85em 0 .4em; color:#145fa8; font-weight:680 }
     .engineer-view p { margin:.6em 0 }
-    .engineer-view details { border:1px solid #d2e2de; padding:.7em; margin:.5em 0; border-radius:8px; background:white }
-    .engineer-view summary { cursor:pointer; font-weight:620; color:#174f49 }
+    .engineer-view .conflict { border-left:3px solid #ba3f32; background:#fff0eb; padding:8px; color:#85271c }
+    .engineer-view .drawing-refs { display:flex; flex-wrap:wrap; gap:4px }
+    .engineer-view .drawing-refs button { max-width:100%; overflow-wrap:anywhere }
+    .engineer-view .engineer-scroll tbody tr:hover { background:#edf5ff }
+    .engineer-view .engineer-scroll th { color:#243444; font-weight:600 }
+    .engineer-view .engineer-scroll td { vertical-align:middle }
+    .engineer-view details { border:1px solid #c6cfd9; padding:.7em; margin:.5em 0; border-radius:3px; background:white }
+    .engineer-view summary { cursor:pointer; font-weight:620; color:#203b59 }
     .engineer-view button, .drawing-refs span { display:inline-block; padding:.3em .55em; margin:2px; font:inherit; text-align:left;
-      border:1px solid #aacdc7; border-radius:6px; background:white; color:#07534c; cursor:pointer }
-    .engineer-view button:hover { background:#e4f2ee }
+      border:1px solid #afc2d6; border-radius:3px; background:white; color:#145fa8; cursor:pointer }
+    .engineer-view button:hover { background:#e8f2fd }
     .engineer-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr)); gap:8px }
-    .engineer-kpis>div { padding:12px; background:#e4f2ee; color:#15443d; border-radius:8px; break-inside:avoid }
-    .engineer-kpis strong { display:block; font-size:1.5em; color:#07534c; font-variant-numeric:tabular-nums }
+    .engineer-kpis>div { padding:12px; background:#e8f2fd; color:#243444; border-radius:3px; break-inside:avoid }
+    .engineer-kpis strong { display:block; font-size:1.5em; color:#145fa8; font-variant-numeric:tabular-nums }
     .engineer-scroll { overflow:auto }
     .engineer-scroll table { width:100%; font-size:.89em; border-collapse:collapse; font-variant-numeric:tabular-nums }
-    .engineer-scroll th { text-align:left; background:#dceee9 }
-    .engineer-scroll td, .engineer-scroll th { padding:.45em; border-bottom:1px solid #cfe0da; min-width:4em; overflow-wrap:normal }
+    .engineer-scroll th { text-align:left; background:#e4ebf3 }
+    .engineer-scroll td, .engineer-scroll th { padding:.45em; border-bottom:1px solid #d5dee8; min-width:4em; overflow-wrap:normal }
     .engineer-scroll td:first-child { min-width:10em }
     @media print {
       .engineer-view { font-size:9pt }
@@ -191,7 +197,7 @@ export function engineerView(draft, openDrawing) {
     return reason.replace(/^\d+\/(\d+)\/(\d+) · /, "Переход $1.$2 · ");
   }
   add(panel, "h2", data.partial ? "Частичная сумма" : "Трудоёмкость детали");
-  add(panel, "p", "Помощник · " + rows.length + " операций. Прочерк означает, что данных недостаточно.");
+  add(panel, "p", (draft.approval ? "Согласовано" : "Черновик") + " · " + rows.length + " операций. Прочерк означает, что данных недостаточно.");
   const grid = add(panel, "div");
   grid.className = "engineer-kpis";
   for (const [key, title] of Object.entries(labels)) {
@@ -231,6 +237,13 @@ export function engineerView(draft, openDrawing) {
       details.querySelector("summary").focus({preventScroll:true});
     };
     add(details, "p", op.action);
+    for (const issue of draft.findings || []) {
+      if (issue.kind !== "conflict" || !issue.operation_numbers.includes(op.number)) continue;
+      const decision = draft.decisions?.find(item => item.issue === issue.title);
+      const warning = add(details, "p", (decision ? "Решение · " + decision.note + " · " : "Противоречие · ") + issue.title);
+      warning.className = decision ? "" : "conflict";
+      drawing(details, issue.drawing_refs);
+    }
     for (const warning of new Set(row.warnings || [])) add(details, "p", warning);
     if (row.machines.length) add(details, "p", "Оборудование · " + row.machines.join(", "));
     if (row.tools.length) add(details, "p", "Инструмент · " + row.tools.join(", "));

@@ -14,21 +14,35 @@
       <a class="brand" href="./" aria-label="EngineerHelper, главная">
         <span class="brand-mark" aria-hidden="true">EH</span> EngineerHelper
       </a>
-      <span class="connection" id="connection">Подключение к серверу…</span>
+      <h1 id="drawing-name">Рабочее место технолога</h1>
+      <span id="drawing-meta">PDF, PNG или JPEG до 16 МБ</span>
+      <strong id="variant-name"></strong>
+      <span id="saved" role="status"></span>
     </div>
   </header>
 
   <main>
     <div class="heading">
-      <div>
-        <h1 id="drawing-name">Разбор чертежа</h1>
-        <p id="drawing-meta">Загрузите PDF, PNG или JPEG до 16 МБ.</p>
-      </div>
-      <div class="actions">
-        <button id="knowledge-button" type="button" class="button" hidden>Справочники</button>
-        <button id="resume" type="button" class="button" hidden>Открыть черновик</button>
+      <div class="commands" data-group="Файл">
+        <button id="resume" type="button" class="button" hidden>Продолжить работу</button>
         <button id="upload-button" type="button" class="button primary">Открыть чертёж</button>
         <input id="upload" type="file" accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg" hidden>
+      </div>
+      <div class="commands loaded" data-group="Вид">
+        <button id="tree-toggle">Дерево</button>
+        <button id="fit">Вписать лист</button>
+        <button id="focus-region" disabled>К выделению</button>
+        <button id="present" aria-pressed="false">Для записи</button>
+      </div>
+      <div class="commands loaded" data-group="Техпроцесс">
+        <button data-go="process">Маршрут</button>
+        <button id="open-route" hidden>Из файла</button>
+        <input id="route-file" type="file" accept=".json,application/json" hidden>
+        <button id="knowledge-button" type="button" class="button" hidden>Справочники</button>
+      </div>
+      <div class="commands loaded" data-group="Отчёт">
+        <button data-go="report">Открыть отчёт</button>
+        <button id="print">Печать / PDF</button>
       </div>
     </div>
     <p id="notice" class="notice" role="status" hidden></p>
@@ -39,6 +53,11 @@
     </form>
 
     <div class="workspace" id="workspace" hidden>
+      <aside class="tree">
+        <h2>Дерево детали</h2>
+        <div id="tree-content"></div>
+        <div class="splitter" data-panel="tree"></div>
+      </aside>
       <section class="panel drawing-panel" aria-labelledby="drawing-panel-title">
         <div class="panel-header">
           <div>
@@ -58,25 +77,30 @@
           </figure>
         </div>
         <p class="sheet-caption" id="sheet-caption" hidden></p>
+        <div id="related" hidden></div>
       </section>
 
       <section class="panel card-panel" aria-labelledby="card-panel-title">
+        <div class="splitter" data-panel="inspector"></div>
         <div class="panel-header">
-          <h2 id="card-panel-title">Карточка технолога</h2>
+          <h2 id="card-panel-title">Свойства</h2>
+        </div>
+        <details id="passport">
+          <summary>Штамп и правки</summary>
           <div class="actions" id="card-actions" hidden>
             <button type="button" class="button small" id="attach-pdf" hidden>Подключить исходный PDF</button>
             <input id="original-pdf" type="file" accept="application/pdf,.pdf" hidden>
             <button type="button" class="button small" id="undo" disabled>Отменить правку</button>
             <button type="button" class="button small" id="edit-stamp">Править штамп</button>
           </div>
-        </div>
+          <dl id="stamp" class="stamp" hidden></dl>
+          <div id="stock-check" class="check" hidden></div>
+        </details>
         <p class="card-status" id="card-status" role="status" hidden></p>
         <div class="actions fallback-actions" id="fallback-actions" hidden>
           <button type="button" class="button small" id="retry-analysis">Повторить анализ</button>
           <button type="button" class="button primary small" id="manual-card">Заполнить вручную</button>
         </div>
-        <dl id="stamp" class="stamp" hidden></dl>
-        <div id="stock-check" class="check" hidden></div>
         <div class="tabs" id="card-tabs" role="tablist" aria-label="Разделы карточки" hidden>
           <button type="button" id="tab-dimensions" role="tab" aria-selected="true" aria-controls="details" data-tab="dimensions">Размеры</button>
           <button type="button" id="tab-requirements" role="tab" aria-selected="false" aria-controls="details" data-tab="requirements" tabindex="-1">Требования</button>
@@ -85,6 +109,7 @@
           <button type="button" id="tab-report" role="tab" aria-selected="false" aria-controls="details" data-tab="report" tabindex="-1">Отчёт</button>
         </div>
         <p id="review-notice" class="review-notice" role="status" hidden></p>
+        <div id="properties" hidden></div>
         <form id="card-editor" class="card-editor" aria-labelledby="editor-title" hidden>
           <h3 id="editor-title" tabindex="-1"></h3>
           <p id="editor-original" class="editor-original" hidden></p>
@@ -100,6 +125,9 @@
         <div id="details" class="details" role="tabpanel" aria-labelledby="tab-dimensions" tabindex="0" hidden></div>
       </section>
     </div>
+    <footer><span id="scale"></span><span id="page-state"></span><span id="pick"></span>
+      <span class="connection" id="connection">Подключение к серверу…</span>
+    </footer>
     <article id="print-report" hidden></article>
   </main>
 </body>

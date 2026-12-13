@@ -7,6 +7,7 @@ import { engineerRoute } from "./process-editor.js";
 import { calculationLabel, metricText, timeInputs } from "./process-time.js";
 import { evidenceLines, parameterLines, standardPanel } from "./route-standard.js";
 import { engineerView } from "./engineer-view.js";
+import { inspector, related, routeTable, surfaceRefs } from "./route-workspace.js";
 
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -97,10 +98,15 @@ function action(label, run, className = "button small") {
 }
 
 async function persistDraft() {
+  const drawing = current;
+  byId("saved").textContent = "Сохранение…";
   try {
-    await saveDraft(current);
+    await saveDraft(drawing);
+    if (drawing === current) byId("saved").textContent = "Сохранено локально";
     return true;
   } catch {
+    if (drawing !== current) return false;
+    byId("saved").textContent = "Не сохранено";
     reviewNotice("Браузер не сохранил черновик. Скачайте карточку во вкладке «Отчёт».");
     return false;
   }
@@ -136,6 +142,11 @@ function stockLabel(stock) {
 }
 
 function showPreview(file, isPdf) {
+  clearWorkspace();
+  for (const id of ["saved", "variant-name", "pick", "page-state"]) byId(id).textContent = "";
+  delete ui.workspace.dataset.tab;
+  byId("focus-region").disabled = true;
+  byId("passport").open = false;
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = isPdf ? null : URL.createObjectURL(file);
   current = null;
@@ -169,6 +180,7 @@ function showPreview(file, isPdf) {
 }
 
 function show(result, filename) {
+  byId("page-state").textContent = "Лист " + (result.source?.page || 1);
   current = { review_state: { checked: false, note: "" }, ...result, filename };
   ui.fileName.textContent = filename;
   ui.workspace.hidden = false;
@@ -537,19 +549,71 @@ async function buildProcess(drawing) {
       }];
       drawing.review_state.checked = false;
     }
-    if (variant) {
-      drawing.process_runs = { ...drawing.process_runs, [variant]: { draft: result, review: {}, stale: false } };
-    } else {
-      drawing.process_draft = result;
-      drawing.process_review = {};
-      drawing.process_stale = false;
-    }
+    storeProcess(drawing, result);
     await persistDraft();
   } catch (error) {
     processErrors.set(drawing, error.message);
   } finally {
     processRequests.delete(drawing);
     if (drawing === current && activeTab === "process") renderDetails();
+  }
+}
+
+function storeProcess(drawing, result, imported = false) {
+  const variant = result.variant?.id;
+  if (variant) {
+    drawing.process_variant = variant;
+    drawing.process_runs = {
+      ...drawing.process_runs, [variant]: { draft: result, review: {}, stale: false, imported },
+    };
+  } else {
+    drawing.process_draft = result;
+    drawing.process_review = {};
+    drawing.process_stale = false;
+    drawing.process_imported = imported;
+  }
+}
+
+async function openSavedRoute(file) {
+  const drawing = current;
+  if (!file || !drawing?.pdf_text) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (drawing !== current || processRequests.has(drawing)) return;
+    const run = data.process_runs?.[data.process_variant];
+    const draft = run?.draft || data.process_draft || data;
+    if (draft.source?.sha256 !== drawing.source.sha256 || draft.source?.page !== drawing.source.page) {
+      throw new Error("Маршрут относится к другому PDF или листу.");
+    }
+    const variants = drawing.process_variants;
+    const id = draft.variant?.id;
+    if (!variants || (variants.length ? !variants.some(v => v.id === id) : id)) {
+      throw new Error("Проверьте исполнение чертежа и повторите загрузку.");
+    }
+    if (run?.stale || data.process_stale || draft.corrections || processChanges(drawing) || edit) {
+      throw new Error("Для загрузки нужен исходный лист без правок и актуальный маршрут.");
+    }
+    if (id ? drawing.process_runs?.[id]?.draft : drawing.process_draft) {
+      throw new Error("Для этого исполнения уже есть маршрут. Откройте исходный PDF отдельно.");
+    }
+    if (!draft.operations?.length || !draft.evidence || draft.status === "approved" || draft.approval) {
+      throw new Error("Выберите непустой черновой маршрут до согласования.");
+    }
+    // Validate compatibility with both views before mutating the working drawing.
+    const preview = { ...drawing };
+    storeProcess(preview, draft, true);
+    renderProcess(preview);
+    if (draft.standard?.modes) engineerView(draft);
+    storeProcess(drawing, draft, true);
+    drawing.review_state.checked = false;
+    processErrors.delete(drawing);
+    selectRegion(null, false);
+    setTab("process");
+    notice();
+    await persistDraft();
+  } catch (error) {
+    notice(error instanceof TypeError || error instanceof SyntaxError
+      ? "Откройте файл маршрута EngineerHelper в формате JSON." : error.message, true);
   }
 }
 
@@ -560,6 +624,7 @@ async function loadProcessVariants(drawing) {
     const result = await json(`./api/process-variants?${query}`);
     if (drawing !== current) return;
     drawing.process_variants = result.variants;
+    byId("open-route").hidden = false;
   } catch (error) {
     processErrors.set(drawing, error.message);
   } finally {
@@ -570,7 +635,8 @@ async function loadProcessVariants(drawing) {
 function activeProcess(drawing) {
   if (drawing.pdf_text && !drawing.process_variants) return {};
   if (drawing.process_variants?.length) return drawing.process_runs?.[drawing.process_variant] || {};
-  return { draft: drawing.process_draft, review: drawing.process_review, stale: drawing.process_stale };
+  return { draft: drawing.process_draft, review: drawing.process_review, stale: drawing.process_stale,
+    imported: drawing.process_imported };
 }
 
 function withdrawStandard(draft) {
@@ -640,7 +706,7 @@ function renderProcess(drawing) {
       persistDraft();
     },
     start: () => buildProcess(drawing),
-    openEvidence: selectRegion,
+    openEvidence: locate,
     knowledge: document.getElementById("knowledge-button")?.hidden === false,
     plantArchive: ui.connection.dataset.plantArchive === "true",
     calculate: async (operation, fields, decision = {}) => {
@@ -722,6 +788,7 @@ function renderProcess(drawing) {
         run.review = review;
       }
       if (withdrawn) renderDetails();
+      else renderWorkspace();
       persistDraft();
     },
   });
@@ -738,6 +805,12 @@ function highlightView(variant) {
 function renderDetails() {
   ui.details.replaceChildren();
   if (!current) return;
+  ui.workspace.dataset.tab = activeTab;
+  const variant = current.process_variants?.find(item => item.id === current.process_variant);
+  byId("open-route").hidden = !current.pdf_text || !current.process_variants || processRequests.has(current);
+  byId("variant-name").textContent = [variant?.name, activeProcess(current).imported && "Сохранённый расчёт"]
+    .filter(Boolean).join(" · ");
+  byId("card-panel-title").textContent = tabs.find(item => item.dataset.tab === activeTab).textContent;
   const { card, machine_hints: machines } = current;
   if (activeTab === "dimensions") {
     editableGroup("dimensions");
@@ -783,9 +856,31 @@ function renderDetails() {
     renderReportControls();
   }
   if (!ui.details.children.length) ui.details.append(node("p", "empty", "Раздел пока пуст."));
+  renderWorkspace();
 }
 
 function setTab(tab, focus = false) {
+  const card = ui.details.parentElement;
+  const positions = scrollPositions.get(current) || {};
+  if (current) scrollPositions.set(current, positions);
+  if (ui.workspace.dataset.tab) {
+    positions[activeTab] = card.scrollTop;
+    if (activeTab === "process") {
+      const dock = ui.workspace.querySelector(".route-dock");
+      positions.route = dock && {
+        draft: activeProcess(current).draft,
+        ref: selected,
+        number: dock.querySelector('[aria-selected=true]')?.dataset.operation,
+        top: dock.querySelector(".operation-scroll").scrollTop,
+        filtered: dock.querySelector("input").checked,
+        folded: dock.classList.contains("folded"),
+        indexOpen: byId("dimension-index")?.open,
+      };
+    }
+    if (activeTab !== "report") {
+      positions.sheet = { left: ui.viewport.scrollLeft, top: ui.viewport.scrollTop, zoom };
+    }
+  }
   if (activeTab === "report") saveReportNote();
   activeTab = tab;
   for (const button of tabs) {
@@ -798,6 +893,22 @@ function setTab(tab, focus = false) {
     }
   }
   renderDetails();
+  const saved = positions.route;
+  if (tab === "process" && saved && saved.draft === activeProcess(current).draft) {
+    const dock = ui.workspace.querySelector(".route-dock");
+    const op = saved.draft.operations.find(item => item.number === saved.number);
+    if (op && saved.ref === selected) chooseOperation(op);
+    if (byId("dimension-index")) byId("dimension-index").open = saved.indexOpen;
+    if (dock.querySelector("input").checked !== saved.filtered) dock.querySelector("input").click();
+    if (dock.classList.contains("folded") !== saved.folded) dock.querySelector("button").click();
+    dock.querySelector(".operation-scroll").scrollTop = saved.top;
+  }
+  if (positions.sheet && tab !== "report") {
+    showRelations(selected);
+    setZoom(positions.sheet.zoom);
+    ui.viewport.scrollTo(positions.sheet.left, positions.sheet.top);
+  }
+  card.scrollTop = positions[tab] || 0;
 }
 
 function openEditor(section, index, trigger) {
@@ -1001,9 +1112,32 @@ function renderReportControls() {
   report.append(checkedLabel, noteLabel, reportActions);
   const { draft, stale } = activeProcess(current);
   if (draft?.standard?.modes && !stale && !draft.decisions_pending) {
-    report.prepend(engineerView(draft, selectRegion));
+    report.prepend(engineerView(draft, key => showReportDetail(draft.evidence[key])));
   }
   ui.details.append(report);
+}
+
+async function showReportDetail(field) {
+  const image = ui.image;
+  await image.decode();
+  const dialog = node("dialog", "drawing-detail");
+  const header = node("header");
+  header.append(node("strong", "", field.label), action("Вернуться к отчёту", () => dialog.close()));
+  const canvas = node("canvas");
+  const [x, y, right, bottom] = field.box;
+  canvas.width = Math.max(900, (right - x) * 2, (bottom - y) * 4);
+  canvas.height = canvas.width * 0.6;
+  const left = Math.max(0, Math.min(image.naturalWidth - canvas.width, (x + right - canvas.width) / 2));
+  const top = Math.max(0, Math.min(image.naturalHeight - canvas.height, (y + bottom - canvas.height) / 2));
+  const context = canvas.getContext("2d");
+  context.drawImage(image, -left, -top);
+  context.strokeStyle = "#145fa8";
+  context.lineWidth = 3;
+  context.strokeRect(x - left - 6, y - top - 6, right - x + 12, bottom - y + 12);
+  dialog.append(header, canvas);
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 function saveReportNote() {
@@ -1099,6 +1233,7 @@ function buildPrintReport() {
       printSection(page, op.number + " · " + calculationLabel(result), [...lines, ...result.missing].filter(Boolean));
     }
   }
+  if (draft) labelReferences(page, draft);
   printSection(page, "Комментарий инженера", review.note ? [review.note] : []);
   page.hidden = false;
 }
@@ -1112,6 +1247,7 @@ function printSection(page, title, lines) {
 
 function selectRegion(region, scroll = true) {
   selected = region;
+  showRelations(region);
   for (const entry of ui.details.querySelectorAll("[data-region]")) {
     entry.setAttribute("aria-pressed", String(entry.dataset.region === region));
   }
@@ -1119,6 +1255,8 @@ function selectRegion(region, scroll = true) {
   const nativeEvidence = current?.regions[region];
   const binding = processEvidence?.binding || nativeEvidence?.binding;
   const selectedBox = binding?.box || processEvidence?.box || nativeEvidence?.box;
+  byId("focus-region").disabled = !selectedBox;
+  byId("pick").textContent = processEvidence?.label || nativeEvidence?.raw || "";
   if (!selectedBox) {
     ui.selection.hidden = true;
     ui.caption.textContent = "Выберите запись в карточке, чтобы увидеть её на листе.";
@@ -1126,6 +1264,14 @@ function selectRegion(region, scroll = true) {
   }
   paintSelection(selectedBox);
   if (binding) paintBinding(binding.path);
+  if (binding && processEvidence?.box) {
+    const [x, y, right, bottom] = processEvidence.box;
+    const [w, h] = current.size;
+    const box = node("span", "callout");
+    Object.assign(box.style, { left: x / w * 100 + "%", top: y / h * 100 + "%",
+      width: (right - x) / w * 100 + "%", height: (bottom - y) / h * 100 + "%" });
+    ui.selection.append(box);
+  }
   const value = ui.details.querySelector('[aria-pressed="true"] .record-value');
   const label = value?.textContent || processEvidence?.label;
   ui.caption.textContent = label ? `Выделено на чертеже · ${label}` : "Выделена область на чертеже.";
@@ -1142,8 +1288,8 @@ function selectRegion(region, scroll = true) {
     };
     if (b.left < a.left || b.right > a.right || b.top < a.top || b.bottom > a.bottom) {
       ui.viewport.scrollBy({
-        left: b.left + b.width / 2 - a.left - a.width / 2,
-        top: b.top + b.height / 2 - a.top - a.height / 2,
+        left: (b.left + b.right - a.left - a.right) / 2,
+        top: (b.top + b.bottom - a.top - a.bottom) / 2,
       });
     }
   }
@@ -1188,11 +1334,26 @@ function paintBinding(path) {
   }
 }
 
-function setZoom(value) {
-  zoom = Math.max(100, Math.min(300, value));
-  ui.sheet.style.width = `${zoom}%`;
+function setZoom(value, pointer) {
+  const view = ui.viewport;
+  const rect = view.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const old = ui.sheet.getBoundingClientRect();
+  const x = pointer?.clientX ?? rect.left + view.clientWidth / 2;
+  const y = pointer?.clientY ?? rect.top + view.clientHeight / 2;
+  const ratio = ui.image.naturalWidth / ui.image.naturalHeight || 1;
+  const fit = Math.min(rect.width - 32, (rect.height - 32) * ratio);
+  zoom = Math.max(100, Math.min(800, Math.round(value)));
+  ui.sheet.style.width = fit > 0 ? fit * zoom / 100 + "px" : "100%";
+  const next = ui.sheet.getBoundingClientRect();
+  if (zoom === 100) view.scrollTo(0, 0);
+  else if (old.width && old.height) {
+    view.scrollBy(next.left + (x - old.left) * next.width / old.width - x,
+      next.top + (y - old.top) * next.height / old.height - y);
+  }
+  byId("scale").textContent = "Масштаб " + zoom + "%";
   ui.zoomReset.textContent = `${zoom}%`;
-  ui.zoomIn.disabled = ui.workspace.hidden || zoom === 300;
+  ui.zoomIn.disabled = ui.workspace.hidden || zoom === 800;
   ui.zoomOut.disabled = ui.workspace.hidden || zoom === 100;
 }
 
@@ -1300,7 +1461,7 @@ function download() {
 for (const [index, button] of tabs.entries()) {
   button.addEventListener("click", () => setTab(button.dataset.tab));
   button.addEventListener("keydown", (event) => {
-    const directions = { ArrowLeft: -1, ArrowRight: 1 };
+    const directions = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 };
     if (!(event.key in directions)) return;
     event.preventDefault();
     const next = (index + directions[event.key] + tabs.length) % tabs.length;
@@ -1308,6 +1469,11 @@ for (const [index, button] of tabs.entries()) {
   });
 }
 ui.uploadButton.addEventListener("click", () => ui.upload.click());
+byId("open-route").onclick = () => byId("route-file").click();
+byId("route-file").onchange = event => {
+  openSavedRoute(event.target.files[0]);
+  event.target.value = "";
+};
 ui.attachPdf.addEventListener("click", () => ui.originalPdf.click());
 ui.originalPdf.addEventListener("change", () => {
   const file = ui.originalPdf.files[0];
@@ -1348,11 +1514,98 @@ ui.resume.addEventListener("click", async () => {
       pdfFile = null;
       ui.pdfPageForm.hidden = true;
       show(draft, draft.filename);
+      byId("saved").textContent = "Сохранено локально";
     }
   } catch {
     notice("Браузер не открыл сохранённый черновик.", true);
   }
 });
+byId("tree-content").append(ui.cardTabs);
+const symbols = {
+  dimensions: "M3 4v16M21 4v16M3 12h18M8 8l-5 4 5 4M16 8l5 4-5 4",
+  requirements: "M5 4h14v16H5zM8 9h8M8 13h8M8 17h4",
+  equipment: "M2 5h6v10H2zM8 10h10M18 7h4v8h-4zM4 15v4h16v-4",
+  process: "M3 4h7v5H3zM14 15h7v5h-7zM6 9v9h8M10 6h8v9",
+  report: "M4 3h16v18H4zM4 9h16M4 15h16M10 9v12",
+  sheet: "M3 5h18v14H3zM12 15h9M12 15v4",
+  surfaces: "M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4",
+  checks: "M3 12l6 6L21 5",
+};
+function addSymbol(button, key) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", symbols[key]);
+  svg.append(path);
+  button.prepend(svg);
+}
+for (const tab of tabs) addSymbol(tab, tab.dataset.tab);
+const sheetButton = action("Чертёж", () => {
+  if (activeTab === "report") setTab("dimensions");
+  setZoom(100);
+}, "tree-command");
+addSymbol(sheetButton, "sheet");
+ui.cardTabs.before(sheetButton);
+ui.cardTabs.setAttribute("aria-orientation", "vertical");
+for (const button of document.querySelectorAll("[data-go]")) {
+  button.onclick = () => setTab(button.dataset.go);
+}
+byId("print").onclick = () => window.print();
+byId("fit").onclick = () => sheetButton.click();
+byId("focus-region").onclick = () => {
+  if (activeTab === "report") setTab("process");
+  locate(selected);
+};
+byId("present").onclick = event => {
+  event.currentTarget.setAttribute("aria-pressed", document.body.classList.toggle("present"));
+};
+function toggleTree(collapse) {
+  ui.workspace.classList.toggle("collapsed", collapse);
+  byId("tree-toggle").setAttribute("aria-expanded", String(!collapse));
+}
+const narrow = matchMedia("(max-width: 1400px)");
+toggleTree(narrow.matches);
+narrow.onchange = () => toggleTree(narrow.matches);
+byId("tree-toggle").onclick = () => toggleTree(!ui.workspace.classList.contains("collapsed"));
+for (const handle of document.querySelectorAll(".splitter")) {
+  const key = "--" + handle.dataset.panel;
+  const left = key === "--tree";
+  const restore = width => ui.workspace.style.setProperty(key, width + "px");
+  try {
+    const width = Number(localStorage.getItem(key));
+    if (width > 0) restore(width);
+  } catch { /* Session-only layout. */ }
+  handle.onpointerdown = event => handle.setPointerCapture(event.pointerId);
+  handle.onpointermove = event => {
+    if (!handle.hasPointerCapture(event.pointerId)) return;
+    restore(left ? event.clientX : innerWidth - event.clientX);
+  };
+  handle.onpointerup = () => {
+    try { localStorage.setItem(key, handle.parentElement.offsetWidth); } catch { /* Optional. */ }
+  };
+}
+new ResizeObserver(() => setZoom(zoom)).observe(ui.viewport);
+ui.image.addEventListener("load", () => setZoom(zoom));
+ui.viewport.onwheel = event => {
+  if (!event.ctrlKey) return;
+  event.preventDefault();
+  setZoom(zoom - Math.sign(event.deltaY) * 25, event);
+};
+ui.image.draggable = false;
+let pan;
+let dragged = false;
+ui.image.onpointerdown = event => {
+  dragged = false;
+  if (ui.image.hasAttribute("data-marking") || event.button > 1) return;
+  ui.image.setPointerCapture(event.pointerId);
+  pan = { x: event.clientX, y: event.clientY, left: ui.viewport.scrollLeft, top: ui.viewport.scrollTop };
+};
+ui.image.onpointermove = event => {
+  if (pan && Math.hypot(pan.x - event.clientX, pan.y - event.clientY) > 4) dragged = true;
+  if (pan) ui.viewport.scrollTo(pan.left + pan.x - event.clientX, pan.top + pan.y - event.clientY);
+};
+ui.image.onlostpointercapture = () => { pan = null; };
 window.addEventListener("beforeprint", buildPrintReport);
 readDraft().then((draft) => {
   ui.resume.hidden = !draft || Boolean(current) || isBusy;
@@ -1361,7 +1614,204 @@ setZoom(100);
 json("./api/status").then((status) => {
   ui.connection.dataset.plantArchive = String(status.plant_archive === true);
   ui.connection.dataset.online = String(status.available);
-  ui.connection.textContent = status.available ? "Анализ доступен" : "Сервер без ключа или весов";
+  ui.connection.textContent = status.available ? "Анализ доступен" : "Сервер подключён · анализ недоступен";
+  if (!status.available) ui.connection.title = "Для анализа проверьте ключ и веса модели.";
 }).catch(() => {
   ui.connection.textContent = "Сервер анализа недоступен";
+});
+
+const scrollPositions = new WeakMap();
+const surfaceButton = action("Поверхности", () => reveal(".surface-map"), "tree-command");
+const auditButton = action("Проверки", () => reveal(".audit-findings"), "tree-command");
+addSymbol(surfaceButton, "surfaces");
+addSymbol(auditButton, "checks");
+ui.cardTabs.after(surfaceButton, auditButton);
+
+function clearWorkspace() {
+  ui.workspace.querySelector(".route-dock")?.remove();
+  byId("properties").hidden = true;
+  byId("related").hidden = true;
+  ui.details.hidden = false;
+}
+
+function renderWorkspace() {
+  const { draft } = activeProcess(current);
+  const old = ui.workspace.querySelector(".route-dock");
+  const offset = old?.querySelector(".operation-scroll").scrollTop || 0;
+  const folded = old?.classList.contains("folded");
+  const filter = old?.querySelector("input").checked;
+  clearWorkspace();
+  surfaceButton.hidden = !draft?.surfaces;
+  auditButton.hidden = !draft?.findings;
+  const run = activeProcess(current);
+  byId("dimension-index")?.remove();
+  if (draft) renderDimensionIndex(draft);
+  if (!draft || activeTab !== "process") return;
+  labelReferences(ui.details, draft);
+  const dock = routeTable(run, chooseOperation);
+  ui.workspace.append(dock);
+  if (folded) dock.querySelector("button").click();
+  if (filter) dock.querySelector("input").click();
+  dock.querySelector(".operation-scroll").scrollTop = offset;
+  showRelations(selected);
+}
+
+function labelReferences(panel, draft) {
+  const names = new Map(draft.surfaces?.map(item => [item.id, item.name]));
+  const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const text = walker.currentNode;
+    if (text.parentElement.closest("style,script,textarea,option")) continue;
+    if (!/\b(?:(?:pdf|text|sheet)\d+|S\d{2,}|\d{3}\/[A-Z]\d+)\b/.test(text.data)) continue;
+    text.data = text.data.replace(/\b(?:pdf|text|sheet)\d+\b/g, id => draft.evidence[id]?.label || "выноска")
+      .replace(/\bS\d{2,}\b/g, id => names.get(id) || "поверхность")
+      .replace(/\b\d{3}\/[A-Z]\d+\b/g, "ресурс участка");
+  }
+}
+
+function renderDimensionIndex(draft) {
+  const index = node("details");
+  index.id = "dimension-index";
+  index.append(node("summary", "", "Размеры маршрута"));
+  const keys = new Set(draft.surfaces?.flatMap(item => item.dimension_refs));
+  for (const key of keys) {
+    const item = draft.evidence[key];
+    if (!item?.box) continue;
+    const link = action(item.label, () => {
+      if (activeTab === "report") setTab("process");
+      resetOperation();
+      locate(key);
+    }, "tree-command");
+    link.dataset.region = key;
+    index.append(link);
+  }
+  if (index.childElementCount > 1) auditButton.after(index);
+}
+
+function resetOperation() {
+  byId("properties").hidden = true;
+  ui.details.hidden = false;
+  ui.workspace.querySelector('[data-operation][aria-selected=true]')?.removeAttribute("aria-selected");
+}
+
+function reveal(selector) {
+  if (activeTab !== "process") setTab("process");
+  const target = ui.details.querySelector(selector);
+  if (!target) return;
+  resetOperation();
+  for (let parent = target; parent; parent = parent.parentElement) {
+    if (parent.tagName === "DETAILS") parent.open = true;
+  }
+  target.scrollIntoView({ block: "start" });
+}
+
+function openIssue(issue) {
+  reveal(".audit-findings");
+  const entry = [...ui.details.querySelectorAll(".audit-findings .audit-entry")]
+    .find(item => item.issue === issue);
+  if (!entry) return;
+  entry.open = true;
+  entry.scrollIntoView({ block: "start" });
+  locate(issue.drawing_refs.find(key => activeProcess(current).draft.evidence[key]?.box));
+}
+
+function showRelations(ref) {
+  for (const link of document.querySelectorAll("#dimension-index button")) {
+    link.setAttribute("aria-pressed", String(link.dataset.region === ref));
+  }
+  const strip = byId("related");
+  strip.replaceChildren();
+  strip.hidden = true;
+  const draft = current && activeProcess(current).draft;
+  if (!ref || !draft || activeTab === "report") return;
+  const { operations, surfaces } = related(draft, ref);
+  for (const surface of surfaces) {
+    strip.append(action(surface.name, () => {
+      reveal("#surface-" + CSS.escape(surface.id));
+      locate(ref);
+    }));
+  }
+  for (const op of operations) {
+    strip.append(action(op.number + " · " + op.title, () => chooseOperation(op)));
+  }
+  if (!operations.length) strip.append(node("span", "", "У выноски нет связанной операции в маршруте."));
+  strip.hidden = false;
+}
+
+function locate(ref) {
+  if (!current) return;
+  const item = activeProcess(current).draft?.evidence?.[ref] || current.regions[ref];
+  selectRegion(ref, false);
+  if (!item?.box) return;
+  const [x, y, right, bottom] = item.box;
+  const [width, height] = current.size;
+  const view = ui.viewport;
+  const target = Math.min(700, width / Math.max(1, ui.sheet.offsetWidth) * zoom);
+  setZoom(Math.max(zoom, target));
+  view.scrollTo((x + right) / 2 / width * ui.sheet.offsetWidth - view.clientWidth / 2 + 12,
+    (y + bottom) / 2 / height * ui.sheet.offsetHeight - view.clientHeight / 2 + 12);
+}
+
+function chooseOperation(op) {
+  if (activeTab !== "process") setTab("process");
+  const run = activeProcess(current);
+  const { draft } = run;
+  const surfaces = (draft.surfaces || []).filter(item => op.surface_ids?.includes(item.id));
+  const keys = [...op.drawing_refs, ...surfaces.flatMap(surfaceRefs)];
+  const ref = keys.includes(selected) && draft.evidence[selected]?.box
+    ? selected : keys.find(key => draft.evidence[key]?.box);
+  const dock = ui.workspace.querySelector(".route-dock");
+  if (dock?.classList.contains("folded")) dock.querySelector("button").click();
+  for (const row of ui.workspace.querySelectorAll("[data-operation]")) {
+    row.setAttribute("aria-selected", String(row.dataset.operation === op.number));
+    if (row.dataset.operation === op.number) {
+      if (row.hidden) dock.querySelector("input").click();
+      row.scrollIntoView({ block: "nearest" });
+    }
+  }
+  const properties = byId("properties");
+  properties.replaceChildren(inspector(run, op, ref, {
+    locate: key => {
+      locate(key);
+      chooseOperation(op);
+    },
+    edit: () => reveal("#operation-" + CSS.escape(op.number)),
+    issue: openIssue,
+  }));
+  properties.hidden = false;
+  labelReferences(properties, draft);
+  ui.details.hidden = true;
+  ui.details.parentElement.scrollTop = 0;
+  locate(ref);
+  if (!ref) ui.caption.textContent = "Нет привязки операции к области чертежа.";
+}
+
+ui.image.addEventListener("click", event => {
+  if (!current || dragged || edit || ui.image.hasAttribute("data-marking")) return;
+  const rect = ui.image.getBoundingClientRect();
+  const x = (event.clientX - rect.left) / rect.width * current.size[0];
+  const y = (event.clientY - rect.top) / rect.height * current.size[1];
+  const items = { ...current.regions, ...activeProcess(current).draft?.evidence };
+  const hit = Object.entries(items).filter(([, item]) => {
+    if (!item.box) return false;
+    const [left, top, right, bottom] = item.box;
+    return x >= left && x <= right && y >= top && y <= bottom;
+  }).sort(([, a], [, b]) => {
+    const area = item => (item.box[2] - item.box[0]) * (item.box[3] - item.box[1]);
+    return area(a) - area(b);
+  })[0];
+  if (!hit) return;
+  resetOperation();
+  locate(hit[0]);
+});
+
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
+  if (edit) {
+    if (!savingEdit) closeEditor();
+    return;
+  }
+  if (!current) return;
+  resetOperation();
+  selectRegion(null, false);
 });
