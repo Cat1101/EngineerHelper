@@ -12,6 +12,8 @@ from .route_plan import positive
 from .time_coverage import CUTTING
 from .turning_norms import CITATION, setup_minutes, transition_minutes
 
+MAX_REASON = 600
+
 LABELS = {
     "mount": "Установить и закрепить",
     "remove": "Открепить и снять",
@@ -270,7 +272,7 @@ def read_action(key, expected, raw):
     if not isinstance(raw, dict):
         return None
     seconds = positive(raw.get("seconds"))
-    reason = check_text(raw.get("reason"), 350)
+    reason = check_text(raw.get("reason"), MAX_REASON)
     verify = check_text(raw.get("verify"), 250)
     alternative = check_text(raw.get("alternative"), 250)
     if not seconds or not reason or not verify or not alternative:
@@ -317,14 +319,21 @@ def screen_actions(request, proposal):
         if not isinstance(raw, dict):
             issues.append(f"{name} · нет предложения")
             continue
-        reason = check_text(raw.get("reason"), 350)
+        reason = check_text(raw.get("reason"), MAX_REASON)
         errors = []
         if not read_action(key, spec, raw):
             if not check_text(raw.get("alternative"), 250):
                 errors.append("нет альтернативы")
             if not check_text(raw.get("verify"), 250):
                 errors.append("нет способа проверки")
-            if not reason:
+            if (
+                isinstance(raw.get("reason"), str)
+                and len(raw["reason"].strip()) > MAX_REASON
+            ):
+                errors.append(
+                    f"сократите обоснование до {MAX_REASON} символов"
+                )
+            elif not reason:
                 errors.append("нет обоснования")
             if not errors:
                 errors.append(
@@ -397,6 +406,7 @@ def repair_request(request, checked, issues):
             "equipment",
             "fixture",
             "contacts",
+            "grip_diameter_mm",
             "setups",
             "covered",
             "batch_setups",

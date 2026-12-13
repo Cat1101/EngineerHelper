@@ -3,6 +3,7 @@ import unittest
 from engineer_helper.machining_time import calculate_operation
 from engineer_helper.missing_parameters import (
     FillBudget,
+    apply_values,
     fill_missing_parameters,
 )
 from engineer_helper.process_draft import stage_instructions
@@ -120,6 +121,34 @@ class ParameterReviewTests(unittest.TestCase):
         event = self.op["parameter_review"][0]
         self.assertEqual(event["accepted"], ["step.1.1.approach"])
         self.assertIn("overrun", event["rejected"]["step.1.1"])
+
+    def test_percent_explanation_preserves_base_and_source_rules(self):
+        name = "service_rest_percent"
+        target = {"missing": {name: "%"}}
+        proposal = dict(
+            input_value(4),
+            unit="%",
+            base="operating_net",
+            action="Смена мерительного инструмента",
+        )
+        fields = {}
+        self.assertFalse(
+            apply_values(fields, "operation", {name: proposal}, target, {})
+        )
+        self.assertEqual(fields[name], 4)
+        self.assertEqual(
+            fields["assumptions"][name]["action"], proposal["action"]
+        )
+        for change in (
+            {"action": 5},
+            {"base": "batch"},
+            {"source": "invented"},
+            {"unit": "мин"},
+        ):
+            errors = apply_values(
+                {}, "operation", {name: {**proposal, **change}}, target, {}
+            )
+            self.assertIn(name, errors)
 
     def test_inspect_then_compute(self):
         def ask(task):

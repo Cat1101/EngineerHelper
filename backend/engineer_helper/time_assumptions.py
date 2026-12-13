@@ -18,7 +18,13 @@ FIELDS = DESCRIPTION | {"value", "unit", "zero_reason"}
 def validate_assumption(name, raw, unit):
     if not isinstance(raw, dict):
         raise TypeError("Нет объекта допущения")
-    allowed = FIELDS | {"action"} if name == "minutes" else FIELDS
+    allowed = FIELDS
+    if name == "minutes":
+        allowed = allowed | {"action"}
+    if name == "service_rest_percent" and "action" in raw:
+        if not check_text(raw["action"], 450):
+            raise ValueError("Нужно текстовое пояснение к проценту")
+        allowed = allowed | {"action"}
     if name == "overrun":
         allowed = allowed | {"edge"}
         if "edge" in raw and raw["edge"] not in ("start", "end"):

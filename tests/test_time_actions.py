@@ -54,6 +54,18 @@ class ActionTests(unittest.TestCase):
             for key, spec in action_request(self.fields).items()
         }
 
+    def test_long_reason_is_preserved_or_flagged_for_shortening(self):
+        request = {"actions": action_request(self.fields)}
+        key = next(iter(self.proposal))
+        self.proposal[key]["reason"] = "Закрепить деталь в патроне. " * 15
+        checked, issues = screen_actions(request, self.proposal)
+        self.assertFalse(issues)
+        self.assertIn(key, checked)
+        self.proposal[key]["reason"] *= 2
+        checked, issues = screen_actions(request, self.proposal)
+        self.assertNotIn(key, checked)
+        self.assertIn("сократите", issues[0])
+
     def test_separated_work_and_unsupported_grip_range_stay_out_of_totals(
         self,
     ):
