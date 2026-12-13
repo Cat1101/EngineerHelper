@@ -215,6 +215,16 @@ def operation_details(op, row):
         [op["action"], *op["checks"], *row["missing"], *row["warnings"]]
     )
     body += sources(op)
+    for zone, review in op.get("diameter_review", {}).items():
+        outcome = (
+            "Принята согласованная оценка Qwen"
+            if review["accepted"]
+            else "Оставлены исходные размеры"
+        )
+        body += details(
+            f"Сверка диаметров · {zone} · {outcome}",
+            listing(review["issues"]),
+        )
     if search := op.get("retrieval"):
         lines = [search["stop"]]
         lines.extend(
@@ -819,7 +829,10 @@ def labor_rows(parts, criteria):
                 local.get("find_inventory"),
                 times.get("select"),
                 times.get("plan"),
-                times["estimate"] + times.get("supplement", 0)
+                times["estimate"]
+                + times.get("supplement", 0)
+                + times.get("diameter_review", 0)
+                + times.get("actions", 0)
                 if "estimate" in times
                 else None,
                 times.get("audit"),

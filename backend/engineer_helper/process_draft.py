@@ -733,11 +733,20 @@ def normalize_plan(answer, evidence):
 def stage_instructions(stage):
     instructions = process_skill()
     common, _, estimates = instructions.partition("## Этап estimate")
-    if stage not in {"estimate", "actions", "knowledge", "explain"}:
+    if stage not in {
+        "estimate",
+        "actions",
+        "knowledge",
+        "explain",
+        "diameter_review",
+    }:
         return common
     header = common.partition("## Границы исполнения")[0]
     inputs, _, explanation = estimates.partition("## Этап explain")
     inputs, _, actions = inputs.partition("## Этап actions")
+    inputs, _, diameters = inputs.partition("## Этап diameter_review")
+    if stage == "diameter_review":
+        return header + "## Этап diameter_review" + diameters
     actions, _, knowledge = actions.partition("## Этап knowledge")
     if stage == "knowledge":
         return header + "## Этап knowledge" + knowledge

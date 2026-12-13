@@ -79,6 +79,10 @@ function location(source) {
 }
 
 export function evidenceLines(op) {
+  const reviews = Object.entries(op.diameter_review || {}).map(([zone, review]) => {
+    const outcome = review.accepted ? "Принята согласованная оценка Qwen" : "Оставлены исходные размеры";
+    return ["Сверка диаметров", zone, outcome, ...review.issues].join(" · ");
+  });
   const toolIds = new Set(op.tools);
   for (const setup of op.calculation?.fields.setups || []) {
     for (const step of setup.transitions) {
@@ -136,7 +140,7 @@ export function evidenceLines(op) {
       for (const issue of step.issues || []) result.push(prefix + issue);
     }
   }
-  return result;
+  return [...reviews, ...result];
 }
 
 function section(title, content, print) {

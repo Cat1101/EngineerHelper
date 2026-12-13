@@ -70,6 +70,11 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
         reasons.append("Нет расчёта")
     if operation.get("hold"):
         reasons.append(str(operation["hold"]))
+    if operation.get("unpriced_work"):
+        reasons.append(
+            "Рассчитаны только продольные переходы. Проверить отдельные работы · "
+            + ", ".join(operation["unpriced_work"])
+        )
     cutting = operation["kind"] in CUTTING
     expected = set(planned_steps(operation))
     work = {

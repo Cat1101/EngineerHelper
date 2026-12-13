@@ -4,6 +4,7 @@ import math
 import re
 
 from .axial_lengths import axial_spans, check_length, length_candidates
+from .diameter_review import reconcile_diameters
 from .machining_time import METHODS, calculate_operation, transition
 from .plant_resources import MODEL_ERRORS, check_text
 from .route_knowledge import questions
@@ -577,18 +578,7 @@ def previous_sizes(operations, initial=()):
     return list(sizes.values())
 
 
-def estimate_route(
-    ask,
-    operations,
-    surfaces,
-    evidence,
-    blank,
-    stock,
-    book,
-    legacy,
-    *,
-    retrieve=None,
-):
+def route_requests(operations, surfaces, evidence, stock):
     labels = {
         row["id"]: {
             key: evidence[key]["label"] for key in row["dimension_refs"]
@@ -616,6 +606,35 @@ def estimate_route(
         if request["kind"] in CUTTING:
             request["first_cut"] = True
             break
+    return by_number, requests
+
+
+def review_route(ask, by_number, requests, stock, book):
+    instructions = {item["number"]: item for item in requests}
+
+    def rebuild(number, proposal):
+        operation = by_number[number]
+        request = instructions[number]
+        fields = proposed_inputs(operation, request, proposal, book, stock)
+        turning_feedback(request, fields, stock)
+        return calculate_operation(fields)
+
+    reconcile_diameters(ask, by_number, requests, stock, rebuild)
+
+
+def estimate_route(
+    ask,
+    operations,
+    surfaces,
+    evidence,
+    blank,
+    stock,
+    book,
+    legacy,
+    *,
+    retrieve=None,
+):
+    by_number, requests = route_requests(operations, surfaces, evidence, stock)
     common = {
         "stage": "estimate",
         "blank": blank,
@@ -631,6 +650,7 @@ def estimate_route(
         request_batch(ask, common, group, by_number, book, legacy)
         processed.extend(by_number[request["number"]] for request in group)
         common["previous"] = previous_sizes(processed)
+    review_route(ask, by_number, requests, stock or {}, book)
     chain_inputs(operations, stock or {})
     apply_catalog_modes(operations, stock or {})
     if retrieve:
