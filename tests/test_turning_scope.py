@@ -77,6 +77,75 @@ class ScopeTests(unittest.TestCase):
             ask, self.plan, self.surfaces, self.evidence, None, maximum
         )
 
+    def test_one_review_of_stock_and_work(self):
+        self.plan["stock"] = {
+            "form": "round",
+            "material": "Сталь 45",
+            "diameter": 72,
+            "length": 130,
+            "drawing_refs": ["a", "c"],
+        }
+        operation = self.plan["operations"][0]
+        operation["turning_phase"] = "rough"
+        operation["action"] = (
+            "Точение наружных ступеней с припуском 1 мм на сторону. "
+            "Торцевание. Фаски 2×45° и 3×45°."
+        )
+        sources = {"round": {"min_mm": 20, "limits_mm": [[90, 150]]}}
+        for diameter, accepted in [(72, False), (95, False), (76, True)]:
+            calls = []
+            revision = {}
+
+            def ask(task, calls=calls, diameter=diameter):
+                calls.append(task)
+                return {
+                    "stock": {
+                        "diameter": diameter,
+                        "tolerance": "Проверить при приёмке",
+                        "reason": "Дополнительный съём при черновом точении",
+                    },
+                    "operations": {"1": self.answer},
+                }
+
+            result = review_turning_plan(
+                ask,
+                self.plan,
+                deepcopy(self.surfaces),
+                self.evidence,
+                None,
+                18,
+                sources=sources,
+                revision=revision,
+            )
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(revision["stock"]["accepted"], accepted)
+            self.assertEqual(
+                result["stock"]["diameter"], diameter if accepted else 72
+            )
+            self.assertEqual(revision["before"], self.plan["operations"])
+            self.assertEqual(len(revision["after"]), 4)
+            self.assertEqual(self.plan["stock"]["diameter"], 72)
+
+    def test_grip_mismatch_does_not_trigger_second_revision(self):
+        self.answer["setups"][0]["name"] = "Зажим за Ø70"
+        calls = []
+
+        def ask(task):
+            calls.append(task)
+            return {"operations": {"1": self.answer}}
+
+        result = review_turning_plan(
+            ask,
+            self.plan,
+            self.surfaces,
+            self.evidence,
+            None,
+            18,
+            revision={},
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result["operations"], self.plan["operations"])
+
     def test_preserve_work_and_bind_each_callout_before_numbering(self):
         result = self.run_review(self.answer)
         rows = result["operations"]

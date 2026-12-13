@@ -1087,7 +1087,8 @@ def build_process_draft(
                 evidence[key]["profile_candidates"] = zone["candidates"]
         plan = model_json(client, inputs, max_tokens=10000)
         operations, checks = normalize_plan(plan, evidence)
-        if not inputs.get("engineer_route"):
+        revision = {}
+        if not inputs.get("engineer_route") and not decisions and not updates:
             scope_audit = {}
             expanded = review_turning_plan(
                 lambda task: model_json(client, task, max_tokens=3000),
@@ -1097,6 +1098,8 @@ def build_process_draft(
                 variant,
                 MAX_OPERATIONS,
                 audit=scope_audit,
+                sources=inputs["stock_sources"],
+                revision=revision,
             )
             if expanded is not plan:
                 plan = expanded
@@ -1325,6 +1328,7 @@ def build_process_draft(
             "versions": calculation_versions(process_skill(), norms),
             "axial_profile": inputs.get("axial_profile", {}),
             "preliminary": preliminary,
+            "route_review": revision,
             "stock": stock,
             "blank": blank,
             "operation_kinds": {

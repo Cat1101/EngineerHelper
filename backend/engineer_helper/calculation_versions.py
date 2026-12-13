@@ -36,6 +36,7 @@ FORMULA_MODULES = (
     "turning_norms",
     "turning_schedule",
     "turning_scope",
+    "stock_revision",
 )
 
 

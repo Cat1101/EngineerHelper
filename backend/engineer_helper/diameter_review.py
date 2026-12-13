@@ -12,7 +12,7 @@ from .time_coverage import CUTTING, final_interval
 from .turning_schedule import OPTIONS
 
 EXTRA_CUTS = {
-    "торцевание": r"\b(?:торцева\w*|подрез\w*\s+(?:\w+\s+)?торц\w*)",
+    "торцевание": r"\b(?:торцева\w*|(?:подрез|точени|точить)\w*\s+(?:\w+\s+)?торц\w*)",
     "фаски": r"\bфас(?:к\w*|ок)\b",
     "канавки": r"\bканав(?:к\w*|ок)\b",
     "радиусы": (
