@@ -57,6 +57,19 @@ class WorkTests(unittest.TestCase):
         )
         return self.op["calculation"]["parameters"]
 
+    def test_one_repair_of_missing_conditions(self):
+        def ask(task):
+            proposal = {"actions": self.actions, "complete": True}
+            if task.get("repair"):
+                self.assertIn("issues", task["operations"]["300"])
+                proposal["conditions"] = "Пооперационный контроль"
+            return {"300": proposal}
+
+        estimate_direct(ask, {"300": self.op}, {}, self.evidence, [])
+        self.assertTrue(self.op["direct_review"]["accepted"])
+        self.assertEqual(self.op["direct_issues"], [])
+        self.assertEqual(len(self.op["setups"][0]["transitions"]), 2)
+
     def test_group_and_separate_measurement(self):
         graph = self.check_route()
         self.assertEqual(graph["main"]["value"], 1.25)

@@ -162,10 +162,12 @@ def requested_actions(fields):
         step.get("parallel") for step in steps
     ):
         return element_request(fields, steps)
-    if not all(step.get("cut") and not step.get("parallel") for step in steps):
+    if any(step.get("parallel") for step in steps):
         return {}
     actions = {}
-    if fields.get("auxiliary") is None:
+    if fields.get("auxiliary") is None and all(
+        step.get("cut") and positive(step.get("passes")) for step in steps
+    ):
         if not basis.get("handling"):
             actions.update(mount=len(setups), remove=len(setups))
         unknown = [step for step in steps if not transition_minutes(step)]

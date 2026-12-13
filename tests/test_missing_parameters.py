@@ -93,6 +93,19 @@ class ParameterReviewTests(unittest.TestCase):
         self.assertIn("Установ 1, переход 5 · Перебег, мм", result["missing"])
         self.assertEqual(len(self.op["parameter_review"][0]["accepted"]), 8)
 
+    def test_echoed_missing_group_preserves_address_and_checks(self):
+        def ask(task):
+            result = response(task["targets"])
+            for name, changes in result["values"].items():
+                changes["speed"] = input_value(400)
+                result["values"][name] = {"missing": changes}
+            return result
+
+        self.run_fill(ask)
+        event = self.op["parameter_review"][0]
+        self.assertEqual(len(event["accepted"]), 10)
+        self.assertIn("speed", event["rejected"]["step.1.1"])
+
     def test_inspect_then_compute(self):
         def ask(task):
             names = list(task["targets"])

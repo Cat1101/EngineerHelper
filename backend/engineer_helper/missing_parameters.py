@@ -305,6 +305,10 @@ def apply_answer(operation, targets, reply, stock):
         if scope not in targets or not isinstance(changes, dict):
             rejected[scope] = "Адрес не запрошен или нет объекта"
             continue
+        if set(changes) == {"missing"} and isinstance(
+            changes["missing"], dict
+        ):
+            changes = changes["missing"]
         issues = apply_values(fields, scope, changes, targets[scope], stock)
         if issues:
             rejected[scope] = issues

@@ -214,6 +214,15 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(result["summary"][2]["value"], 9)
         self.assertAlmostEqual(fields["auxiliary"], 13 * 12 / 60)
 
+    def test_unknown_cut_still_allows_independent_batch_actions(self):
+        setup = self.fields["setups"][0]
+        setup["transitions"][0].pop("cut")
+        for key in ("prepare", "finish", "setup_total"):
+            setup.pop(key, None)
+        self.assertEqual(
+            set(action_request(self.fields)), {"prepare", "adjust", "finish"}
+        )
+
     def test_aggregate_or_repeated_action_rejected(self):
         for key in ["auxiliary", "setup_total", "mount"]:
             actions_for(self.fields, {**self.proposal, key: 15})

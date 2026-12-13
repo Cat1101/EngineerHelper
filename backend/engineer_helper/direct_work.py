@@ -200,6 +200,43 @@ def direct_groups(tasks):
         yield group
 
 
+def repair_direct(ask, task, operations):
+    pending = {}
+    for number, request in task["operations"].items():
+        operation = operations[number]
+        if (
+            operation.get("direct_issues")
+            and isinstance(operation.get("direct_proposal"), dict)
+            and not operation.get("hold")
+        ):
+            pending[number] = {
+                **request,
+                "previous": operation["direct_proposal"],
+                "issues": operation["direct_issues"],
+            }
+    if not pending:
+        return
+    try:
+        reply = ask({**task, "operations": pending, "repair": True})
+    except MODEL_ERRORS:
+        return
+    for number, request in pending.items():
+        operation = operations[number]
+        answer = reply.get(number) if isinstance(reply, dict) else None
+        trial = deepcopy(operation)
+        trial["setups"] = trial.get("original_setups", trial["setups"])
+        apply_actions(trial, request, answer)
+        accepted = not trial["direct_issues"]
+        operation["direct_review"] = {
+            "previous": request["previous"],
+            "issues": request["issues"],
+            "answer": answer,
+            "accepted": accepted,
+        }
+        if accepted:
+            operation.update(trial)
+
+
 def estimate_direct(ask, operations, stock, evidence, surfaces):
     tasks = {
         number: action_task(op, evidence, surfaces)
@@ -221,4 +258,5 @@ def estimate_direct(ask, operations, stock, evidence, surfaces):
         for number, request in group.items():
             proposal = answer.get(number) if isinstance(answer, dict) else None
             apply_actions(operations[number], request, proposal)
+        repair_direct(ask, task, operations)
     return set(tasks)
