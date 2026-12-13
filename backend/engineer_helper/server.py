@@ -63,6 +63,7 @@ STATIC_ASSETS = {
     "/process-editor.js": "process-editor.js",
     "/process-time.js": "process-time.js",
     "/route-standard.js": "route-standard.js",
+    "/route-workspace.js": "route-workspace.js",
     "/engineer-view.js": Path(__file__).with_name("engineer_view.js"),
     "/knowledge.js": "knowledge.js",
     "/plant-archive.js": "plant-archive.js",
