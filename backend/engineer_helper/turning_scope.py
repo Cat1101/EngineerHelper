@@ -205,6 +205,39 @@ def angles(text):
     return {(size.replace(",", "."), angle) for size, angle in numbers}
 
 
+def contact_sizes(operation):
+    """Track the nominal workpiece diameter at each planned grip, before its cuts."""
+    review = operation.get("scope_review", {})
+    groups = review.get("setups", [])
+    fields = operation.get("calculation", {}).get("fields", {})
+    setups = fields.get("setups", [])
+    if not groups or len(groups) != len(setups):
+        return []
+    current = {}
+    for setup in setups:
+        for step in setup["transitions"]:
+            key = step.get("surface_id")
+            if not key or key in current or step.get("zones"):
+                return []
+            current[key] = step.get("before")
+    contacts = []
+    for group, setup in zip(groups, setups, strict=True):
+        cuts = {step["surface_id"] for step in setup["transitions"]}
+        held = group["clamped_ids"]
+        if cuts != set(group["surface_ids"]) or cuts.intersection(held):
+            return []
+        contacts.append(
+            {
+                "fixture": group.get("fixture"),
+                "diameters_mm": {key: current.get(key) for key in held},
+                "cuts": sorted(cuts),
+            }
+        )
+        for step in setup["transitions"]:
+            current[step["surface_id"]] = step.get("after")
+    return contacts
+
+
 def separate_work(raw, request, proposal, variant):
     if not isinstance(proposal, dict):
         return None

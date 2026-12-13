@@ -16,6 +16,7 @@ from .time_supplements import chain_inputs
 from .transition_resources import apply_machine, tool_review
 from .turning_modes import apply_catalog_modes
 from .turning_norms import apply_turning_tables
+from .turning_scope import contact_sizes
 
 NUMERIC = (
     "before",
@@ -679,6 +680,16 @@ def request_actions(ask, operations, stock):
                 "equipment": fields.get("machine_table", {}).get("model"),
                 "fixture": fields["time_basis"]["conditions"],
             }
+            if operation.get("scope_review"):
+                contacts = contact_sizes(operation)
+                if not contacts or any(
+                    not positive(size)
+                    for contact in contacts
+                    for size in contact["diameters_mm"].values()
+                ):
+                    del requests[operation["number"]]
+                    continue
+                requests[operation["number"]]["contacts"] = contacts
     if not requests:
         return
     try:

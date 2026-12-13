@@ -3,7 +3,7 @@ from copy import deepcopy
 
 from engineer_helper.process_draft import normalize_plan, stage_instructions
 from engineer_helper.surfaces import link_operations
-from engineer_helper.turning_scope import review_turning_plan
+from engineer_helper.turning_scope import contact_sizes, review_turning_plan
 
 
 class ScopeTests(unittest.TestCase):
@@ -209,6 +209,27 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(op["scope_review"]["strategy"], "defer_grip")
         self.assertEqual(op["setups"][0]["surface_ids"], ["S01"])
         self.assertEqual(op["setups"][1]["surface_ids"], ["S02"])
+        op["calculation"] = {
+            "fields": {
+                "setups": [
+                    {
+                        "transitions": [
+                            {"surface_id": "S01", "before": 80, "after": 71}
+                        ]
+                    },
+                    {
+                        "transitions": [
+                            {"surface_id": "S02", "before": 80, "after": 51}
+                        ]
+                    },
+                ]
+            }
+        }
+        contacts = contact_sizes(op)
+        self.assertEqual(contacts[0]["diameters_mm"], {"S02": 80})
+        self.assertEqual(contacts[1]["diameters_mm"], {"S01": 71})
+        op["calculation"]["fields"]["setups"].reverse()
+        self.assertEqual(contact_sizes(op), [])
         for key in ("S02", "S03", None, {}, 1):
             invalid = deepcopy(response)
             invalid["setups"][1]["grip"] = key
