@@ -6,7 +6,7 @@ from html import escape
 from pathlib import Path
 
 from .acceptance_coverage import independent_coverage
-from .portable_report import VIEWER, portable_archive
+from .portable_report import VIEWER, engineer_page, portable_archive
 from .time_acceptance import assigned_sources, compare, timing_comparison
 from .trial_integrity import audit_series
 
@@ -1072,6 +1072,10 @@ def write_reports(
             report += VIEWER
         for i, run in enumerate(runs, 1):
             if portable and "draft" in run:
+                if run["standard"].get("modes"):
+                    filename = f"engineer-{index + 1}-{i}.html"
+                    page(root / filename, title, engineer_page(run))
+                    report += f'<p><a href="{filename}">Отчёт для технолога · {text(title)}</a></p>'
                 report += portable_archive(run)
             report += route(run, i, portable=portable)
         file = f"part-{index + 1}.html"

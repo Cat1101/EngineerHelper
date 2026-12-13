@@ -54,11 +54,15 @@ document.addEventListener("DOMContentLoaded", () => {
       setTimeout(() => URL.revokeObjectURL(link.href), 2000);
     };
     if (!sheet) continue;
+    archive.addEventListener("drawing", async event => {
+      await sheet.decode();
+      reveal(event.detail);
+    });
     const refs = archive.querySelector(".sheet-refs");
     for (const [id, field] of Object.entries(route.evidence)) {
       if (!Array.isArray(field.box) || field.box.length !== 4 || !field.box.every(Number.isFinite)) continue;
       const button = document.createElement("button");
-      button.textContent = id + " · " + field.label;
+      button.textContent = field.label;
       button.onclick = async () => { await sheet.decode(); reveal(id); };
       refs.append(button);
     }
@@ -81,6 +85,31 @@ def sheet_data(trial):
         target = Path(directory) / "sheet.png"
         render_pdf(data, target, page=source["page"])
         return base64.b64encode(target.read_bytes()).decode("ascii")
+
+
+def engineer_page(trial):
+    viewer = (
+        Path(__file__)
+        .with_name("engineer_view.js")
+        .read_text(encoding="utf-8")
+    )
+    return (
+        VIEWER
+        + "<main></main>"
+        + portable_archive(trial)
+        + '<script type="module">'
+        + viewer
+        + """
+const archive = document.querySelector(".route-archive");
+const draft = JSON.parse(archive.querySelector("script").textContent);
+function openDrawing(id) {
+  archive.dispatchEvent(new CustomEvent("drawing", { detail: id }));
+}
+const open = archive.querySelector("img") ? openDrawing : null;
+document.querySelector("main").append(engineerView(draft, open));
+</script>
+"""
+    )
 
 
 def portable_archive(trial):

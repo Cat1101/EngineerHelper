@@ -105,7 +105,7 @@ button.record:hover { background: #f0f7f3; }
 .editor-field :is(input, select, textarea) { width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid #b7ccc2; border-radius: 6px; background: var(--paper); color: var(--ink); font-size: .88rem; }
 .editor-field textarea { min-height: 84px; resize: vertical; }
 .editor-actions { margin-top: 12px; }
-.report-controls { display: grid; gap: 12px; padding: 6px 7px; }
+.report-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 6px 7px; }
 .check-label { display: flex; align-items: center; gap: 7px; font-size: .85rem; }
 .check-label input { accent-color: var(--green); }
 #print-report { display: none; }
