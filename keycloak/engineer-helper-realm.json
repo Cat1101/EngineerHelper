@@ -1,0 +1,48 @@
+{
+  "realm": "engineer-helper",
+  "displayName": "EngineerHelper",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "roles": {
+    "realm": [
+      { "name": "engineer", "description": "EngineerHelper engineer" },
+      { "name": "senior_engineer", "description": "EngineerHelper senior engineer" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "engineer-helper",
+      "name": "EngineerHelper",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${OIDC_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["http://127.0.0.1:8765/auth/callback"],
+      "protocolMappers": [
+        {
+          "name": "EngineerHelper roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "engineer_helper_roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://127.0.0.1:8765/"
+      }
+    }
+  ]
+}

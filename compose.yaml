@@ -1,0 +1,16 @@
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: [start-dev, --http-host=0.0.0.0, --hostname=http://localhost:8080, --import-realm]
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in .env}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?Set OIDC_CLIENT_SECRET in .env}
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+      - ./keycloak/engineer-helper-realm.json:/opt/keycloak/data/import/engineer-helper-realm.json:ro
+
+volumes:
+  keycloak-data:

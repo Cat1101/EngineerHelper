@@ -4,11 +4,12 @@ from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from engineer_helper.machining_time import calculate_operation
 from engineer_helper.process_draft import estimate_fields, estimate_operations
 from engineer_helper.server import AnalysisServer
+from http_session import authenticate_test_server
 
 
 def example():
@@ -133,6 +134,7 @@ class CalculationTest(unittest.TestCase):
 
     def test_local_endpoint(self):
         with AnalysisServer(("127.0.0.1", 0), SimpleNamespace()) as server:
+            urlopen = authenticate_test_server(server)
             worker = Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
