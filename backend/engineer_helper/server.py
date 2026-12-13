@@ -42,6 +42,7 @@ from .operation_draft import create_draft
 from .pdf_card import build_pdf_card
 from .pdf_geometry import review_pdf_geometry
 from .pdf_input import PDF_TYPE, render_pdf
+from .pdf_requirements import visible_groups
 from .pipeline import analyze_image, configure_runtime
 from .plant_catalog import Catalog, operation_resources
 from .plant_documents import PlantDocuments
@@ -285,6 +286,12 @@ class AnalysisServer(ThreadingHTTPServer):
         )
         if native:
             variants = drawing_variants(source, layout)
+            native["pdf_text"]["requirements"] = {
+                variant.id if variant else "": visible_groups(
+                    layout.get("requirements", []), preview["size"], variant
+                )
+                for variant in variants or (None,)
+            }
             native["layout_issue"] = layout["issue"] if not variants else ""
             native["process_variants"] = [
                 variant.public() for variant in variants
@@ -1010,6 +1017,9 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 {
                     "variants": preview.get("process_variants", []),
                     "layout_issue": preview.get("layout_issue", ""),
+                    "requirements": preview.get("pdf_text", {}).get(
+                        "requirements", {}
+                    ),
                 },
             )
         elif action is None:
@@ -1124,7 +1134,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 raise ValueError(
                     "Выберите исходный файл и страницу этого черновика."
                 )
-            for key in ("layout_issue", "process_variants"):
+            for key in ("layout_issue", "process_variants", "pdf_text"):
                 if key in preview:
                     snapshot[key] = preview[key]
         else:

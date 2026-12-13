@@ -4,6 +4,7 @@ import re
 
 from .drawing_variants import overlaps
 from .pdf_dimensions import NUMBER, SPLINE
+from .pdf_requirements import line_key, requirement_groups
 from .plant_resources import check_text
 from .thread_labels import thread_callout
 
@@ -24,8 +25,27 @@ def add_surface_evidence(evidence, labels, scale):
     for item in evidence.values():
         if item.get("box"):
             existing.setdefault(item["label"], []).append(item["box"])
+    replacements = {}
+    for group in requirement_groups(labels, scale):
+        for index, source in enumerate(group["lines"]):
+            replacements[line_key(source)] = group if index == 0 else None
+
+    texts = []
     for index, label in enumerate(labels, 1):
         box = [round(edge * scale[i % 2]) for i, edge in enumerate(label.box)]
+        key = label.text, tuple(box)
+        if key in replacements:
+            group = replacements[key]
+            if group is None:
+                continue
+            texts.append(group["label"])
+            evidence[f"text{index}"] = {
+                **group,
+                "section": "annotation",
+                "status": "extracted",
+            }
+            continue
+        texts.append(label.text)
         if any(overlaps(box, other) for other in existing.get(label.text, [])):
             continue
         evidence[f"text{index}"] = {
@@ -34,6 +54,7 @@ def add_surface_evidence(evidence, labels, scale):
             "section": "annotation",
             "status": "extracted",
         }
+    return texts
 
 
 def known_ids(values, allowed, limit=6):
