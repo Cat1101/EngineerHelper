@@ -41,6 +41,7 @@ export function engineerView(draft, openDrawing, reviewStatus) {
   const evidence = draft.evidence || {};
   const surfaces = new Map(draft.surfaces.map(surface => [surface.id, surface.name]));
   const format = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 5 });
+  const totalsFormat = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const number = value => value == null ? "—" : format.format(value);
   const statuses = { calculated: "По источникам", estimate: "Инженерная оценка", incomplete: "Недостаточно данных" };
   const labels = { piece: "Тшт", setup: "Тпз", unit: "Тшт-к", batch: "Партия" };
@@ -203,7 +204,7 @@ export function engineerView(draft, openDrawing, reviewStatus) {
   for (const [key, title] of Object.entries(labels)) {
     const box = add(grid, "div");
     add(box, "span", title + (["setup", "batch"].includes(key) ? " · мин/партию" : " · мин/шт."));
-    add(box, "strong", number(data.totals[key]));
+    add(box, "strong", data.totals[key] == null ? "—" : totalsFormat.format(data.totals[key]));
     const count = data.coverage[key];
     add(box, "small", count + " из " + rows.length + " · " +
       (!count ? statuses.incomplete : count > standard.modes.sources.coverage[key] ? statuses.estimate : statuses.calculated));
