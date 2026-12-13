@@ -1,8 +1,10 @@
 """Account for non-overlapping manual actions when a checked table is partial."""
 
+import re
 from copy import deepcopy
 from math import fsum
 
+from .diameter_review import EXTRA_CUTS
 from .machining_time import calculate_operation
 from .parameters import compare_scenarios
 from .plant_resources import check_text
@@ -135,6 +137,58 @@ def read_action(key, expected, raw):
         "status": "estimate",
         "origin": "model",
     }
+
+
+def screen_actions(request, proposal):
+    """Keep feedback about rejected actions outside the numerical inputs."""
+    issues = []
+    checked = dict(proposal) if isinstance(proposal, dict) else {}
+    for key, spec in request["actions"].items():
+        raw = checked.get(key)
+        name = spec["name"]
+        if not isinstance(raw, dict):
+            issues.append(f"{name} · нет предложения")
+            continue
+        reason = check_text(raw.get("reason"), 350)
+        errors = []
+        if not read_action(key, spec, raw):
+            if not check_text(raw.get("alternative"), 250):
+                errors.append("нет альтернативы")
+            if not check_text(raw.get("verify"), 250):
+                errors.append("нет способа проверки")
+            if not reason:
+                errors.append("нет обоснования")
+            if not errors:
+                errors.append(
+                    "проверить секунды, число повторов и область действия"
+                )
+        if request.get("contacts"):
+            for label, pattern in EXTRA_CUTS.items():
+                if re.search(pattern, reason, re.IGNORECASE):
+                    errors.append(f"проверить работу вне операции · {label}")
+        if key == "measure" and re.search(
+            r"без остановки (?:станка|шпинделя)|на вращающейся детали",
+            reason,
+            re.IGNORECASE,
+        ):
+            errors.append("метод измерения требует проверки безопасности")
+        if errors:
+            issues.append(" · ".join([name, *errors]))
+            checked.pop(key, None)
+    if request.get("contacts"):
+        decision = checked.get("setup_plan")
+        if isinstance(decision, dict) and decision.get("shared") is True:
+            reason = check_text(decision.get("reason"), 1200)
+            if re.search(
+                r"(?:диапазон\w*|рассчитан\w*)[^.]{0,40}\d+\s*(?:мм|[-–—])",
+                reason,
+                re.IGNORECASE,
+            ):
+                checked.pop("setup_plan")
+                issues.append(
+                    "Общая наладка · подтвердить заявленный диапазон оснастки по паспорту"
+                )
+    return checked, issues
 
 
 def actions_for(fields, proposal):

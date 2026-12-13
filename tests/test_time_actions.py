@@ -6,6 +6,7 @@ from engineer_helper.time_actions import (
     action_request,
     action_scenarios,
     actions_for,
+    screen_actions,
 )
 from engineer_helper.turning_norms import apply_turning_tables, model_profile
 
@@ -51,6 +52,34 @@ class ActionTests(unittest.TestCase):
             }
             for key, spec in action_request(self.fields).items()
         }
+
+    def test_separated_work_and_unsupported_grip_range_stay_out_of_totals(
+        self,
+    ):
+        request = {
+            "actions": action_request(self.fields),
+            "contacts": [{"cuts": ["S01"]}],
+        }
+        self.proposal["measure"]["reason"] = (
+            "Ручной контроль без остановки станка"
+        )
+        self.proposal["position"].update(
+            reason="Включает фаски и торцевание", alternative=None
+        )
+        self.proposal["setup_plan"] = {
+            "shared": True,
+            "reason": "Кулачки рассчитаны на диапазон ⌀30–⌀200 мм",
+        }
+        checked, issues = screen_actions(request, self.proposal)
+        self.assertNotIn("measure", checked)
+        self.assertNotIn("position", checked)
+        self.assertNotIn("setup_plan", checked)
+        self.assertIn("change", checked)
+        self.assertIn("position", self.proposal)
+        self.assertIn("нет альтернативы", str(issues))
+        self.assertIn("вне операции · фаски", str(issues))
+        self.assertIn("безопасности", str(issues))
+        self.assertIn("диапазон оснастки", str(issues))
 
     def test_partial_sources_and_different_scopes(self):
         self.assertNotIn("mount", self.proposal)

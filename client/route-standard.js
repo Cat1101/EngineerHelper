@@ -100,6 +100,7 @@ export function evidenceLines(op) {
   const sources = op.sources.filter(item => op.machines.includes(item.id) || toolIds.has(item.id));
   const result = sources.map(item => [item.id, item.name || item.text, location(item.source || item)].join(" · "));
   result.push(...searchLines(op));
+  for (const issue of op.action_issues || []) result.push("Требует проверки · " + issue);
   const fields = op.calculation?.fields;
   for (const action of fields?.actions || []) {
     result.push(["Оценка", action.name, number(action.seconds) + " с × " + action.count +

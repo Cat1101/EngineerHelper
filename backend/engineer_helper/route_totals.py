@@ -357,6 +357,7 @@ def update_time(payload):
             record_edits(operation, previous, fields)
         fields.pop("action_scenarios", None)
         operation.pop("action_proposal", None)
+        operation.pop("action_issues", None)
     operation["calculation"] = calculate_operation(fields)
     if fields.get("batch_size") != previous.get("batch_size"):
         for other in operations:
@@ -370,6 +371,7 @@ def update_time(payload):
                 )
             inputs.pop("action_scenarios", None)
             other.pop("action_proposal", None)
+            other.pop("action_issues", None)
             inputs["batch_assumption"] = fields.get(
                 "batch_assumption", fields.get("scenario", False)
             )
