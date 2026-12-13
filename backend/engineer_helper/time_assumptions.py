@@ -83,6 +83,8 @@ def estimate_units(step):
 
 
 def select_assumption(row, name, raw, unit):
+    if name in row.get("blocked_by_source", []):
+        raise ValueError("Разрешите конфликт с картой")
     if row.get(name) is not None:
         raise ValueError("Значение уже задано")
     if name in MODE and (row.get("mode_table") or row.get("mode_candidate")):
@@ -168,6 +170,10 @@ def resolve_modes(operations, stock):
         changed = False
         for setup in fields.get("setups", []):
             for step in setup["transitions"]:
+                if step["method"] in CUTTING and not step.get("speed"):
+                    reason = mode_blocker(step, fields, stock)
+                    if reason:
+                        step["mode_gap"] = reason
                 offered = step.pop("pending_mode", {})
                 if not offered:
                     continue

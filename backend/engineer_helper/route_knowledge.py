@@ -8,12 +8,13 @@ from time import perf_counter
 
 from .knowledge_search import search_knowledge
 from .knowledge_store import KnowledgeStore, canonical
-from .knowledge_tables import choose_cell
+from .knowledge_tables import choose_cell, lookup_table
 from .knowledge_vectors import index_version
 from .machining_time import calculate_operation
 from .nii_links import NiiIndex
 from .plant_resources import MODEL_ERRORS, check_text
 from .source_regions import open_source_region
+from .time_assumptions import estimate_units
 from .transition_library import (
     TOPICS,
     choose_transition,
@@ -221,6 +222,17 @@ class RouteSearch:
         self.version = index_version(self.store, encoder)
         self.use_model = use_model and bool(self.store.editions())
         self.references = {}
+        with self.store.connect() as db:
+            self.cell_names = {
+                row[0]
+                for row in db.execute(
+                    """SELECT DISTINCT json_extract(f.payload,'$.parameter')
+                    FROM fragments f JOIN active a ON a.edition=f.edition
+                    JOIN editions e ON e.id=f.edition WHERE (e.access=? OR e.access=?)
+                    AND (e.external OR NOT ?) AND json_extract(f.payload,'$.type')='cell'""",
+                    self.store.filters(),
+                )
+            }
 
     def prepare_references(self, operations, stock=None):
         if (
@@ -377,6 +389,11 @@ class RouteSearch:
         for target in [*missing_targets(fields), *transition_targets(fields)]:
             if self.exhausted():
                 break
+            if (
+                target.startswith("step.")
+                and target.rsplit(".", 1)[-1] not in self.cell_names
+            ):
+                continue
             command = {"tool": "lookup_table", "parameter": target}
             try:
                 output = self.execute(
@@ -392,11 +409,47 @@ class RouteSearch:
             results.append({"call": command, "result": output})
         return results
 
+    def protect_sources(self, operation, stock):
+        fields = operation.get("calculation", {}).get("fields", {})
+        if not self.use_model or not fields.get("scenario"):
+            return
+        context = context_for(operation, stock)
+        blocked = set()
+        for target in missing_targets(fields):
+            if target not in self.cell_names:
+                continue
+            result = lookup_table(
+                self.store, target, TARGETS[target][0], context
+            )
+            if result["matches"] or result["conflict"]:
+                blocked.add(target)
+        for i, setup in enumerate(fields["setups"], 1):
+            for j, step in enumerate(setup["transitions"], 1):
+                assumptions = step.get("assumptions", {})
+                for name, unit in estimate_units(step).items():
+                    if name not in self.cell_names:
+                        continue
+                    if step.get(name) is not None and name not in assumptions:
+                        continue
+                    conditions = transition_context(step, context, fields)
+                    result = lookup_table(self.store, name, unit, conditions)
+                    if not result["matches"] and not result["conflict"]:
+                        continue
+                    if name in assumptions:
+                        assumptions.pop(name)
+                        step[name] = None
+                    step.setdefault("blocked_by_source", []).append(name)
+                    blocked.add(f"step.{i}.{j}.{name}")
+        if blocked:
+            fields["blocked_by_source"] = sorted(blocked)
+            operation["calculation"] = calculate_operation(fields)
+
     def run(self, ask, operation, stock):
         before = self.requests, self.tokens, self.rubles
         started = perf_counter()
         try:
             self.search_operation(ask, operation, stock)
+            self.protect_sources(operation, stock)
             self.nii.link(operation, stock)
         finally:
             now = perf_counter()

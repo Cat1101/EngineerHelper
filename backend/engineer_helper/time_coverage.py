@@ -166,12 +166,19 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
             reasons.append(f"{key} · {issue}")
             mode_gaps[key] = issue
             continue
+        if step.get("issues"):
+            mode_gaps[key] = " · ".join(step["issues"])
+            reasons.append(f"{key} · {mode_gaps[key]}")
+            continue
         if (
             metric(result, "Глубина за проход") is None
             or metric(result, "Минутная подача") is None
             or result["minutes"] is None
         ):
-            mode_gaps[key] = "Уточнить режим, ход и число повторений"
+            mode_gaps[key] = (
+                step.get("mode_gap")
+                or "Уточнить режим, ход и число повторений"
+            )
             reasons.append(f"{key} · {mode_gaps[key]}")
     if expected != seen:
         reasons.append("Состав переходов не совпадает с маршрутом")

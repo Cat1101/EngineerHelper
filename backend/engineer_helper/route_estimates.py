@@ -142,8 +142,29 @@ def validate_geometry(step, request):
             if method == "drilling":
                 step["diameter"] = None
             issues.append("Нет отдельной выноски диаметра подготовки резьбы")
-    if group and method == "threading" and group["pitch_mm"]:
-        step["feed"] = group["pitch_mm"]
+    if method == "threading":
+        if not group:
+            group = thread_callout(thread or "")
+        if not group or not group["pitch_mm"]:
+            issues.append("Не подтверждён шаг резьбы по выноске")
+        else:
+            step["feed"] = group["pitch_mm"]
+            if positive(step.get("diameter")) != group["diameter_mm"]:
+                issues.append(
+                    "Сверить номинал резьбы и диаметр для расчёта оборотов"
+                )
+    if method == "boring" and positive(step.get("after")) != positive(
+        step.get("diameter")
+    ):
+        issues.append("Нужен диаметр расточенного отверстия")
+    if method == "milling" and not positive(step.get("teeth")):
+        issues.append("Не задано число зубьев фрезы")
+    if (
+        method == "drilling"
+        and permitted_zero(method, "before", step.get("before"))
+        and not step.get("zero_reason")
+    ):
+        issues.append("Не подтверждено сверление сплошного материала")
     return issues
 
 
@@ -195,6 +216,8 @@ def read_step(operation, request, raw):
         step.setdefault("overrun", None)
     label = request["labels"].get(request["drawing_ref"], "")
     issues = validate_geometry(step, request)
+    if "travel_dimensions" in request:
+        check_length(step, raw, request["travel_dimensions"], issues)
     if request.get("zones") and step["cut"] not in {
         "skin",
         "continuous",
@@ -291,6 +314,8 @@ def proposed_inputs(operation, request, row, book, stock):
         raw = raw_steps.get(item["id"])
         if "axial_dimensions" in request:
             item = {**item, "axial_dimensions": request["axial_dimensions"]}
+        if "travel_dimensions" in request:
+            item = {**item, "travel_dimensions": request["travel_dimensions"]}
         step = read_step(operation, item, raw)
         fields["setups"][index]["transitions"].append(step)
     apply_machine(operation, row, fields, book, stock)
@@ -477,12 +502,18 @@ def request_batch(ask, common, group, by_number, book, legacy):
             ],
         }
         for request in remaining:
-            if "axial_dimensions" in request:
+            if (
+                "axial_dimensions" in request
+                and "axial_dimensions" not in task
+            ):
                 task["axial_dimensions"] = request["axial_dimensions"]
                 task["axial_spans"] = axial_spans(request["axial_dimensions"])[
                     :180
                 ]
-                break
+            if "travel_dimensions" in request:
+                task["travel_dimensions"] = request["travel_dimensions"]
+        for item in task["operations"]:
+            item.pop("travel_dimensions", None)
         if attempt:
             task["corrections"] = feedback
         try:
@@ -649,8 +680,11 @@ def route_requests(operations, surfaces, evidence, stock):
         for item in request["steps"]:
             item["structured"] = True
     mark_stock_entries(requests, stock or {})
+    dimensions = length_candidates(evidence, stock or {})
+    for request in requests:
+        if request["kind"] in CUTTING - {"turning"}:
+            request["travel_dimensions"] = dimensions
     if stock and stock.get("form") == "round":
-        dimensions = length_candidates(evidence, stock)
         for request in requests:
             if request["kind"] == "turning":
                 request["axial_dimensions"] = dimensions

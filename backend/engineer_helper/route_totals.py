@@ -133,10 +133,23 @@ def traced_row(operation, row, evidence, version):
             graph[key]["value"] if permitted(graph[key], "assistant") else None
         )
     for name, item in graph.items():
+        if name in {
+            "operation.service",
+            "operation.rest",
+            "operation.supplements",
+        } and (
+            operation["calculation"]["fields"].get("service_rest_percent")
+            and item.get("origin") == "derived"
+        ):
+            continue
         for issue in item["issues"]:
             message = f"{name} · {issue}"
             if message not in row["missing"]:
                 row["missing"].append(message)
+    for target in operation["calculation"]["fields"].get(
+        "blocked_by_source", []
+    ):
+        row["missing"].append(f"{target} · согласуйте выбор применимой карты")
     operation["calculation"]["status"] = row["status"]
 
 
@@ -237,6 +250,7 @@ def finalize(draft):
 
 
 SCENARIO_INPUTS = (
+    "blocked_by_source",
     "assumptions",
     "source_inputs",
     "time_basis",

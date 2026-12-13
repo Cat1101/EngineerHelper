@@ -140,6 +140,17 @@ def element_request(fields, steps):
 
 
 def action_request(fields):
+    required = requested_actions(fields)
+    blocked = fields.get("blocked_by_source", [])
+    targets = {"piece": "auxiliary", "batch": "setup_total"}
+    return {
+        key: spec
+        for key, spec in required.items()
+        if targets[spec["scope"]] not in blocked
+    }
+
+
+def requested_actions(fields):
     basis = fields.get("time_basis")
     if not basis or not fields["setups"]:
         return {}

@@ -128,6 +128,14 @@ class TransitionLibraryTests(unittest.TestCase):
         )
         self.assertIsNone(self.raw["approach"])
 
+    def test_existing_estimate_cannot_outrank_unresolved_table(self):
+        self.stage()
+        self.raw.update(approach=3, assumptions={"approach": {"value": 3}})
+        search = RouteSearch(self.store)
+        search.protect_sources(self.operation, {"material": "Сталь"})
+        self.assertIsNone(self.raw["approach"])
+        self.assertIn("step.1.1.approach", self.fields["blocked_by_source"])
+
     def test_no_external_permission(self):
         self.stage(external=False)
         search = RouteSearch(self.store)

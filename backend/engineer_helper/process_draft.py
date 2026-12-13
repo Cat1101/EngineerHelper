@@ -925,7 +925,10 @@ def estimate_operations(
     }
 
     def ask(task):
-        visuals = images[:2] if task.get("axial_dimensions") else ()
+        with_drawing = task.get("axial_dimensions") or task.get(
+            "travel_dimensions"
+        )
+        visuals = images[:2] if with_drawing else ()
         return model_json(client, task, images=visuals, max_tokens=8500)
 
     def legacy(row, operation):

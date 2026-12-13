@@ -1,6 +1,7 @@
 import unittest
 
 from engineer_helper.direct_work import estimate_direct
+from engineer_helper.machining_time import calculate_operation
 from engineer_helper.route_estimates import request_actions
 from engineer_helper.route_totals import summarize
 
@@ -74,6 +75,25 @@ class WorkTests(unittest.TestCase):
         graph = self.check_route()
         self.assertEqual(graph["main"]["status"], "incomplete")
         self.assertEqual(graph["main"]["value"], 1.25)
+
+    def test_percent_does_not_request_duplicate_minutes(self):
+        self.check_route()
+        fields = self.op["calculation"]["fields"]
+        fields.update(service_rest_percent=8, piece_reference="Оценка")
+        self.op["direct_issues"] = ["Не проверена работа"]
+        self.op["calculation"] = calculate_operation(fields)
+        standard = summarize(
+            {
+                "operations": [self.op],
+                "parameter_version": 2,
+                "evidence": self.evidence,
+            }
+        )
+        row = standard["rows"][0]
+        self.assertIsNone(row["piece"])
+        self.assertFalse(
+            any("operation.supplements" in issue for issue in row["missing"])
+        )
 
     def test_total_cannot_cover_all_work(self):
         self.actions[0].update(action="Вся операция")

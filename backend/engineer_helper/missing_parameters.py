@@ -66,6 +66,8 @@ class FillBudget:
 
 def step_gaps(step, fields, stock):
     units = estimate_units(step)
+    for key in step.get("blocked_by_source", []):
+        units.pop(key, None)
     if step["method"] in CUTTING:
         if step.get("issues") or not step.get("length"):
             return {}
@@ -78,6 +80,8 @@ def step_gaps(step, fields, stock):
 
 def supplement_allowed(operation):
     fields = operation["calculation"]["fields"]
+    if "service_rest_percent" in fields.get("blocked_by_source", []):
+        return False
     if "service_rest_percent" not in missing_targets(fields):
         return False
     if fields.get("time_basis", {}).get("handling"):
