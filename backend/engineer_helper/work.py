@@ -73,7 +73,38 @@ def timestamp():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def snapshot_json(snapshot, size):
+def check_routes(snapshot, source, variants):
+    """Match route provenance to the original sheet, including later revisions."""
+    available = {item["id"] for item in variants}
+    selected = snapshot.get("process_variant")
+    if selected and selected not in available:
+        raise ValueError
+    runs = snapshot.get("process_runs") or {}
+    if not runs.keys() <= available:
+        raise ValueError
+    if available and snapshot.get("process_draft"):
+        raise ValueError
+    drafts = [(None, snapshot.get("process_draft"))]
+    for variant, run in runs.items():
+        drafts.append((variant, run["draft"]))
+    for variant, draft in drafts:
+        if draft is None:
+            continue
+        if (
+            draft.get("approval")
+            or draft.get("approved")
+            or draft.get("status") == "approved"
+        ):
+            raise ValueError
+        if (draft.get("variant") or {}).get("id") != variant:
+            raise ValueError
+        if source.get("format") == "pdf" or draft.get("source") or variant:
+            origin = draft["source"]
+            if any(origin[key] != source[key] for key in ("sha256", "page")):
+                raise ValueError
+
+
+def snapshot_json(snapshot, size, source, variants):
     try:
         if not isinstance(snapshot, dict) or tuple(
             snapshot.get("size", ())
@@ -112,24 +143,8 @@ def snapshot_json(snapshot, size):
                 snapshot[key], dict
             ):
                 raise ValueError
-        runs = snapshot.get("process_runs") or {}
-        drafts = [snapshot.get("process_draft")]
-        for variant, run in runs.items():
-            draft = run.get("draft")
-            if (
-                draft
-                and draft.get("variant", {}).get("id", variant) != variant
-            ):
-                raise ValueError
-            drafts.append(draft)
-        for draft in drafts:
-            if draft is not None and (
-                not isinstance(draft, dict)
-                or draft.get("approval")
-                or draft.get("approved")
-                or draft.get("status") == "approved"
-            ):
-                raise ValueError
+        check_routes(snapshot, source, variants)
+        snapshot = {**snapshot, "process_variants": variants}
         data = encoded(
             {
                 "review_state": review,
@@ -374,7 +389,9 @@ class WorkStore:
                 HTTPStatus.BAD_REQUEST, "Введите название до 200 символов."
             )
         size = fields["size"]
-        data = snapshot_json(snapshot, size)
+        data = snapshot_json(
+            snapshot, size, fields["source"], fields["variants"]
+        )
         work_id = uuid4().hex
         at = timestamp()
         folder = self.root / work_id
@@ -495,8 +512,12 @@ class WorkStore:
             at = timestamp()
             comment, reference, name = "", None, None
             if action == "save":
+                initial = self.version(db, work_id, 1)
                 data = snapshot_json(
-                    payload.get("snapshot"), (work["width"], work["height"])
+                    payload.get("snapshot"),
+                    (work["width"], work["height"]),
+                    json.loads(work["source"]),
+                    initial.get("process_variants") or [],
                 )
                 previous = db.execute(
                     "SELECT snapshot FROM versions WHERE work_id = ? AND version = ?",
@@ -544,6 +565,11 @@ class WorkStore:
                     run = (
                         runs.get(variant) if isinstance(variant, str) else None
                     )
+                    if variant and not run:
+                        raise WorkError(
+                            HTTPStatus.BAD_REQUEST,
+                            "Проверьте исполнение выноски.",
+                        )
                     draft = (
                         run.get("draft")
                         if isinstance(run, dict)

@@ -429,6 +429,8 @@ class WorkApiTest(unittest.TestCase):
         variant = {"id": "variant-a", "name": "Исполнение А"}
         preview = self.server.preview(self.image, "image/png", 1)
         preview.update({**snapshot(), "process_variants": [variant]})
+        # A PDF preview contains the card and variant list, before any route exists.
+        preview.pop("process_draft")
         with patch.object(
             self.server, "preview", side_effect=lambda *_: preview.copy()
         ):
@@ -478,14 +480,38 @@ class WorkApiTest(unittest.TestCase):
 
         draft = {
             **snapshot(),
+            "process_draft": None,
             "process_variants": [variant],
             "process_variant": variant["id"],
             "process_runs": {
                 variant["id"]: {
-                    "draft": {"evidence": {"sheet1": {"box": [0, 0, 10, 10]}}}
+                    "draft": {
+                        "evidence": {"sheet1": {"box": [0, 0, 10, 10]}},
+                        "source": {
+                            "sha256": sha256(original).hexdigest(),
+                            "page": 1,
+                        },
+                        "variant": variant,
+                    }
                 }
             },
         }
+        route = draft["process_runs"][variant["id"]]["draft"]
+        for key, value in (
+            ("source", {"sha256": "wrong", "page": 1}),
+            ("variant", {"id": "wrong"}),
+            ("status", "approved"),
+        ):
+            invalid = {
+                **draft,
+                "process_runs": {
+                    variant["id"]: {"draft": {**route, key: value}}
+                },
+            }
+            response = self.change(
+                self.engineer, work, "save", snapshot=invalid
+            )
+            self.assertEqual(response.status_code, 400)
         work = self.changed(self.engineer, work, "save", snapshot=draft)
         work = self.changed(self.engineer, work, "submit")
         work = self.changed(

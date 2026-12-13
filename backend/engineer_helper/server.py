@@ -783,9 +783,12 @@ class DrawingHandler(BaseHTTPRequestHandler):
             ):
                 raise PermissionError
             snapshot = state["snapshot"]
-            run = (snapshot.get("process_runs") or {}).get(
-                snapshot.get("process_variant")
-            )
+            variant = payload.get("variant") or snapshot.get("process_variant")
+            run = (snapshot.get("process_runs") or {}).get(variant)
+            if variant and not run:
+                raise ValueError(
+                    "Исполнение отсутствует в утверждённой версии."
+                )
             draft = run.get("draft") if run else snapshot.get("process_draft")
             if not draft or (
                 run.get("stale") if run else snapshot.get("process_stale")
@@ -1154,6 +1157,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 "content_type": content_type,
                 "size": preview["size"],
                 "source": origin,
+                "variants": preview.get("process_variants") or [],
             },
             snapshot,
             original,

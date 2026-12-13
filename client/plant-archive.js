@@ -84,7 +84,7 @@ export function plantArchive(draft, approvedWork) {
   const { content, footer } = openDialog("Архив предприятия", "Найти аналоги", async () => {
     const payload = { ...info, action: info.mode };
     if (info.mode === "analogues") payload.draft = draft;
-    if (info.mode === "archive") Object.assign(payload, { work_id: approvedWork.id, revision: approvedWork.revision });
+    if (info.mode === "archive") Object.assign(payload, { work_id: approvedWork.id, revision: approvedWork.revision, variant: draft.variant?.id });
     const result = await request(payload);
     output.replaceChildren();
     if (info.mode === "analogues") showExamples(output, result.matches);

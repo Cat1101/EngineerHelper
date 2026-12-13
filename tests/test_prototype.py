@@ -173,7 +173,9 @@ class LocalApiTest(unittest.TestCase):
         self.assertIn('id="upload-button"', home)
         self.assertIn('id="workspace" hidden', home)
         self.assertNotIn("demo-button", home)
-        with self.open_url(f"{self.address}/card-editor.js", timeout=5) as response:
+        with self.open_url(
+            f"{self.address}/card-editor.js", timeout=5
+        ) as response:
             self.assertEqual(
                 response.headers.get_content_type(), "text/javascript"
             )
