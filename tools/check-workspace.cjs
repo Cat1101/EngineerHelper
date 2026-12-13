@@ -1,5 +1,6 @@
 // Run against a local instance with a saved draft and its original vector PDF.
 const assert = require("node:assert/strict");
+const { signIn } = require("./keycloak-login.cjs");
 const fs = require("node:fs");
 const { chromium } = require("playwright");
 
@@ -11,11 +12,11 @@ async function check(browser, url, pdf, json) {
   page.setDefaultTimeout(60000);
   await page.route("**/api/**", route => {
     const path = new URL(route.request().url()).pathname;
-    if (["/api/status", "/api/preview", "/api/process-variants"].includes(path)) return route.continue();
+    if (["/api/session", "/api/status", "/api/preview", "/api/process-variants"].includes(path)) return route.continue();
     errors.push("Unexpected request " + path);
     return route.abort();
   });
-  await page.goto(url);
+  await signIn(page, url);
   await page.locator("#upload").setInputFiles(pdf);
   await page.locator("#open-route").waitFor();
   await page.locator("#route-file").setInputFiles(json);
@@ -36,6 +37,9 @@ async function check(browser, url, pdf, json) {
   const position = () => page.locator("#viewport").evaluate(view => [view.scrollLeft, view.scrollTop]);
   for (const [width, height] of [[1920, 1080], [1366, 768]]) {
     await page.setViewportSize({ width, height });
+    await page.locator("#present").click();
+    assert.equal(await page.locator("#present").getAttribute("aria-pressed"), "true");
+    await page.locator("#present").click();
     await page.locator(`[data-operation="${operation.number}"]`).click();
     await page.locator("#selection").waitFor();
     await page.waitForFunction(() => document.getElementById("sheet-image").naturalWidth > 0);
@@ -60,6 +64,9 @@ async function check(browser, url, pdf, json) {
     await page.keyboard.press("Escape");
     assert(await page.locator("#properties").isHidden());
   }
+  const printed = await page.pdf({ format: "A4" });
+  assert(printed.length > 10000);
+  assert(await page.locator("#print-report").textContent());
   await page.reload();
   await page.locator("#resume").click();
   await page.locator("[data-go=process]").click();
@@ -81,6 +88,6 @@ async function main() {
 }
 
 main().catch(error => {
-  console.error(error);
+  console.error(error.name, error.stack.split("\n").find(line => line.includes("at ") && line.includes("check-workspace.cjs")));
   process.exitCode = 1;
 });
