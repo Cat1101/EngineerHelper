@@ -20,6 +20,12 @@ def assignment_issues(groups, cylinders):
             continue
         cuts = set(known_ids(group.get("surface_ids"), cylinders, limit=100))
         grips = set(known_ids(group.get("clamped_ids"), cylinders, limit=100))
+        if grips:
+            issue = grip_mismatch(
+                cylinders, grips, check_text(group.get("name"), 200)
+            )
+            if issue:
+                errors.append(f"Установ {index} · {issue}")
         if not grips:
             errors.append(f"Установ {index} · не указаны зоны зажима")
         for identity in sorted(cuts.intersection(grips)):
@@ -88,12 +94,7 @@ def scope_request(raw, surfaces, evidence):
     }
 
 
-def clamping(group, cylinders, ids, name):
-    clamped = known_ids(group.get("clamped_ids"), cylinders, limit=100)
-    if not clamped or clamped != group["clamped_ids"]:
-        return None
-    if set(clamped).intersection(ids):
-        return None
+def grip_mismatch(cylinders, clamped, name):
     # A fixture description must not assign a different diameter to the jaws.
     grip = re.search(
         r"(?:зажим|закреп\w*|патрон\w*)[^.;]{0,40}?[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)",
@@ -107,7 +108,21 @@ def clamping(group, cylinders, ids, name):
             if (match := TARGET.search(cylinders[key]["label"]))
         }
         if decimal(grip[1]) not in names:
-            return None
+            labels = ", ".join(
+                key + " " + cylinders[key]["label"] for key in sorted(clamped)
+            )
+            return f"Зажим за Ø{grip[1]} противоречит выбранным зонам {labels}"
+    return ""
+
+
+def clamping(group, cylinders, ids, name):
+    clamped = known_ids(group.get("clamped_ids"), cylinders, limit=100)
+    if not clamped or clamped != group["clamped_ids"]:
+        return None
+    if set(clamped).intersection(ids) or grip_mismatch(
+        cylinders, clamped, name
+    ):
+        return None
     return clamped
 
 
@@ -250,6 +265,52 @@ def bind_extra_surfaces(operations, surfaces):
         )
 
 
+def review_grips(ask, requests, proposals):
+    """Retry only inconsistent clamping IDs, never change the proposed cuts."""
+    pending = {}
+    for key, request in requests.items():
+        proposal = proposals.get(key)
+        if (
+            not isinstance(proposal, dict)
+            or proposal.get("independent") is not True
+        ):
+            continue
+        groups = proposal.get("setups")
+        cylinders = request["cylinders"]
+        issues = assignment_issues(groups, cylinders)
+        if issues and all("Зажим за Ø" in message for message in issues):
+            pending[key] = {
+                "cylinders": cylinders,
+                "setups": groups,
+                "issues": issues,
+            }
+    if not pending:
+        return proposals
+    try:
+        answer = ask({"stage": "grip_review", "operations": pending})
+    except MODEL_ERRORS:
+        return proposals
+    choices = answer.get("operations") if isinstance(answer, dict) else None
+    if not isinstance(choices, dict):
+        return proposals
+    result = dict(proposals)
+    for key, request in pending.items():
+        revised = deepcopy(proposals[key])
+        groups = revised["setups"]
+        ids = choices.get(key)
+        if not isinstance(ids, list) or len(ids) != len(groups):
+            continue
+        for group, selected in zip(groups, ids, strict=True):
+            group["clamped_ids"] = selected
+        if not assignment_issues(groups, request["cylinders"]):
+            revised["grip_review"] = {
+                "previous": request["setups"],
+                "issues": request["issues"],
+            }
+            result[key] = revised
+    return result
+
+
 def review_turning_plan(
     ask, plan, surfaces, evidence, variant, maximum, *, audit=None
 ):
@@ -269,6 +330,7 @@ def review_turning_plan(
     proposals = answer.get("operations") if isinstance(answer, dict) else None
     if not isinstance(proposals, dict):
         proposals = {}
+    proposals = review_grips(ask, requests, proposals)
     expanded = []
     available = maximum - len(operations)
     for i, original in enumerate(operations, 1):
@@ -299,6 +361,12 @@ def review_turning_plan(
                 "proposal": proposal,
             }
         if split:
+            if proposal.get("grip_review"):
+                for row in split:
+                    if "scope_review" in row:
+                        row["scope_review"]["grip_review"] = proposal[
+                            "grip_review"
+                        ]
             bind_extra_surfaces(split, surfaces)
             available -= len(split) - 1
             expanded.extend(split)

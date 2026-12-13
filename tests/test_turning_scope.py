@@ -61,6 +61,8 @@ class ScopeTests(unittest.TestCase):
 
     def run_review(self, proposal, maximum=18):
         def ask(task):
+            if task["stage"] == "grip_review":
+                return {"operations": {"1": None}}
             self.assertEqual(task["stage"], "turning_scope")
             self.assertEqual(
                 set(task["operations"]["1"]["drawing"]), {"c", "d", "e"}
@@ -148,6 +150,33 @@ class ScopeTests(unittest.TestCase):
             "одновременно зажим и обработка S01", str(audit[0]["rejected"])
         )
         self.assertIn("Не назначена обработка S02", audit[0]["rejected"])
+
+    def test_only_the_conflicting_grips_are_retried(self):
+        extra = {"id": "S03", "dimension_refs": ["other"]}
+        self.surfaces.append(extra)
+        self.evidence["other"] = {"label": "⌀42"}
+        self.plan["operations"][0]["surface_ids"].append("S03")
+        original = deepcopy(self.answer)
+        original["setups"][0]["name"] = "Закрепление за ступень ⌀42"
+        original["setups"][1]["surface_ids"].append("S03")
+        calls = []
+
+        def ask(task):
+            calls.append(task["stage"])
+            if task["stage"] == "turning_scope":
+                return {"operations": {"1": original}}
+            self.assertIn("Ø42", str(task["operations"]["1"]["issues"]))
+            return {"operations": {"1": [["S03"], ["S01"]]}}
+
+        outcome = review_turning_plan(
+            ask, self.plan, self.surfaces, self.evidence, None, 18
+        )
+        self.assertEqual(calls, ["turning_scope", "grip_review"])
+        op = outcome["operations"][1]
+        self.assertEqual(op["setups"][0]["clamped_ids"], ["S03"])
+        self.assertEqual(op["setups"][0]["surface_ids"], ["S01"])
+        history = op["scope_review"]["grip_review"]
+        self.assertEqual(history["previous"][0]["clamped_ids"], ["S02"])
 
     def test_jaws_must_leave_the_cutting_surface_free(self):
         for grip in (["S01"], ["S01", "S02"], ["unknown"], []):

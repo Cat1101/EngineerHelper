@@ -735,6 +735,13 @@ def stage_instructions(stage):
     instructions = process_skill()
     common, _, estimates = instructions.partition("## Этап estimate")
     common, _, scope = common.partition("## Этап turning_scope")
+    scope, _, grip = scope.partition("## Этап grip_review")
+    if stage == "grip_review":
+        return (
+            common.partition("## Границы исполнения")[0]
+            + "## Этап grip_review"
+            + grip
+        )
     if stage == "turning_scope":
         return (
             common.partition("## Границы исполнения")[0]
