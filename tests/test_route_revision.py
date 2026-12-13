@@ -1,4 +1,5 @@
 import unittest
+from copy import deepcopy
 
 from engineer_helper.route_revision import editable_operation, revise_route
 
@@ -18,6 +19,40 @@ def operation(number, kind):
 
 
 class RevisionTest(unittest.TestCase):
+    def test_machine_change_preserves_geometry_and_rechecks_limits(self):
+        from engineer_helper.machining_time import calculate_operation
+        from engineer_helper.norm_sources import EDITION
+
+        op = self.draft["operations"][0]
+        op["setups"] = deepcopy(self.edits[0]["setups"])
+        op["sources"].append({"kind": "pdf", "id": "005/S2", "text": "16К20"})
+        step = {
+            "method": "turning",
+            "before": 54,
+            "after": 50,
+            "speed": 100,
+            "surface_id": "S01",
+            "count": 1,
+            "length": 45,
+            "feed": 0.2,
+            "passes": 1,
+            "diameter": 54,
+            "mode_reference": "Карта",
+        }
+        fields = {"batch_size": 5, "setups": [{"transitions": [step]}]}
+        op["calculation"] = calculate_operation(fields)
+        self.edits[0]["machines"] = ["005/S2"]
+        draft = revise_route(
+            self.request, book={"sha256": EDITION, "document": "Справочник"}
+        )
+        changed = draft["operations"][0]["calculation"]
+        updated = changed["fields"]["setups"][0]["transitions"][0]
+        self.assertEqual(updated["rpm_limit"], 1600)
+        self.assertEqual(updated["before"], 54)
+        self.assertNotIn("speed", updated)
+        self.assertIsNone(changed["summary"][1]["value"])
+        self.assertIn("withdrawn_approval", draft["history"][0])
+
     def setUp(self):
         operations = [
             operation("005", "turning"),

@@ -1,0 +1,798 @@
+"""Request small, independently recoverable groups of operation inputs."""
+
+import math
+import re
+
+from .axial_lengths import axial_spans, check_length, length_candidates
+from .batch_setups import apply_batch_setups, batch_option, batch_selection
+from .diameter_review import reconcile_diameters
+from .machining_time import METHODS, calculate_operation, transition
+from .plant_resources import MODEL_ERRORS, check_text
+from .route_knowledge import questions
+from .route_plan import positive
+from .thread_labels import normalize_thread_text, thread_callout
+from .time_actions import (
+    action_request,
+    action_scenarios,
+    actions_for,
+    review_actions,
+)
+from .time_coverage import CUTTING, final_interval
+from .time_supplements import chain_inputs
+from .transition_resources import apply_machine, tool_review
+from .turning_modes import apply_catalog_modes
+from .turning_norms import apply_turning_tables
+from .turning_scope import contact_sizes
+
+NUMERIC = (
+    "before",
+    "after",
+    "passes",
+    "diameter",
+    "teeth",
+    "length",
+    "approach",
+    "overrun",
+    "count",
+    "load",
+)
+DIAMETER = re.compile(r"[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)")
+
+
+def requests_for(operation, labels):
+    work = operation.get("work")
+    if not work:
+        work = [[{"surface_id": ""}]]
+    for i, group in enumerate(work, 1):
+        for j, item in enumerate(group, 1):
+            yield {
+                "id": f"{i}.{j}",
+                "surface": item.get("label"),
+                "surface_id": item["surface_id"],
+                "labels": labels.get(item["surface_id"], {}),
+                "drawing_ref": item.get("drawing_ref"),
+                "count": item.get("count") or 1,
+                "zones": [
+                    {**zone, "labels": labels.get(zone["surface_id"], {})}
+                    for zone in item.get("zones", [])
+                ],
+                "common_basis": item.get("common_basis"),
+                "turning_phase": operation.get("turning_phase"),
+            }
+
+
+def estimate_request(operation, labels):
+    return {
+        "number": operation["number"],
+        "kind": operation["kind"],
+        "action": operation.get("action"),
+        "setups": [s["name"] for s in operation.get("setups", [])],
+        "hold": operation.get("hold"),
+        "steps": list(requests_for(operation, labels)),
+        "resources": {
+            item["id"]: item.get("text") or item.get("name")
+            for item in operation["sources"]
+            if item["id"] in operation.get("machines", [])
+            or item["kind"] == "xlsx"
+        },
+    }
+
+
+def validate_geometry(step, request):
+    labels = request["labels"]
+    label = labels.get(request["drawing_ref"], "")
+    group = thread_callout(label)
+    method = step["method"]
+    issues = []
+    if request["count"]:
+        step["count"] = request["count"]
+    if method not in CUTTING:
+        return issues
+    note = step["mode_reference"].casefold()
+    if method in {"splines", "grinding"}:
+        if re.search(r"мм\s*/\s*(ход|об|зуб)", note):
+            step["feed"] = None
+            issues.append("Требуется продольная подача в мм/мин")
+        if re.search(r"(?<!м)м\s*/\s*с\b", note):
+            step["speed"] = None
+            issues.append("Скорость нужна в м/мин, проверьте перевод из м/с")
+    if method == "drilling" and positive(step.get("after")) != positive(
+        step.get("diameter")
+    ):
+        step["after"] = None
+        issues.append("Диаметр сверла не соответствует отверстию")
+    thread = next(
+        (
+            text
+            for text in labels.values()
+            if re.search(r"m\d", normalize_thread_text(text))
+        ),
+        None,
+    )
+    if thread:
+        diameters = {
+            positive(match[1])
+            for text in labels.values()
+            if (match := DIAMETER.search(text))
+        }
+        field = "before" if method == "threading" else "after"
+        if positive(step.get(field)) not in diameters:
+            step[field] = None
+            if method == "drilling":
+                step["diameter"] = None
+            issues.append("Нет отдельной выноски диаметра подготовки резьбы")
+    if group and method == "threading" and group["pitch_mm"]:
+        step["feed"] = group["pitch_mm"]
+    return issues
+
+
+def permitted_zero(method, key, value):
+    allowed = key in {"approach", "overrun"} or (
+        method == "drilling" and key == "before"
+    )
+    return allowed and bool(re.fullmatch(r"0(?:[.,]0+)?", str(value).strip()))
+
+
+def read_step(operation, request, raw):
+    if not isinstance(raw, dict):
+        raw = {}
+    kind = operation["kind"]
+    method = kind if kind in METHODS else "timed"
+    step = {
+        "method": method,
+        "surface_id": request["surface_id"],
+        "drawing_ref": request["drawing_ref"],
+        "mode_reference": check_text(raw.get("mode_reference"), 600),
+        "zero_reason": check_text(raw.get("zero_reason"), 300),
+        "cut": check_text(raw.get("cut"), 40),
+        "turning_class": check_text(raw.get("turning_class"), 40),
+        "internal": raw.get("internal") is True,
+    }
+    for key in NUMERIC:
+        value = raw.get(key)
+        if positive(value) or permitted_zero(method, key, value):
+            step[key] = value
+    if request.get("zones"):
+        step["zones"] = [
+            {
+                "surface_id": zone["surface_id"],
+                "drawing_ref": zone["drawing_ref"],
+            }
+            for zone in request["zones"]
+        ]
+        step["common_basis"] = request["common_basis"]
+    if request.get("turning_phase"):
+        step["turning_phase"] = request["turning_phase"]
+    if method in CUTTING:
+        step.setdefault("approach", None)
+        step.setdefault("overrun", None)
+    label = request["labels"].get(request["drawing_ref"], "")
+    issues = validate_geometry(step, request)
+    if request.get("zones") and step["cut"] not in {
+        "skin",
+        "continuous",
+        "light_interrupt",
+    }:
+        issues.append(
+            "Для общего прохода требуется продольное черновое точение"
+        )
+    if step.get("turning_phase") == "rough" and step["cut"] == "precision":
+        issues.append("Чистовой рез противоречит черновому переходу")
+    if kind == "turning" and step.get("cut") and positive(step.get("after")):
+        zones = request.get("zones") or [request]
+        for zone in zones:
+            target = final_interval(
+                zone["labels"].get(zone["drawing_ref"], "")
+            )
+            after = positive(step["after"])
+            if target and after < target[0]:
+                issues.append(
+                    f"{zone['drawing_ref']} · Ø{after:g} меньше нижней границы Ø{target[0]:g} мм"
+                )
+    if "axial_dimensions" in request and step.get("cut"):
+        check_length(step, raw, request["axial_dimensions"], issues)
+        if request.get("profile_candidates") and not request.get("zones"):
+            verify_profile(step, request["profile_candidates"], issues)
+    tool_review(operation, step, raw, label)
+    try:
+        transition(step)
+    except ValueError as error:
+        issues.append(str(error))
+        for key in NUMERIC:
+            if permitted_zero(method, key, step.get(key)):
+                continue
+            if key in step and (
+                not positive(step[key])
+                or (
+                    key in {"passes", "count", "teeth", "load"}
+                    and not positive(step[key]).is_integer()
+                )
+            ):
+                step[key] = None
+        try:
+            transition(step)
+        except ValueError:
+            step["before"] = None
+    step["issues"] = issues
+    return step
+
+
+def verify_profile(step, candidates, issues):
+    source = step.get("length_source", {})
+    if not source:
+        return
+    for candidate in candidates:
+        for span in candidate["spans"]:
+            if set(span["refs"]) == set(source["refs"]):
+                source["contour"] = candidate["run"]
+                return
+    issues.append(
+        "Размерные границы не совпали с парой линий контура. Сверить profile_candidates"
+    )
+
+
+def proposed_inputs(operation, request, row, book, stock):
+    if not isinstance(row, dict):
+        raise TypeError("Нет объекта расчёта")
+    raw_steps = row.get("steps")
+    if not isinstance(raw_steps, dict):
+        raise TypeError("Нет переходов steps")
+    fields = {
+        "scenario": True,
+        "batch_size": 10,
+        "batch_assumption": True,
+        "batch_reference": "Допущение для сравнения · N = 10, заменить размером заказа",
+        "piece_reference": "",
+        "conditions": check_text(row.get("conditions"), 1200),
+        "setups": [],
+    }
+    for item in request["steps"]:
+        index = int(item["id"].split(".")[0]) - 1
+        if index == len(fields["setups"]):
+            fields["setups"].append({"setup_reference": "", "transitions": []})
+        raw = raw_steps.get(item["id"])
+        if "axial_dimensions" in request:
+            item = {**item, "axial_dimensions": request["axial_dimensions"]}
+        step = read_step(operation, item, raw)
+        fields["setups"][index]["transitions"].append(step)
+    apply_machine(operation, row, fields, book, stock)
+    if operation["kind"] == "turning":
+        fields["assume_p3"] = row.get("assume_p3") is True and bool(
+            fields["conditions"]
+        )
+        initial_stock = stock if request.get("first_cut") else None
+        apply_turning_tables(fields, row, initial_stock)
+    return fields
+
+
+def batches(operations):
+    group = []
+    size = 0
+    for operation in operations:
+        count = len(operation["steps"])
+        if operation["kind"] == "turning" and (
+            count > 2 or any(step.get("zones") for step in operation["steps"])
+        ):
+            if group:
+                yield group
+                group = []
+                size = 0
+            yield [operation]
+            continue
+        if group and (len(group) >= 5 or size + count > 12):
+            yield group
+            group = []
+            size = 0
+        group.append(operation)
+        size += count
+    if group:
+        yield group
+
+
+def turning_feedback(request, fields, stock):
+    if request["kind"] != "turning" or "axial_dimensions" not in request:
+        return []
+    issues = []
+    for i, setup in enumerate(fields["setups"], 1):
+        length = 0
+        zones = set()
+        intervals = []
+        for j, step in enumerate(setup["transitions"], 1):
+            if not step.get("cut"):
+                continue
+            marker = f"{i}.{j}"
+            issues.extend(
+                f"{marker} · {issue}" for issue in step.get("issues", [])
+            )
+            if any(step.get(key) is None for key in ("approach", "overrun")):
+                issues.append(f"{marker} · уточнить подвод и перебег в мм")
+            elif not step.get("zero_reason") and any(
+                permitted_zero("turning", key, step[key])
+                for key in ("approach", "overrun")
+            ):
+                issues.append(
+                    f"{marker} · обоснуйте нулевой ход в zero_reason"
+                )
+            identity = step.get("surface_id")
+            if identity and identity not in zones:
+                zones.add(identity)
+                length += positive(step.get("length")) or 0
+                source = step.get("length_source", {})
+                if source.get("ends"):
+                    left, right = source["ends"]
+                    for previous, axis, start, end in intervals:
+                        if (
+                            axis == source["axis"]
+                            and min(end, right) - max(start, left) > 2
+                        ):
+                            message = f"{marker} · осевая зона перекрывает {previous}, нужны границы отдельных ступеней"
+                            issues.append(message)
+                            step["issues"].append(message)
+                    intervals.append((marker, source["axis"], left, right))
+        if stock.get("length") and length > stock["length"] + 1e-6:
+            message = (
+                f"Установ {i} · сумма осевых длин отдельных ступеней {length:g} мм "
+                f"больше длины проката {stock['length']:g} мм. Проверьте базы"
+            )
+            issues.append(message)
+            for step in setup["transitions"]:
+                if step.get("cut"):
+                    step["issues"].append(message)
+    return issues
+
+
+def mark_stock_entries(requests, stock):
+    """Only the first cut on each independent zone starts from round stock."""
+    diameter = positive(stock.get("diameter"))
+    if not diameter or stock.get("form") != "round":
+        return
+    seen = set()
+    for request in requests:
+        if request["kind"] not in CUTTING:
+            continue
+        entries = []
+        for item in request["steps"]:
+            for zone in item.get("zones") or [item]:
+                key = (zone.get("surface_id"), zone.get("drawing_ref"))
+                if key in seen or not all(key):
+                    continue
+                seen.add(key)
+                label = zone.get("labels", {}).get(key[1], "")
+                if request["kind"] == "turning" and DIAMETER.search(label):
+                    entries.append(
+                        {
+                            "surface_id": key[0],
+                            "drawing_ref": key[1],
+                            "after": diameter,
+                            "operation": None,
+                        }
+                    )
+        if entries:
+            request["stock_entries"] = entries
+
+
+def check_diameter_chain(fields, previous):
+    """Keep the original proposal, ask again only for a conflicting cut."""
+    known = {
+        (entry["surface_id"], entry["drawing_ref"]): entry
+        for entry in previous
+    }
+    issues = []
+    for i, setup in enumerate(fields.get("setups", []), 1):
+        for j, step in enumerate(setup["transitions"], 1):
+            if step.get("method") not in {"turning", "grinding"}:
+                continue
+            before = positive(step.get("before"))
+            for zone in step.get("zones") or [step]:
+                key = (zone.get("surface_id"), zone.get("drawing_ref"))
+                source = known.pop(key, None)
+                if not source or not before or step.get("internal"):
+                    continue
+                if source["operation"] is None and step.get("cut") not in {
+                    "continuous",
+                    "skin",
+                    "precision",
+                    "light_interrupt",
+                }:
+                    continue
+                expected = source["after"]
+                if math.isclose(before, expected):
+                    continue
+                difference = abs(expected - before)
+                origin = (
+                    f"после операции {source['operation']}"
+                    if source["operation"]
+                    else "прокат"
+                )
+                message = (
+                    f"{i}.{j} · {key[0]} / {key[1]} · {origin} "
+                    f"Ø{expected:g} мм, начало "
+                    f"Ø{before:g} мм. Разрыв {difference:g} мм по диаметру. "
+                    "Сверьте предшествующий переход и припуск на отделку"
+                )
+                step["issues"].append(message)
+                issues.append(message)
+    return issues
+
+
+def request_batch(ask, common, group, by_number, book, legacy):
+    remaining = list(group)
+    feedback = {}
+    predecessors = {}
+    earlier = []
+    for request in group:
+        predecessors[request["number"]] = list(earlier)
+        earlier.append(by_number[request["number"]])
+    for attempt in range(2):
+        task = {
+            **common,
+            "operations": [
+                {
+                    key: value
+                    for key, value in request.items()
+                    if key != "axial_dimensions"
+                }
+                for request in remaining
+            ],
+        }
+        for request in remaining:
+            if "axial_dimensions" in request:
+                task["axial_dimensions"] = request["axial_dimensions"]
+                task["axial_spans"] = axial_spans(request["axial_dimensions"])[
+                    :180
+                ]
+                break
+        if attempt:
+            task["corrections"] = feedback
+        try:
+            answer = ask(task)
+            proposals = (
+                answer.get("estimates", {}) if isinstance(answer, dict) else {}
+            )
+            if not isinstance(proposals, dict):
+                proposals = {}
+            if isinstance(answer, dict):
+                proposals = {
+                    **{
+                        req["number"]: answer.get(req["number"])
+                        for req in remaining
+                    },
+                    **proposals,
+                }
+        except MODEL_ERRORS:
+            proposals = {}
+        feedback = {}
+        for request in remaining:
+            number = request["number"]
+            op = by_number[number]
+            row = proposals.get(number)
+            try:
+                if (
+                    isinstance(row, dict)
+                    and "transition" in row
+                    and not op.get("setups")
+                ):
+                    fields = legacy(row, op)
+                else:
+                    fields = proposed_inputs(
+                        op, request, row, book, common["stock"]
+                    )
+                previous_sizes_for_step = previous_sizes(
+                    predecessors[number], common.get("previous", [])
+                )
+                previous_sizes_for_step.extend(
+                    request.get("stock_entries", [])
+                )
+                chain_issues = check_diameter_chain(
+                    fields, previous_sizes_for_step
+                )
+                issues = turning_feedback(
+                    request, fields, common.get("stock") or {}
+                )
+                issues = list(dict.fromkeys(chain_issues + issues))
+                result = calculate_operation(fields)
+            except (ValueError, KeyError, TypeError, AttributeError) as error:
+                feedback[number] = (
+                    "Повтори эту операцию со всеми steps по ключам. "
+                    "Она остаётся в маршруте. " + str(error)
+                )
+                continue
+            steps = row.get("steps", {})
+            missing = [
+                item["id"]
+                for item in request["steps"]
+                if not isinstance(steps.get(item["id"]), dict)
+                or not steps[item["id"]]
+            ]
+            previous = op.get("calculation")
+            quality = (
+                len(missing),
+                len(chain_issues),
+                len(issues),
+                len(result["missing"]),
+            )
+            if not previous or quality < tuple(
+                previous.get("quality", (9999,) * len(quality))
+            ):
+                result["quality"] = list(quality)
+                op["calculation"] = result
+                op["proposal"] = row
+            if missing and "transition" not in row:
+                feedback[number] = {"missing_steps": missing}
+            elif issues:
+                feedback[number] = {"checks": issues, "previous_steps": steps}
+        remaining = [req for req in remaining if req["number"] in feedback]
+        if not remaining:
+            break
+    for request in remaining:
+        op = by_number[request["number"]]
+        if "calculation" not in op:
+            op["checks"].append(
+                "Запрос исходных данных не завершён, повторить оценку."
+            )
+    for request in group:
+        by_number[request["number"]].get("calculation", {}).pop(
+            "quality", None
+        )
+
+
+def previous_sizes(operations, initial=()):
+    sizes = {
+        (entry["surface_id"], entry["drawing_ref"]): entry for entry in initial
+    }
+    for operation in operations:
+        if operation["kind"] not in CUTTING:
+            continue
+        fields = operation.get("calculation", {}).get("fields", {})
+        affected = set(operation.get("surface_ids", []))
+        covered = {
+            zone.get("surface_id")
+            for setup in fields.get("setups", [])
+            for step in setup["transitions"]
+            for zone in step.get("zones") or [step]
+            if zone.get("drawing_ref")
+        }
+        for key in list(sizes):
+            if key[0] in affected and (
+                operation.get("hold") or key[0] not in covered
+            ):
+                sizes.pop(key)
+        if operation.get("hold"):
+            continue
+        for setup in fields.get("setups", []):
+            for step in setup["transitions"]:
+                for zone in step.get("zones") or [step]:
+                    identity = zone.get("surface_id")
+                    ref = zone.get("drawing_ref")
+                    key = (identity, ref)
+                    sizes.pop(key, None)
+                    if (
+                        identity
+                        and operation["kind"] in {"turning", "grinding"}
+                        and not step.get("internal")
+                        and not step.get("issues")
+                        and step.get("mode_reference")
+                        and positive(step.get("before"))
+                        and positive(step.get("after"))
+                        and positive(step["before"]) > positive(step["after"])
+                    ):
+                        sizes[key] = {
+                            "operation": operation["number"],
+                            "surface_id": identity,
+                            "drawing_ref": ref,
+                            "after": positive(step["after"]),
+                        }
+    return list(sizes.values())
+
+
+def route_requests(operations, surfaces, evidence, stock):
+    labels = {
+        row["id"]: {
+            key: evidence[key]["label"] for key in row["dimension_refs"]
+        }
+        for row in surfaces
+    }
+    by_number = {op["number"]: op for op in operations}
+    requests = [estimate_request(op, labels) for op in operations]
+    mark_stock_entries(requests, stock or {})
+    if stock and stock.get("form") == "round":
+        dimensions = length_candidates(evidence, stock)
+        for request in requests:
+            if request["kind"] == "turning":
+                request["axial_dimensions"] = dimensions
+                for item in request["steps"]:
+                    label = evidence.get(item["drawing_ref"], {})
+                    if label.get("profile_candidates") and not item["zones"]:
+                        item["profile_candidates"] = label[
+                            "profile_candidates"
+                        ]
+                    target = final_interval(label.get("label", ""))
+                    if target:
+                        item["target_interval_mm"] = target
+    for request in requests:
+        if request["kind"] in CUTTING:
+            request["first_cut"] = True
+            break
+    return by_number, requests
+
+
+def review_route(ask, by_number, requests, stock, book):
+    instructions = {item["number"]: item for item in requests}
+
+    def rebuild(number, proposal):
+        operation = by_number[number]
+        request = instructions[number]
+        fields = proposed_inputs(operation, request, proposal, book, stock)
+        turning_feedback(request, fields, stock)
+        return calculate_operation(fields)
+
+    reconcile_diameters(ask, by_number, requests, stock, rebuild)
+
+
+def estimate_route(
+    ask,
+    operations,
+    surfaces,
+    evidence,
+    blank,
+    stock,
+    book,
+    legacy,
+    *,
+    retrieve=None,
+):
+    by_number, requests = route_requests(operations, surfaces, evidence, stock)
+    common = {
+        "stage": "estimate",
+        "blank": blank,
+        "stock": stock,
+        "production": "Мелкосерийное",
+        "sequence": [
+            [op["number"], op["kind"], op.get("surface_ids", [])]
+            for op in operations
+        ],
+    }
+    processed = []
+    for group in batches(requests):
+        request_batch(ask, common, group, by_number, book, legacy)
+        processed.extend(by_number[request["number"]] for request in group)
+        common["previous"] = previous_sizes(processed)
+    review_route(ask, by_number, requests, stock or {}, book)
+    chain_inputs(operations, stock or {})
+    apply_catalog_modes(operations, stock or {})
+    if retrieve:
+        for operation in operations:
+            retrieve(operation)
+    request_actions(ask, operations, stock or {})
+    for operation in operations:
+        if operation.get("retrieval") and operation.get("calculation"):
+            operation["retrieval"]["remaining"] = questions(
+                operation["calculation"]
+            )
+
+
+def plan_batches(ask, candidates):
+    if not candidates:
+        return
+    tasks = {
+        number: {
+            key: row[key]
+            for key in (
+                "batch_size",
+                "batch_option",
+                "contacts",
+                "equipment",
+                "operation",
+            )
+        }
+        for number, (_, row) in candidates.items()
+    }
+    try:
+        answer = ask({"stage": "batch_plan", "operations": tasks})
+    except MODEL_ERRORS:
+        answer = {}
+    for number, (operation, request) in candidates.items():
+        fields = operation["calculation"]["fields"]
+        proposal = answer.get(number) if isinstance(answer, dict) else None
+        operation["batch_proposal"] = proposal
+        option = request.pop("batch_option")
+        positions = batch_selection(option, proposal)
+        if not positions:
+            operation["action_issues"] = [
+                "Не подтверждена раздельная наладка по установам"
+            ]
+            continue
+        apply_batch_setups(fields, positions, proposal["reason"])
+        operation["calculation"] = calculate_operation(fields)
+        request["batch_setups"] = [
+            {**group, **position}
+            for group, position in zip(option, positions, strict=True)
+        ]
+        request["actions"] = action_request(fields)
+        request["conditions"] = proposal["reason"]
+        request["fixture"] = {
+            "type": fields["time_basis"]["conditions"]["fixture"]
+        }
+
+
+def action_inputs(operation):
+    fields = operation.get("calculation", {}).get("fields", {})
+    required = action_request(fields)
+    if not required:
+        return None
+    request = {
+        "actions": required,
+        "conditions": fields["conditions"],
+        "covered": list(fields["time_basis"]["references"]),
+        "operation": operation.get("action"),
+        "setups": operation.get("setups", []),
+        "equipment": fields.get("machine_table", {}).get("model"),
+        "fixture": fields["time_basis"]["conditions"],
+    }
+    if operation.get("scope_review"):
+        contacts = contact_sizes(operation)
+        if not contacts or any(
+            not positive(size)
+            for contact in contacts
+            for size in contact["diameters_mm"].values()
+        ):
+            operation["action_issues"] = [
+                "Не определены диаметры зажима по установам"
+            ]
+            return None
+        request["contacts"] = contacts
+        option = batch_option(fields, contacts)
+        if (
+            option
+            and not operation.get("hold")
+            and operation["calculation"]["summary"][0]["value"]
+        ):
+            request["batch_option"] = option
+            request["batch_size"] = fields.get("batch_size")
+    return request
+
+
+def request_actions(ask, operations, stock):
+    requests = {}
+    candidates = {}
+    for operation in operations:
+        request = action_inputs(operation)
+        if not request:
+            continue
+        number = operation["number"]
+        if "batch_option" in request:
+            candidates[number] = (operation, request)
+        else:
+            requests[number] = request
+    plan_batches(ask, candidates)
+    for number, (_, request) in candidates.items():
+        if request.get("batch_setups"):
+            requests[number] = request
+    if not requests:
+        return
+    try:
+        reply = ask(
+            {"stage": "actions", "operations": requests, "stock": stock}
+        )
+    except MODEL_ERRORS:
+        return
+    if not isinstance(reply, dict):
+        return
+    screened = review_actions(ask, operations, requests, reply)
+    for operation in operations:
+        number = operation["number"]
+        if number not in requests:
+            continue
+        fields = operation["calculation"]["fields"]
+        raw = screened[number]
+        if isinstance(raw, dict) and "alternatives" in raw:
+            bounds = action_scenarios(fields, raw)
+            if bounds:
+                fields["action_scenarios"] = bounds
+            raw = {
+                key: value
+                for key, value in raw.items()
+                if key != "alternatives"
+            }
+        actions_for(fields, raw)
+        operation["calculation"] = calculate_operation(fields)

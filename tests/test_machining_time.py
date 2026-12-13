@@ -187,7 +187,7 @@ class CalculationTest(unittest.TestCase):
         self.assertNotIn("piece", result["fields"])
         self.assertNotEqual(result["summary"][1]["value"], 999)
 
-    def test_scenario_requests_missing_fields_without_changing_model_values(
+    def test_legacy_scenario_cannot_supply_norms(
         self,
     ):
         client = Mock(model="qwen")
@@ -212,9 +212,7 @@ class CalculationTest(unittest.TestCase):
         estimate_operations(
             client, [op], surfaces, {"pdf8": {"label": "⌀50"}}, "", []
         )
-        self.assertIn(
-            "corrections",
-            client.complete.call_args_list[1].args[0][1]["content"],
-        )
-        self.assertEqual(op["calculation"]["status"], "calculated")
-        self.assertEqual(op["calculation"]["fields"]["auxiliary"], "1,30")
+        client.complete.assert_called_once()
+        self.assertEqual(op["calculation"]["status"], "incomplete")
+        self.assertIsNone(op["calculation"]["fields"].get("auxiliary"))
+        self.assertIsNone(op["calculation"]["summary"][1]["value"])

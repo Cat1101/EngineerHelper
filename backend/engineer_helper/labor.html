@@ -1,0 +1,156 @@
+<p><a href="index.html">Вернуться к сводке</a></p>
+<p>Измерьте активное время технолога на одном и том же листе и исполнении
+с одинаковой глубиной проверки. Учитывайте исправления на том этапе, где
+их выполняете. На время ожидания модели и перерывов ставьте секундомер
+на паузу. Время работы сервера есть в сводке.</p>
+<p>Секундомер заполняет секунды до десятых. Можно внести данные из протокола.
+Прочерк и пустая ячейка означают отсутствие замера. Введите фактическое
+число замечаний, включая ноль, только после проверки.</p>
+<style>
+  button,input {font:inherit;padding:.45em;border-radius:4px;border:1px solid #769a94}
+  button {background:#075b54;color:white;cursor:pointer}
+  button:disabled {background:#e2ece9;color:#51736d;cursor:default}
+  input {width:6em;color:inherit} label {display:block;margin-bottom:.3em}
+  output {font-weight:600} .pair {display:flex;align-items:center;gap:.5em}
+  .actions {display:flex;gap:1em;align-items:center;flex-wrap:wrap}
+  @media print {button,.actions {display:none}}
+</style>
+<div class="actions">
+  <button type="button" id="save">Скачать протокол JSON</button>
+  <span id="status" role="status"></span>
+</div>
+<main></main>
+<script>
+"use strict";
+const stages = ["Чтение чертежа", "Поиск станков", "Подбор инструмента",
+  "Составление маршрута и нормирование", "Итоговая проверка"];
+const counts = ["Пропуски", "Ошибочные рекомендации", "Исправления"];
+const modes = ["Вручную", "С EngineerHelper"];
+const key = "labor-v1-" + location.pathname + document.querySelector("main").dataset.series;
+const statusLine = document.querySelector("#status");
+const save = document.querySelector("#save");
+const records = [];
+let previous = {};
+let active = null;
+try {
+  previous = JSON.parse(localStorage.getItem(key) || "{}");
+} catch {
+  statusLine.textContent = "Локальное сохранение недоступно. Скачайте протокол перед выходом.";
+}
+function report() {
+  const values = {};
+  for (const {id, input} of records) {
+    values[id] = input.value && input.validity.valid ? Number(input.value) : null;
+  }
+  return {series: document.querySelector("main").dataset.series, unit: "с", values};
+}
+function store() {
+  try {
+    localStorage.setItem(key, JSON.stringify(report()));
+    statusLine.textContent = "Сохранено в этом браузере";
+  } catch {
+    statusLine.textContent = "Не удалось сохранить в браузере. Скачайте протокол.";
+  }
+}
+function toggle(record) {
+  const {input, button, refresh} = record;
+  if (active) {
+    clearInterval(active.timer);
+    active.tick();
+    active = null;
+    button.textContent = "Старт";
+    store();
+  } else {
+    const initial = input.valueAsNumber || 0;
+    const start = performance.now();
+    const tick = () => {
+      input.value = (initial + (performance.now() - start) / 1000).toFixed(1);
+      refresh();
+    };
+    active = {tick, timer: setInterval(tick, 100)};
+    button.textContent = "Пауза";
+    statusLine.textContent = record.id;
+  }
+  save.disabled = Boolean(active);
+  for (const item of records) {
+    item.input.readOnly = Boolean(active);
+    if (item.button) item.button.disabled = Boolean(active && item !== record);
+  }
+  refresh();
+}
+function cell(row, title, mode, name, timed, refresh) {
+  const group = document.createElement("div");
+  group.className = "pair";
+  const input = document.createElement("input");
+  const id = [title, mode, name].join(" · ");
+  input.type = "number";
+  input.min = timed ? "0.1" : "0";
+  input.step = timed ? "0.1" : "1";
+  input.placeholder = "—";
+  input.setAttribute("aria-label", id);
+  input.value = previous?.values?.[id] ?? "";
+  input.addEventListener("input", () => {refresh(); store();});
+  group.append(input);
+  const record = {input, id, refresh};
+  if (timed) {
+    const button = document.createElement("button");
+    button.textContent = "Старт";
+    button.setAttribute("aria-label", "Секундомер · " + id);
+    button.onclick = () => toggle(record);
+    group.append(button);
+    record.button = button;
+  }
+  records.push(record);
+  row.insertCell().append(group);
+  return input;
+}
+function part(section) {
+  const title = section.querySelector("h2").textContent;
+  const wrapper = document.createElement("div");
+  wrapper.className = "scroll";
+  const table = document.createElement("table");
+  const header = table.createTHead().insertRow();
+  for (const text of ["Этап или показатель", ...modes]) {
+    const th = document.createElement("th");
+    th.textContent = text;
+    header.append(th);
+  }
+  const elapsed = [[], []];
+  const output = document.createElement("output");
+  function refresh() {
+    const totals = elapsed.map(group => group.every(field => field.value && field.validity.valid)
+      ? group.reduce((sum, field) => sum + field.valueAsNumber, 0) : null);
+    output.textContent = totals.includes(null) || active ? "Для сравнения нужны два полных замера."
+      : "Вручную " + totals[0].toFixed(1) + " с · с помощником " + totals[1].toFixed(1)
+        + " с · сокращение времени " + (100 * (1 - totals[1] / totals[0])).toFixed(1) + " %";
+  }
+  const body = table.createTBody();
+  for (const name of [...stages, ...counts]) {
+    const row = body.insertRow();
+    const timed = stages.includes(name);
+    row.insertCell().textContent = name + (timed ? ", с" : ", шт.");
+    modes.forEach((mode, index) => {
+      const field = cell(row, title, mode, name, timed, refresh);
+      if (timed) elapsed[index].push(field);
+    });
+  }
+  wrapper.append(table);
+  section.append(wrapper, output);
+  refresh();
+}
+document.querySelectorAll("main section").forEach(part);
+save.onclick = () => {
+  for (const {input} of records) if (!input.reportValidity()) return;
+  const link = document.createElement("a");
+  link.download = "labor.json";
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(report(), null, 2)], {type:"application/json"}));
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+};
+window.addEventListener("beforeunload", event => {
+  if (active) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+</script>

@@ -82,6 +82,8 @@ class ProcessChangesTest(unittest.TestCase):
                     ]
                 },
                 {"findings": []},
+                {"estimates": {}},
+                {"estimates": {}},
             ]
             client.complete.side_effect = [
                 {"content": json.dumps(item)} for item in answers
@@ -100,6 +102,12 @@ class ProcessChangesTest(unittest.TestCase):
                 payload = json.loads(
                     body[0]["text"] if isinstance(body, list) else body
                 )
+                if payload["stage"] == "estimate":
+                    self.assertIn(
+                        "M12", str(payload["operations"][0]["steps"])
+                    )
+                    self.assertNotIn("M9", str(payload))
+                    continue
                 self.assertNotIn("M8", payload["sheet_text"])
                 self.assertNotIn("M9", payload["sheet_text"])
                 self.assertEqual(

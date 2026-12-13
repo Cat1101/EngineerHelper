@@ -218,7 +218,7 @@ function editRoute(draft, controls) {
     list.lastElementChild.scrollIntoView();
   });
   content.append(field("Заготовка и основание выбора", changes, "blank", { long: true, limit: 600 }),
-    element("p", "Правки сбросят сверку маршрута и зависимые расчёты.", "audit-muted"), list, add,
+    element("p", "После правки программа снимет сверку и пересчитает маршрут. Параметры, потерявшие основание, останутся пустыми.", "audit-muted"), list, add,
     field("Технолог", changes, "author", { limit: 120 }), field("Основание правки", changes, "note", { limit: 600 }));
   render();
 }

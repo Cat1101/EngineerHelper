@@ -6,14 +6,41 @@ from unittest.mock import Mock, patch
 from engineer_helper.plant_catalog import Catalog
 from engineer_helper.process_draft import (
     build_process_draft,
+    model_json,
     normalize_plan,
     require_nitrided_layer_review,
     source_selections,
     validate_variant_plan,
 )
+from engineer_helper.qwen import TruncatedResponse
 
 
 class ProcessDraftTest(unittest.TestCase):
+    def test_only_truncation_retries_with_same_sheet_and_more_room(self):
+        client = Mock()
+        client.complete.side_effect = [
+            TruncatedResponse(),
+            {"content": '{"surfaces":[]}'},
+        ]
+        result = model_json(
+            client,
+            {"stage": "observe"},
+            images=[{"type": "image"}],
+            max_tokens=11000,
+        )
+        self.assertEqual(result, {"surfaces": []})
+        first, retry = client.complete.call_args_list
+        self.assertEqual(first.args[0][1], retry.args[0][1])
+        self.assertGreater(
+            retry.kwargs["max_tokens"], first.kwargs["max_tokens"]
+        )
+        self.assertNotIn("## Этап plan", retry.args[0][0]["content"])
+        client.reset_mock()
+        client.complete.side_effect = RuntimeError("API")
+        with self.assertRaises(RuntimeError):
+            model_json(client, {"stage": "observe"}, max_tokens=11000)
+        self.assertEqual(client.complete.call_count, 1)
+
     def test_rejects_transferred_deviations_and_unsupported_hole_purpose(self):
         actions = [
             "Проверить ⌀23,5H6 (+0,013).",
@@ -231,6 +258,7 @@ class ProcessDraftTest(unittest.TestCase):
             },
         ]
         client = Mock(model="qwen")
+        replies.extend([{"estimates": {}}, {"estimates": {}}])
         client.complete.side_effect = [
             {"content": json.dumps(answer)} for answer in replies
         ]
@@ -257,7 +285,7 @@ class ProcessDraftTest(unittest.TestCase):
         ]
         self.assertEqual(
             [task["stage"] for task in tasks],
-            ["observe", "plan", "audit", "select"],
+            ["observe", "plan", "audit", "select", "estimate", "estimate"],
         )
         for task in tasks[:3]:
             self.assertEqual(task["engineer_decisions"], [decision])
@@ -286,6 +314,8 @@ class ProcessDraftTest(unittest.TestCase):
             {"content": json.dumps(visual)},
             {"content": json.dumps(self.plan)},
             RuntimeError("audit unavailable"),
+            RuntimeError("network"),
+            RuntimeError("network"),
             RuntimeError("network"),
         ]
         with patch(

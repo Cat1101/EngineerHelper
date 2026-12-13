@@ -6,6 +6,7 @@
   <title>EngineerHelper · Разбор чертежа</title>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
+  <script type="module" src="./knowledge.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -24,6 +25,7 @@
         <p id="drawing-meta">Загрузите PDF, PNG или JPEG до 16 МБ.</p>
       </div>
       <div class="actions">
+        <button id="knowledge-button" type="button" class="button" hidden>Справочники</button>
         <button id="resume" type="button" class="button" hidden>Открыть черновик</button>
         <button id="upload-button" type="button" class="button primary">Открыть чертёж</button>
         <input id="upload" type="file" accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg" hidden>

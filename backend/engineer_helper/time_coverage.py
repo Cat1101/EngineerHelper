@@ -1,0 +1,338 @@
+"""Audit the route against its intended work, including missing steps."""
+
+import math
+import re
+
+from .pdf_dimensions import spline_signatures
+
+CUTTING = {
+    "turning",
+    "boring",
+    "drilling",
+    "milling",
+    "grinding",
+    "threading",
+    "splines",
+}
+
+
+def counter(expected, gaps):
+    return {
+        "complete": len(expected.difference(gaps)),
+        "total": len(expected),
+        "gaps": gaps,
+    }
+
+
+def planned_steps(operation):
+    for i, setup in enumerate(operation.get("setups", [])):
+        for j, _ in enumerate(setup["transitions"]):
+            yield i, j
+
+
+def input_steps(calculation):
+    for i, setup in enumerate(calculation.get("fields", {}).get("setups", [])):
+        for j, step in enumerate(setup["transitions"]):
+            yield (i, j), step, calculation["setups"][i]["transitions"][j]
+
+
+def metric(step, name):
+    return next(
+        (item["value"] for item in step["metrics"] if item["name"] == name),
+        None,
+    )
+
+
+def geometry_issue(step, evidence, limits):
+    method = step.get("method")
+    if method == "splines":
+        label = evidence.get(step.get("drawing_ref"), {}).get("label", "")
+        after = decimal(step.get("after") or 0)
+        if after and any(
+            after >= float(row[0]) for row in spline_signatures(label)
+        ):
+            return "Для глубины шлицев нужен диаметр впадин меньше диаметра вершин"
+        maximum = limits.get("workpiece_mm")
+    elif method == "turning":
+        maximum = limits.get("swing_mm")
+    else:
+        return None
+    if maximum and decimal(step.get("before") or 0) > maximum:
+        return f"Диаметр до обработки превышает предел станка {maximum:g} мм"
+    return None
+
+
+def inspect_operation(operation, chains, modes, mode_gaps, evidence):
+    number = operation["number"]
+    calculation = operation.get("calculation", {})
+    reasons = list(calculation.get("missing", []))
+    if not calculation:
+        reasons.append("Нет расчёта")
+    if operation.get("hold"):
+        reasons.append(str(operation["hold"]))
+    if operation.get("unpriced_work"):
+        reasons.append(
+            "Рассчитаны только продольные переходы. Проверить отдельные работы · "
+            + ", ".join(operation["unpriced_work"])
+        )
+    cutting = operation["kind"] in CUTTING
+    expected = set(planned_steps(operation))
+    work = {
+        (i, j): item
+        for i, group in enumerate(operation.get("work", []))
+        for j, item in enumerate(group)
+    }
+    expected.update(work)
+    seen = set()
+    linked = set()
+    for position, step, result in input_steps(calculation):
+        i, j = position
+        key = f"{number}/{i + 1}/{j + 1}"
+        seen.add(position)
+        if not cutting and step.get("method") not in CUTTING:
+            continue
+        modes.add(key)
+        identity = step.get("surface_id")
+        planned = work.get(position)
+        if planned and (
+            step.get("method") != operation["kind"]
+            or identity != planned["surface_id"]
+            or step.get("drawing_ref") != planned.get("drawing_ref")
+            or step.get("zones") != planned.get("zones")
+            or step.get("common_basis") != planned.get("common_basis")
+            or decimal(step.get("count") or 0) != (planned.get("count") or 1)
+        ):
+            mode_gaps[key] = (
+                "Сверить метод, поверхность, выноску и повторения с маршрутом"
+            )
+            reasons.append(f"{key} · {mode_gaps[key]}")
+            linked.add(planned["surface_id"])
+            chains.setdefault(planned["surface_id"], []).append((key, {}, {}))
+            continue
+        if step.get("zones") and (
+            not planned
+            or not planned.get("common_basis")
+            or operation.get("turning_phase") != "rough"
+            or step.get("method") != "turning"
+            or decimal(step.get("count") or 0) != 1
+        ):
+            reasons.append(f"{key} · общий проход не подтверждён маршрутом")
+            mode_gaps[key] = "Уточнить общий проход"
+            continue
+        if identity not in operation.get("surface_ids", []):
+            reasons.append(f"{key} · нет привязки к поверхности")
+        else:
+            zones = step.get("zones") or [
+                {
+                    "surface_id": identity,
+                    "drawing_ref": step.get("drawing_ref"),
+                }
+            ]
+            for zone in zones:
+                target = zone["surface_id"]
+                if target not in operation["surface_ids"]:
+                    reasons.append(f"{key} · посторонняя зона {target}")
+                    continue
+                linked.add(target)
+                item = {**step, "drawing_ref": zone["drawing_ref"]}
+                chains.setdefault(target, []).append((key, item, result))
+        issue = geometry_issue(
+            step, evidence, calculation["fields"].get("limits", {})
+        )
+        if issue:
+            reasons.append(f"{key} · {issue}")
+            mode_gaps[key] = issue
+            continue
+        if (
+            metric(result, "Глубина за проход") is None
+            or metric(result, "Минутная подача") is None
+            or result["minutes"] is None
+        ):
+            mode_gaps[key] = "Уточнить режим, ход и число повторений"
+            reasons.append(f"{key} · {mode_gaps[key]}")
+    if expected != seen:
+        reasons.append("Состав переходов не совпадает с маршрутом")
+    if cutting:
+        absent = sorted(set(operation.get("surface_ids", [])) - linked)
+        slots = sorted(expected - seen)
+        for index in range(max(len(slots), len(absent))):
+            if index < len(slots):
+                i, j = slots[index]
+                label = f"{i + 1}/{j + 1}"
+            else:
+                label = absent[index]
+            key = f"{number}/{label}"
+            modes.add(key)
+            mode_gaps[key] = "Нет перехода резания"
+        for identity in absent:
+            reasons.append(f"{identity} · нет перехода резания")
+            chains.setdefault(identity, []).append((number, {}, {}))
+        if not operation.get("surface_ids"):
+            reasons.append("Укажите обрабатываемую поверхность")
+    return reasons
+
+
+TARGET = re.compile(
+    r"[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)(?:[A-Za-zНнКк]{1,2}\d{1,2})?"
+    r"(?:\s*\(([-+−]?\d+(?:[.,]\d+)?)(?:/([-+−]?\d+(?:[.,]\d+)?))?\))?"
+)
+
+
+def decimal(value):
+    return float(str(value).replace(",", ".").replace("−", "-"))
+
+
+def final_interval(label):
+    match = TARGET.search(label)
+    if not match:
+        return None
+    nominal = decimal(match[1])
+    deviations = [decimal(value or 0) for value in (match[2], match[3])]
+    return [nominal + min(deviations), nominal + max(deviations)]
+
+
+def chain_review(entries, draft, surface):
+    steps = []
+    issues = []
+    previous = None
+    removed = 0
+    start = None
+    for key, step, result in entries:
+        if not step or metric(result, "Припуск на сторону") is None:
+            issues.append(f"{key} · нет припуска")
+            continue
+        before = decimal(step["before"])
+        after = decimal(step["after"])
+        if start is None:
+            start = before
+        if previous is not None and not math.isclose(previous, before):
+            issues.append(f"{key} · разрыв цепочки размеров")
+        previous = after
+        removed += abs(after - before)
+        steps.append(
+            {
+                "key": key,
+                "before": before,
+                "after": after,
+                "side_mm": metric(result, "Припуск на сторону"),
+                "diameter_mm": None
+                if step["method"] == "milling"
+                else abs(after - before),
+                "basis": result["reference"],
+                "drawing_ref": step.get("drawing_ref"),
+                "method": step["method"],
+                **(
+                    {
+                        "zones": step["zones"],
+                        "common_basis": step["common_basis"],
+                    }
+                    if step.get("zones")
+                    else {}
+                ),
+            }
+        )
+    if not entries:
+        issues.append("Не назначена обработка или основание исключения")
+    evidence = draft.get("evidence", {})
+    labels = {
+        ref: evidence[ref]["label"]
+        for ref in surface.get("dimension_refs", [])
+        if ref in evidence
+    }
+    limit = None
+    if steps:
+        if not math.isclose(abs(previous - start), removed):
+            issues.append("Суммарный съём не совпадает с изменением размера")
+        stock = draft.get("stock", {})
+        if (
+            steps[0]["method"] == "turning"
+            and stock.get("form") == "round"
+            and stock.get("diameter") != start
+        ):
+            diameter = stock.get("diameter")
+            if diameter:
+                delta = diameter - start
+                issues.append(
+                    f"Начальный диаметр не связан с прокатом · Ø{diameter:g} → "
+                    f"Ø{start:g} мм, разница {delta:g} мм по диаметру. "
+                    "Проверить предшествующий переход и исходную выноску"
+                )
+            else:
+                issues.append("Не задан исходный диаметр проката")
+        if labels and steps[-1]["method"] not in {
+            "threading",
+            "splines",
+            "milling",
+        }:
+            ref = steps[-1]["drawing_ref"]
+            label = labels.get(ref) or next(iter(labels.values()))
+            limit = final_interval(label)
+            if not limit:
+                issues.append("Нужна привязка конечного диаметра")
+            elif not limit[0] <= previous <= limit[1]:
+                issues.append("Конечный размер вне поля допуска выноски")
+        for step in steps:
+            issue = geometry_issue(step, evidence, {})
+            if issue:
+                issues.append(issue)
+    return {
+        "steps": steps,
+        "labels": labels,
+        "target_mm": limit,
+        "change_mm": removed if len(steps) == len(entries) and steps else None,
+        "issues": list(dict.fromkeys(issues)),
+    }
+
+
+def check_chains(identity, entries, draft, surface):
+    groups = {}
+    for key, step, result in entries:
+        ref = step.get("drawing_ref")
+        groups.setdefault(ref or identity, []).append((key, step, result))
+    return [
+        chain_review(group, draft, surface)
+        for group in groups.values() or [[]]
+    ]
+
+
+def route_coverage(draft):
+    chains = {
+        row["id"]: []
+        for row in draft.get("surfaces", [])
+        if not row.get("exclusion")
+    }
+    modes = set()
+    mode_gaps = {}
+    time_gaps = {}
+    numbers = set()
+    for operation in draft["operations"]:
+        number = operation["number"]
+        numbers.add(number)
+        reasons = inspect_operation(
+            operation, chains, modes, mode_gaps, draft.get("evidence", {})
+        )
+        if reasons:
+            time_gaps[number] = reasons
+    surface_gaps = {}
+    details = {}
+    surfaces = {row["id"]: row for row in draft.get("surfaces", [])}
+    for identity, entries in chains.items():
+        surface = surfaces.get(identity, {})
+        reviews = check_chains(identity, entries, draft, surface)
+        details[identity] = reviews
+        reason = " · ".join(
+            issue for review in reviews for issue in review["issues"]
+        )
+        if reason:
+            surface_gaps[identity] = reason
+            for key, _, _ in entries:
+                number = key.split("/")[0]
+                time_gaps.setdefault(number, []).append(
+                    f"{identity} · {reason}"
+                )
+    return {
+        "chains": details,
+        "allowances": counter(set(chains), surface_gaps),
+        "modes": counter(modes, mode_gaps),
+        "times": counter(numbers, time_gaps),
+    }

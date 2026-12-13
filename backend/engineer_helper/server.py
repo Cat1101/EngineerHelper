@@ -15,13 +15,19 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
 from urllib.parse import parse_qs, quote, urlsplit
+from zipfile import BadZipFile
 
 import requests
 from PIL import Image, ImageOps
 
 from .casting import Foundry, casting_check
 from .drawing_variants import drawing_variants, select_variant
+from .knowledge_import import import_document
+from .knowledge_search import search_knowledge
+from .knowledge_store import KnowledgeStore
+from .knowledge_vectors import LocalEncoder, build_vectors
 from .machining_time import calculate_operation
+from .norm_sources import norm_sources
 from .operation_draft import create_draft
 from .pdf_card import build_pdf_card
 from .pdf_geometry import review_pdf_geometry
@@ -29,11 +35,15 @@ from .pdf_input import PDF_TYPE, render_pdf
 from .pipeline import analyze_image, configure_runtime
 from .plant_catalog import Catalog, operation_resources
 from .plant_documents import PlantDocuments
+from .plant_experience import experience
 from .plant_resources import check_text, lookup_resources
 from .process_draft import ProcessUnavailable, build_process_draft
 from .qwen import MODEL, validate
+from .route_knowledge import RouteSearch, SearchLimits
 from .route_revision import revise_route
 from .rules import machine_hints, round_stock_check
+from .source_regions import open_source_region
+from .time_decisions import decide_time, revise_inputs
 from .vision import TASK_SIZES
 
 LOGGER = logging.getLogger(__name__)
@@ -52,6 +62,9 @@ STATIC_ASSETS = {
     "/process-draft.js": "process-draft.js",
     "/process-editor.js": "process-editor.js",
     "/process-time.js": "process-time.js",
+    "/route-standard.js": "route-standard.js",
+    "/knowledge.js": "knowledge.js",
+    "/plant-archive.js": "plant-archive.js",
     "/style.css": "style.css",
 }
 ASSET_TYPES = {
@@ -136,6 +149,9 @@ class AnalysisServer(ThreadingHTTPServer):
         self.catalog = getattr(settings, "plant_catalog", Catalog())
         self.plant_documents = getattr(settings, "plant_documents", None)
         self.foundry = getattr(settings, "foundry", None)
+        self.norms = getattr(settings, "norms", {})
+        self.knowledge = getattr(settings, "knowledge", None)
+        self.encoder = getattr(settings, "encoder", None)
 
     def check_stock(self, card):
         stock = card.get("stock") or {}
@@ -155,6 +171,10 @@ class AnalysisServer(ThreadingHTTPServer):
         return {
             "available": has_key and not missing,
             "has_key": has_key,
+            "knowledge": bool(self.knowledge),
+            "plant_archive": bool(
+                self.knowledge and "plant" in self.knowledge.access
+            ),
             "missing_weights": missing,
             "model": os.getenv("QWEN_MODEL", MODEL),
             "pdf_available": bool(shutil.which("pdftoppm")),
@@ -260,7 +280,9 @@ class AnalysisServer(ThreadingHTTPServer):
                 "source": source,
             }
 
-    def process_draft(self, data, page, identity=None, changes=None):
+    def process_draft(
+        self, data, page, identity=None, changes=None, *, client=None
+    ):
         if not os.getenv("QWEN_API_KEY", "").strip():
             raise AnalysisUnavailable(
                 "Настройте подключение к Qwen для техпроцесса."
@@ -281,14 +303,31 @@ class AnalysisServer(ThreadingHTTPServer):
                     "Для маршрута нужен PDF с пригодным текстовым слоем."
                 )
             variant = select_variant(source, identity, layout)
+            native["profile_lines"] = layout.get("profile_lines", [])
+            retrieval = None
+            if self.knowledge:
+                retrieval = RouteSearch(
+                    self.knowledge,
+                    self.encoder,
+                    getattr(self.settings, "knowledge_limits", None),
+                    use_model=getattr(self.settings, "knowledge_qwen", False),
+                )
             result = build_process_draft(
                 path,
                 native,
                 page,
                 self.plant_documents,
                 self.catalog,
+                client=client,
+                norms=self.norms,
                 variant=variant,
                 changes=changes,
+                retrieval=retrieval,
+            )
+            versions = result.setdefault("versions", {})
+            versions["drawing"] = sha256(data).hexdigest()
+            versions["plant_documents"] = sorted(
+                getattr(self.plant_documents, "paths", {})
             )
             return {**result, "source": source}
 
@@ -368,11 +407,118 @@ class DrawingHandler(BaseHTTPRequestHandler):
         elif route == "/api/process-draft":
             self.analyze_drawing(process=True)
         elif route == "/api/process-revision":
-            self.process_action(revise_route)
+            self.process_action(
+                lambda payload: revise_route(
+                    payload, book=self.server.norms.get("handbook")
+                )
+            )
         elif route == "/api/process-time":
             self.process_action(calculate_operation)
+        elif route == "/api/route-time":
+            self.process_action(revise_inputs)
+        elif route == "/api/time-decision":
+            self.process_action(
+                lambda payload: decide_time(payload, self.server.knowledge)
+            )
+        elif route == "/api/experience" and self.server.knowledge:
+            self.process_action(
+                lambda payload: experience(self.server.knowledge, payload)
+            )
+        elif route == "/api/knowledge" and self.server.knowledge:
+            self.process_action(self.knowledge_action)
+        elif route == "/api/knowledge-upload" and self.server.knowledge:
+            self.upload_knowledge()
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
+
+    def upload_knowledge(self):
+        length = self.headers.get("Content-Length", "")
+        if (
+            self.headers.get_content_type() != "multipart/form-data"
+            or self.headers.get("X-Engineer-Upload") != "knowledge"
+            or not length.isascii()
+            or not length.isdecimal()
+            or len(length) > 10
+            or not 0 < int(length) <= 64 * 1024 * 1024
+        ):
+            self.send_json(
+                400, {"error": "Выберите справочник и описание до 64 МБ"}
+            )
+            return
+        try:
+            self.connection.settimeout(45)
+            header = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n"
+            message = BytesParser(policy=default).parsebytes(
+                header.encode("latin-1") + self.rfile.read(int(length))
+            )
+            parts = {
+                part.get_param(
+                    "name", header="content-disposition"
+                ): part.get_payload(decode=True)
+                for part in message.iter_parts()
+            }
+            metadata = json.loads(parts["metadata"])
+            options = json.loads(parts.get("options", b"{}"))
+            if not isinstance(metadata, dict) or not isinstance(options, dict):
+                raise TypeError("Проверьте описание редакции и структуру")
+            revision = import_document(
+                self.server.knowledge,
+                metadata,
+                parts["original"],
+                exported=parts.get("export"),
+                options=options,
+            )
+        except PermissionError:
+            self.send_json(403, {"error": "Недоступная область хранения"})
+        except (
+            ValueError,
+            KeyError,
+            TypeError,
+            OSError,
+            AttributeError,
+            IndexError,
+            BadZipFile,
+        ) as error:
+            self.send_json(
+                400, {"error": f"Проверьте файл и описание · {error}"}
+            )
+        else:
+            self.send_json(201, {"id": revision})
+
+    def knowledge_action(self, payload):
+        store = self.server.knowledge
+        action = payload["action"]
+        if action == "search":
+            return search_knowledge(
+                store,
+                payload["question"],
+                encoder=self.server.encoder,
+                kinds=payload.get("kinds", []),
+                parameter=payload.get("parameter"),
+                unit=payload.get("unit"),
+                conditions=payload.get("conditions"),
+            )
+        if action == "open":
+            return open_source_region(
+                store, payload["id"], preview=payload.get("preview") is True
+            )
+        if action == "list":
+            return {
+                "active": store.editions(),
+                "editions": store.editions(active=False),
+            }
+        if action == "preview":
+            return {
+                "items": store.preview(
+                    payload["id"], offset=int(payload.get("offset", 0))
+                )
+            }
+        if action == "activate":
+            store.activate(payload["id"], payload["author"])
+            return {"active": store.editions()}
+        if action == "vectors" and self.server.encoder:
+            return {"indexed": build_vectors(store, self.server.encoder)}
+        raise ValueError("Неизвестное действие со справочником")
 
     def process_action(self, action):
         payload = self.read_card_payload()
@@ -380,6 +526,10 @@ class DrawingHandler(BaseHTTPRequestHandler):
             return
         try:
             result = action(payload)
+        except PermissionError:
+            self.send_json(
+                HTTPStatus.FORBIDDEN, {"error": "Нет доступа к редакции"}
+            )
         except ValueError as error:
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
         except (
@@ -735,6 +885,15 @@ def main():
     parser.add_argument("--weights", type=Path, default=root / "weights")
     parser.add_argument("--machine-catalog", type=Path)
     parser.add_argument("--tool-inventory", type=Path)
+    parser.add_argument("--capabilities", type=Path)
+    parser.add_argument("--handbook", type=Path)
+    parser.add_argument("--knowledge-db", type=Path)
+    parser.add_argument("--knowledge-plant", action="store_true")
+    parser.add_argument("--knowledge-encoder", type=Path)
+    parser.add_argument("--knowledge-qwen", action="store_true")
+    parser.add_argument("--knowledge-seconds", type=float, default=180)
+    parser.add_argument("--knowledge-tokens", type=int, default=48000)
+    parser.add_argument("--knowledge-rubles", type=float, default=4)
     parser.add_argument("--plant-pdf", type=Path, action="append", default=[])
     parser.add_argument(
         "--plant-index",
@@ -746,6 +905,23 @@ def main():
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--port", type=int, default=8765)
     settings = parser.parse_args()
+    if settings.knowledge_db:
+        settings.knowledge_limits = SearchLimits(
+            seconds=settings.knowledge_seconds,
+            tokens=settings.knowledge_tokens,
+            rubles=settings.knowledge_rubles,
+        )
+        access = (
+            ("general", "plant") if settings.knowledge_plant else ("general",)
+        )
+        settings.knowledge = KnowledgeStore(
+            settings.knowledge_db, access=access
+        )
+        if settings.knowledge_encoder:
+            try:
+                settings.encoder = LocalEncoder(settings.knowledge_encoder)
+            except Exception as error:  # noqa: BLE001 - optional ONNX runtime
+                LOGGER.warning("Продолжаем с FTS5, E5 недоступна · %s", error)
     if not (settings.client_dir / "index.html").is_file():
         parser.error(
             "Запустите из корня репозитория или укажите --client-dir."
@@ -754,6 +930,9 @@ def main():
         settings.plant_catalog = Catalog.from_paths(
             settings.machine_catalog, settings.tool_inventory
         )
+        settings.norms = norm_sources(settings.capabilities, settings.handbook)
+        if settings.capabilities:
+            settings.plant_pdf.append(settings.capabilities)
         if settings.plant_pdf:
             settings.plant_documents = PlantDocuments(
                 settings.plant_index, settings.plant_pdf

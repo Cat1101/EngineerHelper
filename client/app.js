@@ -5,6 +5,7 @@ import { plantLookup } from "./plant-resources.js";
 import { processPanel } from "./process-draft.js";
 import { engineerRoute } from "./process-editor.js";
 import { calculationLabel, metricText, timeInputs } from "./process-time.js";
+import { evidenceLines, parameterLines, standardPanel } from "./route-standard.js";
 
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -571,9 +572,19 @@ function activeProcess(drawing) {
   return { draft: drawing.process_draft, review: drawing.process_review, stale: drawing.process_stale };
 }
 
+function withdrawStandard(draft) {
+  if (!draft.standard) return;
+  delete draft.standard;
+  draft.operations = draft.operations.map(op => {
+    const { calculation, explanation, ...current } = op;
+    return calculation ? { ...current, previous_calculation: calculation } : current;
+  });
+}
+
 function invalidateProcess(draft) {
   if (!draft) return draft;
   const { approval, ...previousDraft } = draft;
+  withdrawStandard(previousDraft);
   const history = [...(draft.history || [])];
   if (approval) history.push({
     action: "Согласование снято", author: "Технолог",
@@ -629,19 +640,28 @@ function renderProcess(drawing) {
     },
     start: () => buildProcess(drawing),
     openEvidence: selectRegion,
-    calculate: async (operation, fields) => {
-      const calculation = await json("./api/process-time", {
+    knowledge: document.getElementById("knowledge-button")?.hidden === false,
+    plantArchive: ui.connection.dataset.plantArchive === "true",
+    calculate: async (operation, fields, decision = {}) => {
+      const { history, standard, ...draft } = run.draft;
+      const requestVersion = draft.time_history?.length;
+      const revised = await json(decision.action ? "./api/time-decision" : "./api/route-time", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(fields),
+        body: JSON.stringify({ draft, fields, number: operation.number, ...decision }),
       });
-      if (current !== drawing || run.stale || processRequests.has(drawing)) {
+      if (current !== drawing || run.stale || processRequests.has(drawing) ||
+          requestVersion !== run.draft.time_history?.length || !run.draft.operations.includes(operation)) {
         throw new Error("Состояние чертежа изменилось. Откройте расчёт заново.");
       }
-      operation.calculation = calculation;
+      if (["candidates", "changes"].includes(decision.action)) return revised;
       withdrawApproval("Изменены параметры расчёта " + operation.number);
-      record("Пересчёт " + operation.number, "Технолог", calculationLabel(calculation));
+      Object.assign(run.draft, revised);
+      const calculation = revised.operations.find(item => item.number === operation.number).calculation;
+      record("Пересчёт " + operation.number, decision.author || "Технолог",
+        decision.reason || (calculation ? calculationLabel(calculation) : "Сценарий отклонён"));
       drawing.review_state.checked = false;
-      if (run.review) delete run.review[operation.number];
+      run.review = {};
+      if (!variant) drawing.process_review = {};
       renderDetails();
       const target = document.getElementById("operation-" + operation.number);
       target.open = true;
@@ -682,6 +702,7 @@ function renderProcess(drawing) {
       draft.decisions = draft.decisions.filter(item => item.issue !== issue);
       if (note) draft.decisions.push({ issue, note });
       draft.decisions_pending = true;
+      withdrawStandard(draft);
       run.review = {};
       if (!variant) drawing.process_review = {};
       drawing.review_state.checked = false;
@@ -1025,6 +1046,7 @@ function buildPrintReport() {
     const state = stale || draft.decisions_pending ? "Требуется пересборка"
       : draft.approval ? "Согласовано" : "Черновик";
     if (draft.blank) printSection(page, "Заготовка маршрута", [draft.blank]);
+    if (draft.standard && !stale && !draft.decisions_pending) page.append(standardPanel(draft, true));
     printSection(page, "История согласования", draft.history?.map(event => [
       new Date(event.at).toLocaleString("ru-RU"), event.action, event.author, event.note,
     ].join(" · ")));
@@ -1047,11 +1069,15 @@ function buildPrintReport() {
     ].filter(Boolean).join(" · ")));
     for (const op of draft.operations) {
       const result = op.calculation;
-      if (!result) continue;
+      if (!result || stale || draft.decisions_pending) continue;
       const lines = [
         result.method, "Загрузка 0,75 · партия " + (result.fields.batch_size || "—") + " шт.",
         result.fields.batch_reference, result.fields.piece_reference, ...timeInputs(result.fields),
-        ...result.summary.map(metricText),
+        ...(draft.standard?.excluded.includes(op.number)
+          ? ["Время операции не подтверждено"]
+          : result.summary.map(metricText)),
+        ...evidenceLines(op),
+        ...parameterLines(op).map(item => [item.title, item.value, item.note].join(" · ")),
       ];
       result.setups.forEach((setup, index) => {
         lines.push(op.setups[index].name, setup.reference);
@@ -1320,6 +1346,7 @@ readDraft().then((draft) => {
 }).catch(() => {});
 setZoom(100);
 json("./api/status").then((status) => {
+  ui.connection.dataset.plantArchive = String(status.plant_archive === true);
   ui.connection.dataset.online = String(status.available);
   ui.connection.textContent = status.available ? "Анализ доступен" : "Сервер без ключа или весов";
 }).catch(() => {

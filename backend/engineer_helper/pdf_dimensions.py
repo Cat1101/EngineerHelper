@@ -339,10 +339,12 @@ def extract_sheet(pdf_path, page_number, raster_size, *, layout=None):
         page = document.pages[page_number - 1]
         labels = page_labels(page)
         if layout is not None:
+            from .axial_profile import profile_lines
             from .pdf_views import detect_variants
 
             variants, issue = detect_variants(page, labels, layout["raster"])
             layout.update(variants=variants, issue=issue)
+            layout["profile_lines"] = profile_lines(page, raster_size)
         labels = list(split_chamfers(labels))
         if any(
             on_title_block(label, page)
@@ -390,6 +392,23 @@ def extract_sheet(pdf_path, page_number, raster_size, *, layout=None):
         }
         if binding := bind_region(vectors, raw, kind, status, regions[key]):
             regions[key]["binding"] = binding
+        elif (
+            status == "needs_review"
+            and kind == "size"
+            and re.fullmatch(NUMBER, raw)
+            and re.fullmatch(re.escape(raw) + DEVIATION, region.raw)
+        ):
+            # A separate tolerance glyph can leave the transcription uncertain
+            # even when both arrowheads of the nominal size are unambiguous.
+            candidate = bind_region(
+                vectors, raw, kind, "extracted", regions[key]
+            )
+            if candidate:
+                regions[key]["axial_candidate"] = {
+                    **candidate,
+                    "review_required": True,
+                    "original": region.raw,
+                }
         entry = {
             "raw": raw,
             "pdf_raw": region.raw,
