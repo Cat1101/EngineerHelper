@@ -385,7 +385,7 @@ def trace_operation(operation, evidence, gaps):
             link_dependencies(graph, selected)
             continue
         if graph[key]["value"] == selected["value"]:
-            graph[key] = {**selected, "affects": []}
+            graph[key] = {**selected, "affects": graph[key]["affects"]}
             if scenario:
                 graph[key]["status"] = "estimate"
                 graph[key]["verify"] = (

@@ -38,8 +38,11 @@ def validate_assumption(name, raw, unit):
         raise ValueError("Ноль недопустим или не обоснован отдельно")
     if name in {"passes", "load"} and not float(value).is_integer():
         raise ValueError("Требуется целое число")
-    if not all(check_text(raw.get(key), 450) for key in DESCRIPTION):
-        raise ValueError("Нужны причина, альтернатива и способ проверки")
+    for key in sorted(DESCRIPTION):
+        if not check_text(raw.get(key), 450):
+            raise ValueError(
+                f"{key} · требуется строка длиной от 1 до 450 символов"
+            )
     if name == "minutes":
         action = check_text(raw.get("action"), 160)
         if not action or re.search(

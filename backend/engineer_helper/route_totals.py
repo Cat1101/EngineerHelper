@@ -283,7 +283,8 @@ def check_table_edits(previous, fields):
                 key
             ):
                 raise ValueError(message)
-    for old, new in zip(previous.get("setups", []), fields["setups"]):
+    pairs = zip(previous.get("setups", []), fields["setups"])
+    for i, (old, new) in enumerate(pairs, 1):
         basis = previous.get("time_basis", {})
         if (
             basis.get("shared_setup") or basis.get("batch_setups")
@@ -292,8 +293,14 @@ def check_table_edits(previous, fields):
         for key in ("setup_total", "prepare", "finish"):
             if old.get(key) is not None and old[key] != new.get(key):
                 raise ValueError(message)
-        for original, revised in zip(old["transitions"], new["transitions"]):
+        steps = zip(old["transitions"], new["transitions"])
+        for j, (original, revised) in enumerate(steps, 1):
             protected = {"assumptions", *original.get("assumptions", {})}
+            if any(
+                source["scope"] == f"step.{i}.{j}"
+                for source in previous.get("source_inputs", {}).values()
+            ):
+                protected.update(original)
             if original.get("length_source"):
                 protected.update(
                     ("method", "surface_id", "length", "length_source")

@@ -202,6 +202,7 @@ def fill_task(operation, stock, targets):
         "machine": fields.get("machine_table", {}).get("model"),
         "limits": fields.get("limits", {}),
         "covered": fields.get("time_basis", {}).get("references", []),
+        "handbook": operation.get("reference_context", {}),
         "targets": targets,
         "purpose": {name: PURPOSE[name] for name in sorted(names)},
     }

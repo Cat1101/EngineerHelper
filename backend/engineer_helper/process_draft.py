@@ -931,6 +931,8 @@ def estimate_operations(
 
         retrieval.run(consult, operation, stock or {})
 
+    if retrieval:
+        retrieval.prepare_references(operations, stock)
     estimate_route(
         ask,
         operations,

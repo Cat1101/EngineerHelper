@@ -14,6 +14,14 @@ from .machining_time import calculate_operation
 from .nii_links import NiiIndex
 from .plant_resources import MODEL_ERRORS, check_text
 from .source_regions import open_source_region
+from .transition_library import (
+    TOPICS,
+    choose_transition,
+    reference_context,
+    search_handbook,
+    transition_context,
+    transition_targets,
+)
 
 TARGETS = {
     "setup_total": ("мин/партию", "setup.1"),
@@ -21,6 +29,7 @@ TARGETS = {
     "auxiliary": ("мин/шт.", "operation"),
 }
 TOOLS = (
+    "search_handbook",
     "search_knowledge",
     "lookup_table",
     "search_equipment",
@@ -211,6 +220,38 @@ class RouteSearch:
         self.started = None
         self.version = index_version(self.store, encoder)
         self.use_model = use_model and bool(self.store.editions())
+        self.references = {}
+
+    def prepare_references(self, operations, stock=None):
+        if (
+            not self.use_model
+            or not self.limits.rounds
+            or not self.limits.prefetch
+        ):
+            return
+        if not all(
+            (self.limits.tokens, self.limits.rubles, self.limits.seconds)
+        ):
+            return
+        for operation in operations:
+            method = operation["kind"]
+            key = (
+                method,
+                (stock or {}).get("material"),
+                bool((stock or {}).get("round_mass")),
+            )
+            if key not in self.references:
+                try:
+                    self.references[key] = reference_context(
+                        self.store, method, stock
+                    )
+                except (ValueError, PermissionError, sqlite3.Error, OSError):
+                    self.references[key] = {}
+            if (
+                self.references[key]
+                and index_version(self.store, self.encoder) == self.version
+            ):
+                operation["reference_context"] = self.references[key]
 
     def exhausted(self):
         return (
@@ -262,10 +303,32 @@ class RouteSearch:
             region["image_numbers"] = list(range(start, len(images) + 1))
             return region
         target = command.get("parameter")
-        if tool in {
-            "lookup_table",
-            "check_candidate",
-        } and target not in missing_targets(fields):
+        if target is not None and not isinstance(target, str):
+            raise TypeError("Требуется имя параметра")
+        if tool == "search_handbook":
+            result = search_handbook(
+                self.store,
+                target,
+                context["process"],
+                check_text(command.get("query"), 400),
+            )
+            offered.update(item["id"] for item in result["matches"])
+            return result
+        transitions = transition_targets(fields)
+        if target in transitions and tool == "check_candidate":
+            item = choose_transition(
+                self.store, target, command, offered, fields, context
+            )
+            return {
+                "selected": item["evidence_ids"],
+                "value": item["value"],
+                "unit": item["unit"],
+            }
+        if (
+            tool in {"lookup_table", "check_candidate"}
+            and target not in missing_targets(fields)
+            and target not in transitions
+        ):
             raise ValueError("Неизвестный либо уже учтённый параметр")
         if tool == "check_candidate":
             unit, scope = TARGETS[target]
@@ -285,6 +348,12 @@ class RouteSearch:
         if not kinds and command.get("kind"):
             kinds = [check_text(command["kind"], 40)]
         table = tool == "lookup_table"
+        unit = None
+        if table and target in transitions:
+            step, _, target, unit = transitions[target]
+            context = transition_context(step, context, fields)
+        elif table:
+            unit = TARGETS[target][0]
         result = search_knowledge(
             self.store,
             check_text(command.get("query"), 400) or (target if table else ""),
@@ -292,7 +361,7 @@ class RouteSearch:
             kinds=kinds,
             conditions=context,
             parameter=target if table else None,
-            unit=TARGETS[target][0] if table else None,
+            unit=unit,
         )
         remaining = 5
         for group in ("matches", "unknown", "rejected"):
@@ -305,7 +374,7 @@ class RouteSearch:
     def initial_tables(self, fields, context, offered, log):
         """Find eligible rows locally before the first choice by the model."""
         results = []
-        for target in missing_targets(fields):
+        for target in [*missing_targets(fields), *transition_targets(fields)]:
             if self.exhausted():
                 break
             command = {"tool": "lookup_table", "parameter": target}
@@ -315,6 +384,10 @@ class RouteSearch:
                 )
             except (ValueError, PermissionError, sqlite3.Error, OSError):
                 log.setdefault("prefetch_errors", []).append(target)
+                continue
+            if target.startswith("step.") and not any(
+                output.get(key) for key in ("matches", "unknown", "conflict")
+            ):
                 continue
             results.append({"call": command, "result": output})
         return results
@@ -360,7 +433,9 @@ class RouteSearch:
             log["stop"] = "Локальный режим поиска по справочникам"
             log["remaining"] = initial
             return
-        if not initial or not missing_targets(fields):
+        if not initial or not (
+            missing_targets(fields) or transition_targets(fields)
+        ):
             log["stop"] = "Нет открытых вопросов для подключённых методик"
             log["remaining"] = initial
             return
@@ -385,7 +460,11 @@ class RouteSearch:
                 "operation": operation["number"],
                 "conditions": context,
                 "questions": initial,
-                "parameters": missing_targets(fields),
+                "parameters": [
+                    *missing_targets(fields),
+                    *transition_targets(fields),
+                ],
+                "topics": sorted(TOPICS),
                 "results": results,
             }
             log["sent"].extend(outgoing_links(results))
@@ -445,7 +524,7 @@ class RouteSearch:
                     output = {"error": str(exc)}
                 results.append({"call": command, "result": output})
             log["events"].append(results)
-            if not missing_targets(fields):
+            if not missing_targets(fields) and not transition_targets(fields):
                 log["stop"] = "Все доступные параметры найдены"
                 break
             if not results:

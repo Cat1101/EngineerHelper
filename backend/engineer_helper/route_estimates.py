@@ -74,6 +74,11 @@ def estimate_request(operation, labels):
         "number": operation["number"],
         "kind": operation["kind"],
         "action": operation.get("action"),
+        **(
+            {"handbook": operation["reference_context"]}
+            if operation.get("reference_context")
+            else {}
+        ),
         "setups": [s["name"] for s in operation.get("setups", [])],
         "hold": operation.get("hold"),
         **(
