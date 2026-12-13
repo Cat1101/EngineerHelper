@@ -11,6 +11,7 @@ from engineer_helper.route_estimates import (
     mark_stock_entries,
     previous_sizes,
     read_step,
+    route_requests,
     turning_feedback,
 )
 from engineer_helper.transition_resources import incompatibility
@@ -226,6 +227,38 @@ class EstimateTests(unittest.TestCase):
         )
         step["zero_reason"] = "Остановка у заплечика"
         self.assertFalse(turning_feedback(request, fields, {}))
+
+    def test_casting_has_local_length_candidates_but_no_round_stock_entry(
+        self,
+    ):
+        operation = {
+            "number": "010",
+            "kind": "turning",
+            "sources": [],
+            "work": [[{"surface_id": "surface", "drawing_ref": "radial"}]],
+        }
+        surfaces = [{"id": "surface", "dimension_refs": ["radial"]}]
+        evidence = {
+            "axial": {"label": "12", "box": [1, 2, 3, 4]},
+            "radial": {
+                "label": "⌀60",
+                "profile_candidates": [{"run": [1, 2]}],
+            },
+        }
+        stock = {"form": "casting", "diameter": 150}
+        _, requests = route_requests([operation], surfaces, evidence, stock)
+        request = requests[0]
+        self.assertNotIn("stock_entries", request)
+        self.assertEqual(request["axial_dimensions"]["axial"]["mm"], 12)
+        self.assertEqual(
+            request["steps"][0]["profile_candidates"],
+            evidence["radial"]["profile_candidates"],
+        )
+        step = {"cut": "precision", "before": 62, "diameter": 60}
+        fields = {"setups": [{"transitions": [step]}]}
+        self.assertIn("62 мм", str(turning_feedback(request, fields, stock)))
+        step["diameter"] = 62
+        self.assertFalse(turning_feedback(request, fields, stock))
 
     def test_only_subtract_bound_distances_from_same_datum(self):
         values = {

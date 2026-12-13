@@ -367,6 +367,16 @@ def turning_feedback(request, fields, stock):
             if not step.get("cut"):
                 continue
             marker = f"{i}.{j}"
+            before = positive(step.get("before"))
+            if (
+                before
+                and not step.get("internal")
+                and positive(step.get("diameter")) != before
+            ):
+                issues.append(
+                    f"{marker} · для наружного точения расчётный diameter "
+                    f"должен совпадать с before ({before:g} мм)"
+                )
             issues.extend(
                 f"{marker} · {issue}" for issue in step.get("issues", [])
             )
@@ -685,7 +695,10 @@ def route_requests(operations, surfaces, evidence, stock):
     for request in requests:
         if request["kind"] in CUTTING - {"turning"}:
             request["travel_dimensions"] = dimensions
-    if stock and stock.get("form") == "round":
+    if stock and (
+        stock.get("form") == "round"
+        or (stock.get("form") == "casting" and dimensions)
+    ):
         for request in requests:
             if request["kind"] == "turning":
                 request["axial_dimensions"] = dimensions
