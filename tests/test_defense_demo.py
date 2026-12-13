@@ -36,14 +36,33 @@ class DemoTests(TestCase):
             output = Path(directory) / "show"
             output.mkdir()
             (output / "private.txt").write_text("private", encoding="utf-8")
+            trial = example("Вал", 3, 1)
+            row = {
+                "number": "010",
+                "title": "Точение",
+                "piece": 3.75,
+                "setup": 8,
+                "batch_size": 10,
+                "unit": 4.55,
+                "batch": 45.5,
+            }
+            trial["draft"]["standard"]["rows"] = [
+                row,
+                {**row, "number": "015", "piece": None},
+            ]
             backup = write_demo(
                 output,
                 [
-                    (example("Вал", 3, 1), False, "<script>"),
+                    (trial, False, "<script>"),
                     (example("Архив", 11, 0), True, "Без ответа"),
                 ],
             )
             with ZipFile(backup) as bundle:
+                html = bundle.read("index.html").decode()
+                self.assertIn("Тпз · 3 из 3", html)
+                self.assertIn("010 · Точение", html)
+                self.assertIn("3,75", html)
+                self.assertNotIn("015 · Точение", html)
                 self.assertEqual(
                     set(bundle.namelist()),
                     {"index.html", "engineer-1.html", "engineer-2.html"},

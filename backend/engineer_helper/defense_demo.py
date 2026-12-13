@@ -34,7 +34,8 @@ def write_demo(output, cases):
     links = []
     rows = []
     files = []
-    complete = total = 0
+    complete = total = setups = 0
+    estimates = []
     for index, (trial, archive, warning) in enumerate(cases, 1):
         draft = trial["draft"]
         title = Path(trial["meta"]["drawing"]).stem
@@ -45,7 +46,22 @@ def write_demo(output, cases):
         else:
             status = "После уточнений"
             complete += counts["piece"]
+            setups += counts["setup"]
             total += size
+            for row in draft["standard"].get("rows", []):
+                if row["piece"] is None:
+                    continue
+                estimates.append(
+                    [
+                        title,
+                        row["number"] + " · " + row["title"],
+                        row["piece"],
+                        row["setup"],
+                        row["batch_size"],
+                        row["unit"],
+                        row["batch"],
+                    ]
+                )
         filename = f"engineer-{index}.html"
         rows.append(
             [
@@ -66,6 +82,10 @@ def write_demo(output, cases):
     if total:
         percent = text(round(100 * complete / total, 1))
         body += f"<h2>Полный Тшт · {complete} из {total} операций ({percent} %)</h2>"
+        setup_percent = text(round(100 * setups / total, 1))
+        body += (
+            f"<p>Тпз · {setups} из {total} операций ({setup_percent} %)</p>"
+        )
     body += (
         "<p>Расчёты выполнены по сохранённым маршрутам. В долю входят все операции "
         "уточнённых маршрутов. Частичные суммы и архив исключены из числителя. "
@@ -77,6 +97,21 @@ def write_demo(output, cases):
         + "<p>Откройте операцию, чтобы увидеть расчёт по переходам и причины пропусков. "
         "Обозначения на чертеже доступны без подключения к сети.</p>"
     )
+    if estimates:
+        body += "<h2>Операции с полным Тшт</h2>"
+        body += "<p>Время в минутах. Таблица содержит оценки отдельных операций. Полное время изготовления детали по ним определить нельзя.</p>"
+        body += table(
+            [
+                "Деталь",
+                "Операция",
+                "Тшт",
+                "Тпз",
+                "Партия, шт.",
+                "Тшт-к",
+                "На партию",
+            ],
+            estimates,
+        )
     index_page = output / "index.html"
     page(index_page, "Маршруты и нормы времени", body)
     files.append(index_page)
