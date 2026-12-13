@@ -733,6 +733,9 @@ def normalize_plan(answer, evidence):
 
 def stage_instructions(stage):
     instructions = process_skill()
+    instructions, _, partition = instructions.partition("## Этап partition")
+    if stage == "partition":
+        return instructions.partition("## Границы исполнения")[0] + partition
     instructions, _, repair = instructions.partition("## Этап repair_direct")
     if stage == "repair_direct":
         return instructions.partition("## Границы исполнения")[0] + repair
@@ -923,6 +926,8 @@ def estimate_operations(
     book=None,
     images=(),
     retrieval=None,
+    revision=None,
+    findings=None,
 ):
     labels = {
         row["id"]: [evidence[key]["label"] for key in row["dimension_refs"]]
@@ -959,12 +964,19 @@ def estimate_operations(
         legacy,
         retrieve=retrieve if retrieval else None,
         usage=lambda: getattr(client, "last_usage", None),
+        revision=revision,
+        maximum=MAX_OPERATIONS,
+        findings=findings,
     )
     if retrieval:
         for operation in operations:
             fields = operation.get("calculation", {}).get("fields", {})
             basis = fields.get("time_basis", {})
-            if basis.get("shared_setup") or basis.get("batch_setups"):
+            if (
+                basis.get("shared_setup")
+                or basis.get("batch_setups")
+                or operation.get("partition")
+            ):
                 retrieval.nii.link(operation, stock or {})
     if any("calculation" not in op for op in operations):
         checks.append(
@@ -1293,6 +1305,10 @@ def build_process_draft(
         book=(norms or {}).get("handbook"),
         images=images,
         retrieval=retrieval,
+        revision=None
+        if changes or inputs.get("engineer_route") or removed
+        else revision,
+        findings=findings,
     )
     for operation in operations:
         if operation["kind"] not in CUTTING or not operation.get(

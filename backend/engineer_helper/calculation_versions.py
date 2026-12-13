@@ -28,6 +28,7 @@ FORMULA_MODULES = (
     "time_assumptions",
     "time_coverage",
     "time_parameters",
+    "time_partition",
     "time_readiness",
     "time_supplements",
     "transition_library",

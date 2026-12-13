@@ -24,6 +24,7 @@ from .time_actions import (
 )
 from .time_assumptions import TRAVEL, read_assumptions, resolve_modes
 from .time_coverage import CUTTING, final_interval
+from .time_partition import review_partition
 from .time_supplements import chain_inputs
 from .transition_resources import apply_machine, tool_review
 from .turning_modes import apply_catalog_modes
@@ -729,6 +730,9 @@ def estimate_route(
     *,
     retrieve=None,
     usage=None,
+    revision=None,
+    maximum=0,
+    findings=None,
 ):
     by_number, requests = route_requests(operations, surfaces, evidence, stock)
     common = {
@@ -758,6 +762,24 @@ def estimate_route(
     fill_missing_parameters(
         ask, operations, stock or {}, evidence, usage=usage
     )
+    if revision is not None and not revision:
+        added = review_partition(
+            ask,
+            {
+                "operations": operations,
+                "surfaces": surfaces,
+                "stock": stock or {},
+                "evidence": evidence,
+                "route_review": revision,
+            },
+            maximum,
+        )
+        for operation in added:
+            original = operation["partition"]["original"]
+            for finding in findings or []:
+                numbers = finding.get("operation_numbers", [])
+                if original in numbers and operation["number"] not in numbers:
+                    numbers.append(operation["number"])
     request_actions(ask, operations, stock or {})
     for operation in operations:
         if operation.get("retrieval") and operation.get("calculation"):
@@ -825,6 +847,8 @@ def action_inputs(operation):
         "equipment": fields.get("machine_table", {}).get("model"),
         "fixture": fields["time_basis"]["conditions"],
     }
+    if operation.get("partition", {}).get("original"):
+        request["grip_diameter_mm"] = operation["partition"]["contact_mm"]
     if operation.get("scope_review"):
         contacts = contact_sizes(operation)
         if not contacts or any(
