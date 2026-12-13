@@ -11,17 +11,17 @@ from .time_acceptance import assigned_sources, compare, timing_comparison
 from .trial_integrity import audit_series
 
 STYLE = """
-body {max-width:1280px;margin:2em auto;padding:0 3vw;color:#173633;background:#f8faf9;
-font:15px/1.48 system-ui,sans-serif}
-h1,h2,h3 {line-height:1.2;color:#07534c;break-after:avoid}
-h2 {border-top:1px solid #b5d4ce;padding-top:1em;margin-top:1.6em}
-a {color:#075b54} p,li {max-width:98ch;overflow-wrap:anywhere} summary {cursor:pointer;font-weight:650}
-details {border:1px solid #d2e2de;margin:.5em 0;padding:.85em;background:white;border-radius:8px}
+body {max-width:1280px;margin:2em auto;padding:0 3vw;color:#202b36;background:#f4f7fa;
+font:16px/1.45 "Segoe UI",sans-serif}
+h1,h2,h3 {line-height:1.2;color:#145fa8;break-after:avoid}
+h2 {border-top:1px solid #c6cfd9;padding-top:1em;margin-top:1.6em}
+a {color:#145fa8} p,li {max-width:98ch;overflow-wrap:anywhere} summary {cursor:pointer;font-weight:650}
+details {border:1px solid #c6cfd9;margin:.5em 0;padding:.85em;background:white;border-radius:3px}
 .scroll {overflow:auto} table {width:100%;border-collapse:collapse;font-size:.88em;background:white}
-td,th {border-bottom:1px solid #cfe0da;padding:7px;text-align:left;vertical-align:top}
-th {background:#dceee9} td {font-variant-numeric:tabular-nums;max-width:33em;overflow-wrap:anywhere}
+td,th {border-bottom:1px solid #d5dee8;padding:7px;text-align:left;vertical-align:top}
+th {background:#e4ebf3} td {font-variant-numeric:tabular-nums;max-width:33em;overflow-wrap:anywhere}
 tr {break-inside:avoid} .flag {padding:.8em;border-left:4px solid #a56512;background:#fff2dc}
-small {color:#4b6a65} @media print {body{margin:0;padding:0;font-size:10pt}.scroll{overflow:visible}
+small {color:#435971} @media print {body{margin:0;padding:0;font-size:10pt}.scroll{overflow:visible}
 table{font-size:8pt} details{border:0} details::details-content{content-visibility:visible}}
 """
 COLUMNS = [

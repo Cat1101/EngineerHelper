@@ -696,6 +696,19 @@ fieldset.operation-time {
   .op-properties .button { overflow-wrap: anywhere; }
   .present .op-properties .button, .present #related button, .present #dimension-index button { font-size: 15px; }
   .present .op-values small { font-size: 14px; }
+  .drawing-detail { width: min(940px,90vw); padding: 0; border: 1px solid var(--border); color: var(--ink); }
+  .drawing-detail header { display: flex; padding: 10px 16px; background: #e9edf2; align-items: center; justify-content: space-between; }
+  .drawing-detail canvas { width: 100%; display: block; }
+  .drawing-detail::backdrop { background: #202b3699; }
+  .workspace[data-tab=report] :is(#passport,.card-panel > .panel-header) { display: none; }
+  .workspace[data-tab=report] .details { padding: 4px 24px 24px; }
+  .report-controls .engineer-view { font-size: 16px; }
+  .present .report-controls .engineer-view { font-size: 18px; }
+  .report-controls .engineer-view h2 { margin-top: 6px; color: var(--ink); font-size: 22px; }
+  .report-controls .engineer-kpis small { font-size: 14px; }
+  .report-controls .engineer-scroll > table { font-size: 15px; }
+  .report-controls .engineer-scroll td { padding-block: 4px; }
+  .report-controls .engineer-scroll button { padding: 3px 8px; }
   .op-properties summary { cursor: pointer; font-weight: 600; background: #edf2f7; padding: 7px; margin: 10px -4px 8px; }
   .op-values { margin-top: 12px; display: grid; grid-template-columns: repeat(3, 1fr); background: #e7f2fe; }
   .op-values div { padding: 8px; font-size: 14px; border-right: 1px solid white; }

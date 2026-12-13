@@ -10,14 +10,14 @@ from .pdf_input import RENDER_SIDE, render_pdf
 
 VIEWER = """
 <style>
-.sheet-dialog { width:min(920px,92vw); border:1px solid #aacbc6; border-radius:12px }
-.sheet-dialog::backdrop { background:#0a2b2899 }
+.sheet-dialog { width:min(920px,92vw); border:1px solid #c6cfd9; border-radius:3px }
+.sheet-dialog::backdrop { background:#202b3699 }
 .sheet-dialog canvas { width:100%; display:block }
 .sheet-dialog header, .sheet-refs { display:flex; flex-wrap:wrap; gap:.45em; align-items:center }
 .sheet-dialog header strong { flex:1 }
-button { padding:.45em .7em; color:#07534c; border:1px solid #97c0b9; background:#fff;
-  border-radius:6px; cursor:pointer; font:inherit }
-button:hover, button:focus-visible { background:#dceee9 }
+button { padding:.45em .7em; color:#145fa8; border:1px solid #afc2d6; background:#fff;
+  border-radius:3px; cursor:pointer; font:inherit }
+button:hover, button:focus-visible { background:#e4ebf3 }
 @media print { button, .sheet-dialog { display:none } }
 </style>
 <script>
@@ -39,9 +39,9 @@ document.addEventListener("DOMContentLoaded", () => {
       const top = Math.max(0, Math.min(sheet.naturalHeight - canvas.height, (y + bottom - canvas.height) / 2));
       drawing.drawImage(sheet, -left, -top);
       drawing.lineWidth = 3;
-      drawing.strokeStyle = "#c55b13";
+      drawing.strokeStyle = "#145fa8";
       drawing.strokeRect(x - left - 6, y - top - 6, right - x + 12, bottom - y + 12);
-      dialog.querySelector("strong").textContent = id + " · " + field.label;
+      dialog.querySelector("strong").textContent = field.label;
       if (!dialog.open) dialog.showModal();
     }
     dialog.querySelector("button").onclick = () => dialog.close();

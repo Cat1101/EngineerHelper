@@ -1080,9 +1080,32 @@ function renderReportControls() {
   report.append(checkedLabel, noteLabel, reportActions);
   const { draft, stale } = activeProcess(current);
   if (draft?.standard?.modes && !stale && !draft.decisions_pending) {
-    report.prepend(engineerView(draft, selectRegion));
+    report.prepend(engineerView(draft, key => showReportDetail(draft.evidence[key])));
   }
   ui.details.append(report);
+}
+
+async function showReportDetail(field) {
+  const image = ui.image;
+  await image.decode();
+  const dialog = node("dialog", "drawing-detail");
+  const header = node("header");
+  header.append(node("strong", "", field.label), action("Вернуться к отчёту", () => dialog.close()));
+  const canvas = node("canvas");
+  const [x, y, right, bottom] = field.box;
+  canvas.width = Math.max(900, (right - x) * 2, (bottom - y) * 4);
+  canvas.height = canvas.width * 0.6;
+  const left = Math.max(0, Math.min(image.naturalWidth - canvas.width, (x + right - canvas.width) / 2));
+  const top = Math.max(0, Math.min(image.naturalHeight - canvas.height, (y + bottom - canvas.height) / 2));
+  const context = canvas.getContext("2d");
+  context.drawImage(image, -left, -top);
+  context.strokeStyle = "#145fa8";
+  context.lineWidth = 3;
+  context.strokeRect(x - left - 6, y - top - 6, right - x + 12, bottom - y + 12);
+  dialog.append(header, canvas);
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 function saveReportNote() {
@@ -1178,6 +1201,7 @@ function buildPrintReport() {
       printSection(page, op.number + " · " + calculationLabel(result), [...lines, ...result.missing].filter(Boolean));
     }
   }
+  if (draft) labelReferences(page, draft);
   printSection(page, "Комментарий инженера", review.note ? [review.note] : []);
   page.hidden = false;
 }
@@ -1586,12 +1610,26 @@ function renderWorkspace() {
   byId("dimension-index")?.remove();
   if (draft) renderDimensionIndex(draft);
   if (!draft || activeTab !== "process") return;
+  labelReferences(ui.details, draft);
   const dock = routeTable(run, chooseOperation);
   ui.workspace.append(dock);
   if (folded) dock.querySelector("button").click();
   if (filter) dock.querySelector("input").click();
   dock.querySelector(".operation-scroll").scrollTop = offset;
   showRelations(selected);
+}
+
+function labelReferences(panel, draft) {
+  const names = new Map(draft.surfaces?.map(item => [item.id, item.name]));
+  const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const text = walker.currentNode;
+    if (text.parentElement.closest("style,script,textarea,option")) continue;
+    if (!/\b(?:(?:pdf|text|sheet)\d+|S\d{2,}|\d{3}\/[A-Z]\d+)\b/.test(text.data)) continue;
+    text.data = text.data.replace(/\b(?:pdf|text|sheet)\d+\b/g, id => draft.evidence[id]?.label || "выноска")
+      .replace(/\bS\d{2,}\b/g, id => names.get(id) || "поверхность")
+      .replace(/\b\d{3}\/[A-Z]\d+\b/g, "ресурс участка");
+  }
 }
 
 function renderDimensionIndex(draft) {
@@ -1704,6 +1742,7 @@ function chooseOperation(op) {
     issue: openIssue,
   }));
   properties.hidden = false;
+  labelReferences(properties, draft);
   ui.details.hidden = true;
   ui.details.parentElement.scrollTop = 0;
   locate(ref);
