@@ -130,6 +130,7 @@ def read_machines(path):
         raise TypeError("Каталог станков должен быть списком.")
     machines = []
     seen = set()
+    inventory_numbers = set()
     for row in data:
         if not isinstance(row, dict):
             raise TypeError("Каждая запись станка должна быть объектом.")
@@ -157,13 +158,34 @@ def read_machines(path):
                 "У станка нужны модель, участок, документ, страница, основание и операции."
             )
         key = (shop.strip().casefold(), name.strip().casefold())
+        inventory_number = row.get("inventory_number", "")
+        if not isinstance(inventory_number, str):
+            raise ValueError("Инвентарный номер должен быть строкой.")
+        inventory_number = inventory_number.strip()
+        if inventory_number:
+            if inventory_number.casefold() in inventory_numbers:
+                raise ValueError("Повтор инвентарного номера станка.")
+            inventory_numbers.add(inventory_number.casefold())
+        key += (inventory_number.casefold(),)
         if key in seen:
             raise ValueError(f"Повтор модели {name} на участке {shop}.")
         seen.add(key)
         machines.append(
             {
                 "id": resource_id(
-                    "machine", name, shop, document, page, operations, evidence
+                    "machine",
+                    name,
+                    shop,
+                    document,
+                    page,
+                    operations,
+                    evidence,
+                    *([inventory_number] if inventory_number else []),
+                ),
+                **(
+                    {"inventory_number": inventory_number}
+                    if inventory_number
+                    else {}
                 ),
                 "model": name.strip(),
                 "shop": shop.strip(),

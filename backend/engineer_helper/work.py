@@ -174,6 +174,9 @@ class WorkStore:
         self.root.mkdir(parents=True, exist_ok=True)
         self.database = root / "works.sqlite3"
         with self.connect() as db:
+            from .cowork_store import initialize
+
+            initialize(db)
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS people (
@@ -412,10 +415,13 @@ class WorkStore:
             db.execute("BEGIN")
             work = self.record(db, account, work_id)
             viewed = work["version"] if version is None else version
+            from .cowork_store import operations
+
             snapshot = self.version(db, work_id, viewed)
             return {
                 **self.change_view(db, account, work),
                 "viewed_version": viewed,
+                "cowork_operations": operations(db, work_id, viewed),
                 "snapshot": {
                     **snapshot,
                     "source": json.loads(work["source"]),
@@ -489,6 +495,15 @@ class WorkStore:
                 db.execute(
                     "INSERT INTO versions VALUES (?, ?, ?)",
                     (work_id, version, data),
+                )
+                from .cowork_store import carry_operations
+
+                carry_operations(
+                    db,
+                    work_id,
+                    version,
+                    json.loads(previous["snapshot"]),
+                    json.loads(data),
                 )
             elif action == "assign":
                 assignee = payload.get("assignee")
