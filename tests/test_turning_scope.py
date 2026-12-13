@@ -31,10 +31,19 @@ class ScopeTests(unittest.TestCase):
             ]
         }
         self.answer = {
+            "independent": True,
             "reason": "Смена баз между установами",
             "setups": [
-                {"name": "База справа", "surface_ids": ["S01"]},
-                {"name": "База слева", "surface_ids": ["S02"]},
+                {
+                    "name": "База справа",
+                    "surface_ids": ["S01"],
+                    "clamped_ids": ["S02"],
+                },
+                {
+                    "name": "База слева",
+                    "surface_ids": ["S02"],
+                    "clamped_ids": ["S01"],
+                },
             ],
             "work": {
                 "2": {
@@ -113,6 +122,18 @@ class ScopeTests(unittest.TestCase):
                 self.assertEqual(len(self.surfaces), 2)
         self.assertEqual(self.run_review(self.answer, maximum=3), self.plan)
         self.assertEqual(len(self.surfaces), 2)
+
+    def test_jaws_must_leave_the_cutting_surface_free(self):
+        for grip in (["S01"], ["S01", "S02"], ["unknown"], []):
+            proposal = deepcopy(self.answer)
+            proposal["setups"][0]["clamped_ids"] = grip
+            self.assertEqual(self.run_review(proposal), self.plan)
+        proposal = deepcopy(self.answer)
+        proposal["setups"][0]["name"] = "Закрепление за фланец ⌀70"
+        self.assertEqual(self.run_review(proposal), self.plan)
+        proposal["setups"][0]["name"] = "Закрепление за фланец ⌀50"
+        proposal["reason"] = "Фланец не обрабатывается"
+        self.assertEqual(self.run_review(proposal), self.plan)
 
     def test_common_pass_is_not_split_and_stages_are_isolated(self):
         self.plan["operations"][0]["common_pass"] = True

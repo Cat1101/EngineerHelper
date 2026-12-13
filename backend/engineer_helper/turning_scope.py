@@ -6,7 +6,7 @@ from copy import deepcopy
 from .diameter_review import EXTRA_CUTS
 from .plant_resources import MODEL_ERRORS, check_text
 from .surfaces import known_ids
-from .time_coverage import final_interval
+from .time_coverage import TARGET, decimal, final_interval
 
 
 def scope_request(raw, surfaces, evidence):
@@ -20,7 +20,10 @@ def scope_request(raw, surfaces, evidence):
         refs = surfaces[key]["dimension_refs"]
         if not refs or not final_interval(evidence[refs[0]]["label"]):
             return None
-        cylinders[key] = evidence[refs[0]]["label"]
+        cylinders[key] = {
+            "label": evidence[refs[0]]["label"],
+            "name": surfaces[key].get("name"),
+        }
     action = check_text(raw.get("action"), 800)
     clauses = re.split(r"(?<=[.!?])\s+(?=[А-ЯЁA-Z])", action)
     extras = {}
@@ -60,6 +63,29 @@ def scope_request(raw, surfaces, evidence):
     }
 
 
+def clamping(group, cylinders, ids, name):
+    clamped = known_ids(group.get("clamped_ids"), cylinders, limit=100)
+    if not clamped or clamped != group["clamped_ids"]:
+        return None
+    if set(clamped).intersection(ids):
+        return None
+    # A fixture description must not assign a different diameter to the jaws.
+    grip = re.search(
+        r"(?:зажим|закреп\w*|патрон\w*)[^.;]{0,40}?[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)",
+        name,
+        re.IGNORECASE,
+    )
+    if grip:
+        names = {
+            decimal(match[1])
+            for key in clamped
+            if (match := TARGET.search(cylinders[key]["label"]))
+        }
+        if decimal(grip[1]) not in names:
+            return None
+    return clamped
+
+
 def setup_groups(proposal, cylinders, variant):
     groups = proposal.get("setups")
     if not isinstance(groups, list) or not groups:
@@ -75,8 +101,13 @@ def setup_groups(proposal, cylinders, variant):
             return []
         if not ids or ids != group["surface_ids"] or seen.intersection(ids):
             return []
+        clamped = clamping(group, cylinders, ids, name)
+        if not clamped:
+            return []
         seen.update(ids)
-        checked.append({"name": name, "surface_ids": ids})
+        checked.append(
+            {"name": name, "surface_ids": ids, "clamped_ids": clamped}
+        )
     return checked if seen == set(cylinders) else []
 
 
@@ -95,6 +126,10 @@ def separate_work(raw, request, proposal, variant):
     groups = setup_groups(proposal, request["cylinders"], variant)
     if (
         not reason
+        or proposal.get("independent") is not True
+        or re.search(
+            r"\bнеразделим|\bне обрабатывается\b", reason, re.IGNORECASE
+        )
         or not groups
         or not isinstance(work, dict)
         or set(work) != set(request["work"])
@@ -148,7 +183,11 @@ def separate_work(raw, request, proposal, variant):
             for key in raw["drawing_refs"]
             if isinstance(key, str) and key not in moved
         ],
-        "scope_review": {"original": raw["action"], "reason": reason},
+        "scope_review": {
+            "original": raw["action"],
+            "reason": reason,
+            "setups": groups,
+        },
     }
     return [*before, longitudinal, *after]
 
