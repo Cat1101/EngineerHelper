@@ -1,4 +1,5 @@
 import unittest
+from copy import deepcopy
 
 from engineer_helper.machining_time import calculate_operation
 from engineer_helper.route_totals import summarize, update_time
@@ -55,6 +56,43 @@ def sample_route():
 
 
 class CoverageTests(unittest.TestCase):
+    def test_components_remain_separate_from_piece_totals(self):
+        draft = sample_route()
+        draft["parameter_version"] = 2
+        operation = draft["operations"][0]
+        fields = operation["calculation"]["fields"]
+        fields.update(scenario=True, rest=None)
+        operation["calculation"] = calculate_operation(fields)
+        modes = summarize(draft)["modes"]
+        self.assertIsNone(modes["assistant"]["totals"]["piece"])
+        key = "operation.auxiliary"
+        self.assertEqual(modes["assistant"]["components"][key]["total"], 1)
+        self.assertIsNone(modes["sources"]["components"][key]["total"])
+
+    def test_downstream_gap_blocks_finishing_but_not_valid_roughing(self):
+        draft = sample_route()
+        draft["stock"] = {"form": "round", "diameter": 54}
+        draft["evidence"] = {"a": {"label": "Ø48"}, "b": {"label": "Ø48"}}
+        rough = draft["operations"][0]
+        finish = deepcopy(rough)
+        finish["number"] = "015"
+        draft["operations"].append(finish)
+        for index, ref in enumerate(("a", "b")):
+            draft["surfaces"][index]["dimension_refs"] = [ref]
+            for op, phase in [(rough, "rough"), (finish, "finish")]:
+                fields = op["calculation"]["fields"]
+                step = fields["setups"][0]["transitions"][index]
+                step.update(drawing_ref=ref, turning_phase=phase)
+                if phase == "finish":
+                    step.update(before=49, after=48)
+                op["calculation"] = calculate_operation(fields)
+        result = summarize(draft)
+        self.assertEqual(result["excluded"], ["015"])
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["coverage"]["allowances"]["complete"], 0)
+        draft["stock"]["diameter"] = 55
+        self.assertEqual(summarize(draft)["excluded"], ["010", "015"])
+
     def test_unexplained_stock_loss_cannot_be_a_piece_time(self):
         draft = sample_route()
         draft["stock"] = {"form": "round", "diameter": 109}

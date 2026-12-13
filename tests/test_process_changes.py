@@ -82,6 +82,7 @@ class ProcessChangesTest(unittest.TestCase):
                     ]
                 },
                 {"findings": []},
+                {},
                 {"estimates": {}},
                 {"estimates": {}},
             ]
@@ -102,6 +103,10 @@ class ProcessChangesTest(unittest.TestCase):
                 payload = json.loads(
                     body[0]["text"] if isinstance(body, list) else body
                 )
+                if payload["stage"] == "direct_work":
+                    self.assertNotIn("M8", str(payload))
+                    self.assertNotIn("M9", str(payload))
+                    continue
                 if payload["stage"] == "estimate":
                     self.assertIn(
                         "M12", str(payload["operations"][0]["steps"])

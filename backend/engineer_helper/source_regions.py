@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 
 from .knowledge_import import cell_content
 from .knowledge_store import KnowledgeStore
-from .nii_tables import display_nii
+from .nii_tables import columns, display_nii, original_lines
 
 
 def picture(image):
@@ -144,6 +144,19 @@ def open_source_region(store, key, *, offered=None, preview=False):
     }
     if meta["format"] == "nii_html":
         result.update(display_nii(item))
+    elif meta["format"] == "nii_sections":
+        lines = original_lines(item["original"])
+        start, end = item["region"]
+        result["text"] = "\n".join(lines[start - 1 : end])
+        if item.get("type") == "cell":
+            result["header_text"] = "\n".join(lines[4450:4472])
+            result["rows"] = [
+                {
+                    "sheet": item["table"],
+                    "row": start,
+                    "values": columns(lines[start - 1]),
+                }
+            ]
     elif meta["format"] == "xlsx":
         result["rows"] = sheet_rows(item["original"], item, related)
     elif meta["format"] in {"pdf", "doc"}:

@@ -56,6 +56,12 @@ def trace_dimensions(graph, calculation, evidence):
             for zone in step.get("zones") or [step]
             if zone.get("drawing_ref") in evidence
         ]
+        if step.get("action_refs"):
+            refs = [key for key in step["action_refs"] if key in evidence]
+            graph[prefix + "minutes"]["drawing_refs"] = refs
+            graph[prefix + "count"]["reason"] = (
+                f"Зон {step['zones_count']} × повторений {step['repeats']}"
+            )
         for key in ("before", "after", "count", "diameter"):
             item = graph.get(prefix + key)
             if item and refs:

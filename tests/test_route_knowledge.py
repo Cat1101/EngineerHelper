@@ -5,9 +5,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from engineer_helper.handbook_reader import handbook_results
 from engineer_helper.knowledge_import import import_document
 from engineer_helper.knowledge_store import KnowledgeStore
 from engineer_helper.machining_time import calculate_operation
+from engineer_helper.missing_parameters import fill_task
+from engineer_helper.route_estimates import action_inputs
 from engineer_helper.route_knowledge import RouteSearch, SearchLimits
 from engineer_helper.route_totals import summarize
 from engineer_helper.time_decisions import decide_time, revise_inputs
@@ -144,6 +147,129 @@ class RouteSearchTests(unittest.TestCase):
                 }
             ]
         }, USAGE
+
+    def handbook(self, external=True):
+        stream = BytesIO()
+        Image.new("RGB", (240, 100), "white").save(stream, format="PNG")
+        meta = {
+            "document_id": "book",
+            "kind": "handbook",
+            "format": "djvu",
+            "access": "general",
+            "external": external,
+            "rights": "Тест",
+            "edition": "1",
+            "title": "Справочник",
+        }
+        source = {
+            "key": "page",
+            "page": 7,
+            "text": "Расчёт подачи и скорости при обработке отверстий",
+            "region": [0, 0, 240, 100],
+            "page_png": base64.b64encode(stream.getvalue()).decode(),
+        }
+        revision = import_document(
+            self.store, meta, b"book", options={"ocr": [source]}
+        )
+        self.store.activate(revision, "Автор")
+        return self.store.preview(revision)[0]["id"]
+
+    def test_free_query_topics_and_scoped_parameters(self):
+        key = self.handbook()
+        search = RouteSearch(self.store)
+        for request in [
+            {"query": "обработка отверстий"},
+            {"query": "подача", "topics": ["speed", "feed"]},
+            {"query": "скорости", "parameter": "step.2.1.speed"},
+        ]:
+            result = handbook_results(search.store, "drilling", request)
+            self.assertEqual(result["matches"][0]["id"], key)
+        self.handbook(external=False)
+        found = handbook_results(search.store, "drilling", {"query": "подача"})
+        self.assertFalse(found["matches"])
+
+    def test_scan_reading_flows_to_estimation_without_assigning_numbers(self):
+        key = self.handbook()
+        self.operation["action"] = "Контроль"
+        self.operation["direct_proposal"] = {"complete": True}
+        self.operation["calculation"]["fields"]["conditions"] = "Измерение"
+
+        def consult(task, images, limit):
+            if task["rounds_left"]:
+                return {
+                    "calls": [{"tool": "read_handbook", "query": "подача"}]
+                }, USAGE
+            self.assertTrue(task["reading_pages"])
+            self.assertEqual(len(images), 1)
+            self.assertEqual(task["results"][0]["result"]["id"], key)
+            valid = {
+                "id": key,
+                "method": "Проверка подачи",
+                "verify": "По паспорту",
+                "applicable": True,
+            }
+            return {
+                "calls": [{"tool": "open_source_region", "id": key}],
+                "readings": [valid, dict(valid, id="unknown")],
+                "visual_checks": [
+                    {
+                        "id": key,
+                        "reading": "Расчёт подачи",
+                        "headers_match": True,
+                    }
+                ],
+            }, USAGE
+
+        search = RouteSearch(
+            self.store, limits=SearchLimits(rounds=2, prefetch=False)
+        )
+        search.run(consult, self.operation, {})
+        log = self.operation["retrieval"]
+        self.assertEqual(list(log["readings"]), [key])
+        self.assertEqual(log["visuals"], 1)
+        self.assertEqual(log["deferred_views"][0]["id"], key)
+        self.assertIn("Строка найдена", log["visual_checks"][0]["message"])
+        self.assertNotIn("auxiliary", self.operation["calculation"]["fields"])
+        self.assertEqual(
+            fill_task(self.operation, {}, {})["readings"][0]["page"], 7
+        )
+        self.assertEqual(
+            action_inputs(self.operation)["readings"][0]["id"], key
+        )
+
+    def test_penultimate_search_can_send_scan_without_extra_round(self):
+        key = self.handbook()
+
+        def consult(task, images, limit):
+            if task["rounds_left"]:
+                return {
+                    "calls": [
+                        {
+                            "tool": "search_handbook",
+                            "topics": ["feed"],
+                            "query": "подача",
+                        }
+                    ]
+                }, USAGE
+            self.assertEqual(len(images), 1)
+            self.assertEqual(task["results"][-1]["result"]["id"], key)
+            return {
+                "readings": [
+                    {
+                        "id": key,
+                        "method": "Подача",
+                        "applicable": False,
+                        "verify": "Не тот метод",
+                    }
+                ]
+            }, USAGE
+
+        search = RouteSearch(self.store, limits=SearchLimits(rounds=2))
+        search.run(consult, self.operation, {})
+        log = self.operation["retrieval"]
+        self.assertIn(key, log["not_applicable"])
+        self.assertNotIn("readings", log)
+        self.assertEqual(search.requests, 2)
 
     def test_ocr_disagreement_never_supplies_a_norm(self):
         image = Image.new("RGB", (240, 100), "white")

@@ -9,7 +9,10 @@ from .machining_time import calculate_operation
 from .parameters import compare_scenarios
 from .plant_resources import MODEL_ERRORS, check_text
 from .route_plan import positive
+from .time_coverage import CUTTING
 from .turning_norms import CITATION, setup_minutes, transition_minutes
+
+MAX_REASON = 600
 
 LABELS = {
     "mount": "Установить и закрепить",
@@ -23,7 +26,133 @@ LABELS = {
 }
 
 
+def element_basis(operation):
+    fields = operation.get("calculation", {}).get("fields", {})
+    if (
+        not fields.get("scenario")
+        or fields.get("time_basis")
+        or not operation.get("action")
+    ):
+        return
+    proposal = operation.get("proposal", {})
+    conditions = {
+        name: proposal.get(name) for name in ("tool_count", "fixture")
+    }
+    if operation["kind"] in CUTTING and not fields.get("machine_id"):
+        return
+    if operation["kind"] not in CUTTING and not operation.get(
+        "direct_proposal"
+    ):
+        return
+    references = [
+        f"{item['parameter']} · {item['reason']}"
+        for item in fields.get("source_inputs", {}).values()
+    ]
+    for norm in fields.get("norms", []):
+        references.append(
+            f"Таблица {norm['table']} · {norm['value']} {norm['unit']}"
+        )
+    fields["time_basis"] = {
+        "method": "Поэлементная оценка недостающих действий",
+        "document": "Допущения Qwen, требуется проверка технолога",
+        "url": "",
+        "references": references,
+        "conditions": conditions,
+        "elements": operation["kind"],
+    }
+
+
+def element_request(fields, steps):
+    basis = fields["time_basis"]
+    method = basis["elements"]
+    setups = fields["setups"]
+    required = {}
+
+    def request(name, count, scope, label=None):
+        required[name] = {
+            "name": label or LABELS[name],
+            "count": count,
+            "scope": scope,
+        }
+
+    if fields.get("auxiliary") is None:
+        if method not in CUTTING:
+            request(
+                "mount",
+                len(setups),
+                "piece",
+                "Принять и расположить деталь на рабочем месте",
+            )
+            request(
+                "remove",
+                len(setups),
+                "piece",
+                "Передать деталь после выполнения работы",
+            )
+        else:
+            tools = positive(basis["conditions"]["tool_count"])
+            if (
+                tools
+                and tools.is_integer()
+                and all(positive(step.get("passes")) for step in steps)
+            ):
+                request("mount", len(setups), "piece")
+                request("remove", len(setups), "piece")
+                if tools > 1:
+                    request("change", int(tools) - 1, "piece")
+                count = sum(
+                    int(positive(step.get("count")) or 1) for step in steps
+                )
+                request(
+                    "measure",
+                    count,
+                    "piece",
+                    "Проверить размер после обработки зоны",
+                )
+                moves = sum(
+                    int(positive(step["passes"]))
+                    * int(positive(step.get("count")) or 1)
+                    for step in steps
+                )
+                request("position", moves, "piece")
+    if all(
+        setup.get(name) is None
+        for setup in setups
+        for name in ("setup_total", "finish")
+    ):
+        if all(setup.get("prepare") is None for setup in setups):
+            request(
+                "prepare",
+                1,
+                "batch",
+                "Получить задание и подготовить рабочее место",
+            )
+            request(
+                "adjust",
+                1,
+                "batch",
+                "Настроить оборудование или оснастку для партии",
+            )
+        elif len(setups) != 1:
+            return required
+        request(
+            "finish", 1, "batch", "Завершить работу с партией и сдать оснастку"
+        )
+    return required
+
+
 def action_request(fields):
+    required = requested_actions(fields)
+    blocked = fields.get("blocked_by_source", [])
+    targets = {"piece": "auxiliary", "batch": "setup_total"}
+    return {
+        key: spec
+        for key, spec in required.items()
+        if targets[spec["scope"]] not in blocked
+    }
+
+
+def requested_actions(fields):
     basis = fields.get("time_basis")
     if not basis or not fields["setups"]:
         return {}
@@ -31,10 +160,16 @@ def action_request(fields):
     if len(setups) > 1 and basis.get("handling"):
         return {}
     steps = [step for setup in setups for step in setup["transitions"]]
-    if not all(step.get("cut") and not step.get("parallel") for step in steps):
+    if basis.get("elements") and not any(
+        step.get("parallel") for step in steps
+    ):
+        return element_request(fields, steps)
+    if any(step.get("parallel") for step in steps):
         return {}
     actions = {}
-    if fields.get("auxiliary") is None:
+    if fields.get("auxiliary") is None and all(
+        step.get("cut") and positive(step.get("passes")) for step in steps
+    ):
         if not basis.get("handling"):
             actions.update(mount=len(setups), remove=len(setups))
         unknown = [step for step in steps if not transition_minutes(step)]
@@ -137,7 +272,7 @@ def read_action(key, expected, raw):
     if not isinstance(raw, dict):
         return None
     seconds = positive(raw.get("seconds"))
-    reason = check_text(raw.get("reason"), 350)
+    reason = check_text(raw.get("reason"), MAX_REASON)
     verify = check_text(raw.get("verify"), 250)
     alternative = check_text(raw.get("alternative"), 250)
     if not seconds or not reason or not verify or not alternative:
@@ -145,6 +280,10 @@ def read_action(key, expected, raw):
     if (
         raw.get("scope") != expected["scope"]
         or raw.get("count") != expected["count"]
+        or isinstance(raw.get("count"), bool)
+        or raw.get("unit", "с") != "с"
+        or raw.get("overlaps") is True
+        or raw.get("includes_additions") is True
     ):
         return None
     return {
@@ -180,14 +319,21 @@ def screen_actions(request, proposal):
         if not isinstance(raw, dict):
             issues.append(f"{name} · нет предложения")
             continue
-        reason = check_text(raw.get("reason"), 350)
+        reason = check_text(raw.get("reason"), MAX_REASON)
         errors = []
         if not read_action(key, spec, raw):
             if not check_text(raw.get("alternative"), 250):
                 errors.append("нет альтернативы")
             if not check_text(raw.get("verify"), 250):
                 errors.append("нет способа проверки")
-            if not reason:
+            if (
+                isinstance(raw.get("reason"), str)
+                and len(raw["reason"].strip()) > MAX_REASON
+            ):
+                errors.append(
+                    f"сократите обоснование до {MAX_REASON} символов"
+                )
+            elif not reason:
                 errors.append("нет обоснования")
             if not errors:
                 errors.append(
@@ -260,6 +406,7 @@ def repair_request(request, checked, issues):
             "equipment",
             "fixture",
             "contacts",
+            "grip_diameter_mm",
             "setups",
             "covered",
             "batch_setups",
@@ -394,18 +541,22 @@ def actions_for(fields, proposal):
             continue
         if scope == "batch":
             for setup in fields["setups"]:
-                setup["prepare"] = selected["prepare"] + selected["adjust"]
+                if setup.get("prepare") is None:
+                    setup["prepare"] = selected["prepare"] + selected["adjust"]
                 setup["finish"] = selected["finish"]
                 setup["setup_reference"] = (
-                    "Оценка действий на одну наладку партии, проверить хронометражем"
-                )
+                    setup.get("setup_reference", "")
+                    + " "
+                    + "Оценка действий на одну наладку партии, проверить хронометражем"
+                ).strip()[:600]
         else:
             basis = fields["time_basis"]
             base = [basis["handling"]["net"]] if basis.get("handling") else []
-            for setup in fields["setups"]:
-                for step in setup["transitions"]:
-                    if transition := transition_minutes(step):
-                        base.append(transition[0])
+            if not basis.get("elements"):
+                for setup in fields["setups"]:
+                    for step in setup["transitions"]:
+                        if transition := transition_minutes(step):
+                            base.append(transition[0])
             fields["auxiliary"] = fsum([*base, *selected.values()])
             fields["piece_reference"] += (
                 " · Оценка недостающих действий, проверить хронометражем"

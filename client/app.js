@@ -6,6 +6,7 @@ import { processPanel } from "./process-draft.js";
 import { engineerRoute } from "./process-editor.js";
 import { calculationLabel, metricText, timeInputs } from "./process-time.js";
 import { evidenceLines, parameterLines, standardPanel } from "./route-standard.js";
+import { engineerView } from "./engineer-view.js";
 
 const byId = (id) => document.getElementById(id);
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -998,6 +999,10 @@ function renderReportControls() {
   });
   note.addEventListener("blur", saveReportNote);
   report.append(checkedLabel, noteLabel, reportActions);
+  const { draft, stale } = activeProcess(current);
+  if (draft?.standard?.modes && !stale && !draft.decisions_pending) {
+    report.prepend(engineerView(draft, selectRegion));
+  }
   ui.details.append(report);
 }
 
@@ -1045,14 +1050,22 @@ function buildPrintReport() {
     const title = draft.variant?.name || "Текущее исполнение";
     const state = stale || draft.decisions_pending ? "Требуется пересборка"
       : draft.approval ? "Согласовано" : "Черновик";
-    if (draft.blank) printSection(page, "Заготовка маршрута", [draft.blank]);
-    if (draft.standard && !stale && !draft.decisions_pending) page.append(standardPanel(draft, true));
+    const showTime = !stale && !draft.decisions_pending;
+    const engineering = showTime && draft.standard?.modes;
+    if (engineering) {
+      const report = engineerView(draft);
+      for (const section of report.querySelectorAll("details")) section.open = true;
+      page.append(report);
+    } else {
+      if (draft.blank) printSection(page, "Заготовка маршрута", [draft.blank]);
+      if (draft.standard && showTime) page.append(standardPanel(draft, true));
+    }
     printSection(page, "История согласования", draft.history?.map(event => [
       new Date(event.at).toLocaleString("ru-RU"), event.action, event.author, event.note,
     ].join(" · ")));
     const labels = keys => keys.map(key => draft.evidence[key]?.label).filter(Boolean).join(", ");
     printSection(page, title + " · " + state, draft.surfaces.map(surface => [
-      surface.id, surface.name, labels(surface.dimension_refs), labels(surface.tolerance_refs),
+      surface.name, labels(surface.dimension_refs), labels(surface.tolerance_refs),
       labels(surface.roughness_refs), labels(surface.requirement_refs),
       surface.operation_numbers.join(", "), marks?.[surface.id] ? "Сверено" : "На сверку",
     ].filter(Boolean).join(" · ")));
@@ -1061,13 +1074,13 @@ function buildPrintReport() {
       item.title, item.impact, labels(item.drawing_refs), item.operation_numbers.join(", "),
     ].join(" · ")));
     printSection(page, "Решения технолога", draft.decisions?.map(item => item.issue + " — " + item.note));
-    printSection(page, "Маршрут и ограничения", draft.operations.map(op => [
+    if (!engineering) printSection(page, "Маршрут и ограничения", draft.operations.map(op => [
       op.number, op.title, op.setups?.map(item => item.name + " · " + item.transitions.join(" → ")).join(" / ") || op.action,
       op.machine_note, op.tool_note, ...op.sources.filter(item => op.machines.includes(item.id) || op.tools.includes(item.id)).map(item => item.name || item.text),
       op.hold, op.feasibility?.shop, op.feasibility?.tooling,
       op.feasibility?.limits, ...op.feasibility?.actions || [],
     ].filter(Boolean).join(" · ")));
-    for (const op of draft.operations) {
+    for (const op of engineering ? [] : draft.operations) {
       const result = op.calculation;
       if (!result || stale || draft.decisions_pending) continue;
       const lines = [

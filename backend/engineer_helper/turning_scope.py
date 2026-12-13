@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from .diameter_review import EXTRA_CUTS
 from .plant_resources import MODEL_ERRORS, check_text
+from .stock_revision import revise_stock, stock_request
 from .surfaces import known_ids
 from .time_coverage import TARGET, decimal, final_interval
 
@@ -62,7 +63,11 @@ def scope_request(raw, surfaces, evidence):
             "name": surfaces[key].get("name"),
         }
     action = check_text(raw.get("action"), 800)
-    clauses = re.split(r"(?<=[.!?])\s+(?=[А-ЯЁA-Z])", action)
+    clauses = re.split(
+        r"(?<=[.!?])\s+(?=[А-ЯЁA-Z])|(?<=[,;])\s+"
+        r"(?=(?i:торцева|подрез|фаск|канавк|радиус|галтел|скруглен))",
+        action,
+    )
     extras = {}
     main = []
     for i, clause in enumerate(clauses, 1):
@@ -487,7 +492,16 @@ def review_warnings(answer):
 
 
 def review_turning_plan(
-    ask, plan, surfaces, evidence, variant, maximum, *, audit=None
+    ask,
+    plan,
+    surfaces,
+    evidence,
+    variant,
+    maximum,
+    *,
+    audit=None,
+    sources=None,
+    revision=None,
 ):
     operations = plan["operations"]
     by_id = {row["id"]: row for row in surfaces}
@@ -496,16 +510,23 @@ def review_turning_plan(
         request = scope_request(raw, by_id, evidence)
         if request:
             requests[str(i)] = request
-    if not requests or len(operations) >= maximum:
+    stock = stock_request(plan, by_id, evidence, sources) if sources else None
+    if len(operations) >= maximum:
+        requests.clear()
+    if not requests and not stock:
         return plan
+    task = {"stage": "turning_scope", "operations": requests}
+    if stock:
+        task["stock"] = stock
     try:
-        answer = ask({"stage": "turning_scope", "operations": requests})
+        answer = ask(task)
     except MODEL_ERRORS:
         answer = {}
     proposals = answer.get("operations") if isinstance(answer, dict) else None
     if not isinstance(proposals, dict):
         proposals = {}
-    proposals = review_grips(ask, requests, proposals)
+    if revision is None:
+        proposals = review_grips(ask, requests, proposals)
     expanded = []
     available = maximum - len(operations)
     for i, original in enumerate(operations, 1):
@@ -547,4 +568,14 @@ def review_turning_plan(
     result.pop("scope_warnings", None)
     if warnings := review_warnings(answer):
         result["scope_warnings"] = warnings
+    if revision is not None:
+        revision["before"] = deepcopy(operations)
+        if stock:
+            proposal = (
+                answer.get("stock") if isinstance(answer, dict) else None
+            )
+            revision["stock"] = revise_stock(
+                result, stock, proposal, evidence, sources, variant
+            )
+        revision["after"] = deepcopy(expanded)
     return result
