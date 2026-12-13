@@ -117,6 +117,42 @@ class ArchiveTests(unittest.TestCase):
             self.run_action("review")["decisions"][0]["latest"]["active"], 0
         )
 
+    def test_validation_retains_unpaired_jobs_and_weights_each_operation_once(
+        self,
+    ):
+        self.run_action("archive", job="A", split="holdout")
+        self.run_action("archive", job="B", split="holdout")
+        self.run_action("archive", job="C", split="holdout")
+        missing = sample()
+        missing["operations"][0].pop("calculation")
+        missing["operations"][0].pop("time_decision")
+        missing["standard"] = summarize(missing)
+        self.run_action("archive", job="D", split="holdout", draft=missing)
+        before = self.run_action("review")["validation"][0]
+        self.assertEqual(before["total"], 4)
+        self.assertEqual(before["operations"], 0)
+        self.assertIsNone(before["mae_minutes"])
+        self.assertIsNone(before["bias_minutes"])
+        for job, day, minutes in (
+            ("A", 1, 3),
+            ("A", 2, 5),
+            ("B", 1, 2),
+            ("D", 1, 6),
+        ):
+            self.run_action(
+                "observe", job=job, observed=f"2026-03-0{day}", minutes=minutes
+            )
+        row = self.run_action("review")["validation"][0]
+        self.assertEqual(row["jobs"], 4)
+        self.assertEqual(row["paired_jobs"], 2)
+        self.assertEqual(row["samples"], 4)
+        self.assertEqual(row["missing_observation"], 1)
+        self.assertEqual(row["missing_time"], 1)
+        self.assertAlmostEqual(row["mae_minutes"], 1)
+        self.assertAlmostEqual(row["bias_minutes"], 0.2)
+        self.assertEqual(row["cases"][0]["actual"], 4)
+        self.assertFalse(self.run_action("analogues")["matches"])
+
     def test_no_double_measurement_or_order_leakage(self):
         self.run_action("archive")
         with self.assertRaises(ValueError):

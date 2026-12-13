@@ -296,26 +296,53 @@ def analogues(db, request):
 
 def validation(db):
     rows = db.execute(
-        """SELECT job, process, number, data, avg(minutes) AS actual
+        """SELECT job, process, number, data, count(minutes) AS samples,
+                  avg(minutes) AS actual
            FROM examples JOIN approved_routes USING(job)
-           JOIN observations USING(job,number)
-           WHERE split='holdout' GROUP BY job,number"""
+           LEFT JOIN observations USING(job,number)
+           WHERE split='holdout' GROUP BY job,number ORDER BY process,job,number"""
     )
     by_process = defaultdict(list)
     for row in rows:
         data = json.loads(row["data"])
-        if data["piece"] is not None:
-            by_process[row["process"]].append(
-                abs(data["piece"] - row["actual"])
-            )
+        piece = data["piece"]
+        actual = row["actual"]
+        error = None
+        if piece is not None and actual is not None:
+            error = piece - actual
+        by_process[row["process"]].append(
+            {
+                "job": row["job"],
+                "number": row["number"],
+                "status": data["status"],
+                "piece": piece,
+                "actual": actual,
+                "samples": row["samples"],
+                "error_minutes": error,
+            }
+        )
     return [
-        {
-            "process": name,
-            "operations": len(errors),
-            "mae_minutes": mean(errors),
-        }
-        for name, errors in sorted(by_process.items())
+        summarize_process(name, cases) for name, cases in by_process.items()
     ]
+
+
+def summarize_process(name, cases):
+    """Average observations within one operation before comparing operations."""
+    paired = [case for case in cases if case["error_minutes"] is not None]
+    errors = [case["error_minutes"] for case in paired]
+    return {
+        "process": name,
+        "jobs": len({case["job"] for case in cases}),
+        "paired_jobs": len({case["job"] for case in paired}),
+        "total": len(cases),
+        "operations": len(paired),
+        "samples": sum(case["samples"] for case in cases),
+        "missing_time": sum(case["piece"] is None for case in cases),
+        "missing_observation": sum(case["actual"] is None for case in cases),
+        "mae_minutes": mean(map(abs, errors)) if errors else None,
+        "bias_minutes": mean(errors) if errors else None,
+        "cases": cases,
+    }
 
 
 def experience(store, request):

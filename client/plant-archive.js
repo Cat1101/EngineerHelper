@@ -34,10 +34,27 @@ function showExamples(output, matches) {
 
 function review(output, result, draft, change) {
   output.append(element("h3", "Отложенные заказы"));
-  if (!result.validation.length) output.append(element("p", "Нет пар расчёта и замера."));
+  if (!result.validation.length) output.append(element("p", "Нет заказов для независимой проверки."));
   for (const row of result.validation) {
-    output.append(element("p", (draft.operation_kinds?.[row.process] || row.process) + " · " +
-      row.operations + " оп. · средняя абсолютная ошибка " + value(row.mae_minutes) + " мин/шт."));
+    const section = element("details");
+    const title = draft.operation_kinds?.[row.process] || row.process;
+    section.append(element("summary", title + " · сопоставлено операций " + row.operations + " из " +
+      row.total + " · заказов " + row.paired_jobs + " из " + row.jobs),
+      element("p", "Замеров " + row.samples + " · без расчёта " + row.missing_time +
+        " оп. · без замера " + row.missing_observation + " оп."));
+    if (row.operations) {
+      section.append(element("p", "Средняя абсолютная ошибка " + value(row.mae_minutes) +
+        " мин/шт. · среднее отклонение расчёта от замера " + value(row.bias_minutes) + " мин/шт."));
+    } else {
+      section.append(element("p", "Нет пар расчёта и замера. Ошибка не определена."));
+    }
+    for (const item of row.cases) {
+      section.append(element("p", "Заказ " + item.job + " · " + item.number +
+        " · Тшт " + value(item.piece) + " мин/шт. · среднее по замерам " +
+        value(item.actual) + " мин/шт. (" + item.samples + ") · отклонение " +
+        value(item.error_minutes) + " мин/шт."));
+    }
+    output.append(section);
   }
   output.append(element("h3", "Повторяющиеся решения"));
   if (!result.decisions.length) output.append(element("p", "Совпадений в разных заказах пока нет."));
