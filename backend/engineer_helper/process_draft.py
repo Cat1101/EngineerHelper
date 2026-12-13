@@ -733,6 +733,12 @@ def normalize_plan(answer, evidence):
 
 def stage_instructions(stage):
     instructions = process_skill()
+    instructions, _, fill = instructions.partition(
+        "## Этап fill_missing_parameters"
+    )
+    if stage == "fill_missing_parameters":
+        header = instructions.partition("## Границы исполнения")[0]
+        return header + "## Этап fill_missing_parameters" + fill
     common, _, estimates = instructions.partition("## Этап estimate")
     common, _, scope = common.partition("## Этап turning_scope")
     scope, _, grip = scope.partition("## Этап grip_review")
@@ -935,6 +941,7 @@ def estimate_operations(
         book,
         legacy,
         retrieve=retrieve if retrieval else None,
+        usage=lambda: getattr(client, "last_usage", None),
     )
     if retrieval:
         for operation in operations:

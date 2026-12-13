@@ -8,6 +8,7 @@ from .batch_setups import apply_batch_setups, batch_option, batch_selection
 from .diameter_review import reconcile_diameters
 from .finishing_allowance import allowance_issue
 from .machining_time import METHODS, calculate_operation, transition
+from .missing_parameters import fill_missing_parameters
 from .plant_resources import MODEL_ERRORS, check_text
 from .route_knowledge import questions
 from .route_plan import positive
@@ -685,6 +686,7 @@ def estimate_route(
     legacy,
     *,
     retrieve=None,
+    usage=None,
 ):
     by_number, requests = route_requests(operations, surfaces, evidence, stock)
     common = {
@@ -709,6 +711,9 @@ def estimate_route(
         for operation in operations:
             retrieve(operation)
     resolve_modes(operations, stock or {})
+    fill_missing_parameters(
+        ask, operations, stock or {}, evidence, usage=usage
+    )
     request_actions(ask, operations, stock or {})
     for operation in operations:
         if operation.get("retrieval") and operation.get("calculation"):
