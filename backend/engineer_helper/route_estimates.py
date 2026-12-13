@@ -4,6 +4,7 @@ import math
 import re
 
 from .axial_lengths import axial_spans, check_length, length_candidates
+from .batch_setups import apply_batch_setups, batch_option, batch_selection
 from .diameter_review import reconcile_diameters
 from .machining_time import METHODS, calculate_operation, transition
 from .plant_resources import MODEL_ERRORS, check_text
@@ -694,7 +695,13 @@ def request_actions(ask, operations, stock):
                 ):
                     del requests[operation["number"]]
                     continue
-                requests[operation["number"]]["contacts"] = contacts
+                request = requests[operation["number"]]
+                request["contacts"] = contacts
+                option = batch_option(fields, contacts)
+                if option:
+                    request["batch_option"] = option
+                    request["batch_size"] = fields.get("batch_size")
+                    request["conditions"] = operation["scope_review"]["reason"]
     if not requests:
         return
     try:
@@ -712,6 +719,18 @@ def request_actions(ask, operations, stock):
             continue
         fields = operation["calculation"]["fields"]
         raw = screened[number]
+        decision = raw.get("setup_plan")
+        option = requests[number].get("batch_option", [])
+        positions = batch_selection(option, decision)
+        if positions:
+            if not apply_batch_setups(fields, positions, decision["reason"]):
+                operation["action_issues"].append(
+                    "Для заявленной сложности и состава наладки нет строки карты 2"
+                )
+                continue
+            raw = {
+                key: value for key, value in raw.items() if key != "setup_plan"
+            }
         if isinstance(raw, dict) and "alternatives" in raw:
             bounds = action_scenarios(fields, raw)
             if bounds:

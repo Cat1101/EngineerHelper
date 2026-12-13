@@ -4,6 +4,7 @@ import re
 from copy import deepcopy
 from math import fsum
 
+from .batch_setups import batch_selection
 from .diameter_review import EXTRA_CUTS
 from .machining_time import calculate_operation
 from .parameters import compare_scenarios
@@ -40,6 +41,8 @@ def action_request(fields):
         unknown = [step for step in steps if not transition_minutes(step)]
         if unknown:
             tools = positive(basis["conditions"].get("tool_count"))
+            if basis.get("batch_setups"):
+                tools = 1.0
             if not tools or not tools.is_integer():
                 return {}
             if tools > 1 and len(unknown) == len(steps):
@@ -143,7 +146,19 @@ def screen_actions(request, proposal):
     """Keep feedback about rejected actions outside the numerical inputs."""
     issues = []
     checked = dict(proposal) if isinstance(proposal, dict) else {}
+    decision = checked.get("setup_plan")
+    separate = batch_selection(request.get("batch_option"), decision)
+    if separate and any(
+        key in checked for key in ("prepare", "adjust", "finish", "change")
+    ):
+        issues.append(
+            "Повторно начислены действия, включённые в отдельные наладки"
+        )
+        checked.pop("setup_plan")
+        separate = None
     for key, spec in request["actions"].items():
+        if separate and key in ("change", "prepare", "adjust", "finish"):
+            continue
         raw = checked.get(key)
         name = spec["name"]
         if not isinstance(raw, dict):
@@ -184,9 +199,12 @@ def screen_actions(request, proposal):
         ):
             checked.pop("setup_plan", None)
             issues.append("Не обоснована схема наладки")
-        elif not decision["shared"]:
+        elif not decision["shared"] and not separate:
             issues.append("Модель не подтвердила общую наладку")
-        elif request.get("contacts"):
+        elif decision["shared"] and decision.get("strategy") == "per_setup":
+            checked.pop("setup_plan")
+            issues.append("Нельзя объединять раздельные наладки")
+        elif not separate and request.get("contacts"):
             reason = decision["reason"]
             if re.search(
                 r"(?:диапазон\w*|рассчитан\w*)[^.]{0,40}\d+\s*(?:мм|[-–—])",
@@ -212,7 +230,10 @@ def repair_request(request, checked, issues):
         return None
     plan = checked.get("setup_plan")
     if isinstance(plan, dict) and plan.get("shared") is False:
-        return None
+        if not batch_selection(request.get("batch_option"), plan):
+            return None
+        for key in ("prepare", "adjust", "finish", "change"):
+            missing.pop(key, None)
     task = {
         key: request[key]
         for key in (
@@ -222,6 +243,8 @@ def repair_request(request, checked, issues):
             "contacts",
             "setups",
             "covered",
+            "batch_option",
+            "batch_size",
         )
         if key in request
     }
@@ -232,7 +255,7 @@ def repair_request(request, checked, issues):
         fixed_actions=[
             spec["name"]
             for key, spec in request["actions"].items()
-            if key not in missing
+            if key not in missing and key in checked
         ],
     )
     return task
@@ -307,7 +330,9 @@ def actions_for(fields, proposal):
     if not isinstance(proposal, dict):
         return
     required = action_request(fields)
-    shared = len(fields["setups"]) > 1
+    shared = len(fields["setups"]) > 1 and not fields.get(
+        "time_basis", {}
+    ).get("batch_setups")
     if shared:
         proposal = dict(proposal)
         decision = proposal.pop("setup_plan", None)

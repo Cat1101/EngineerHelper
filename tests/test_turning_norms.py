@@ -3,8 +3,9 @@ import unittest
 from copy import deepcopy
 
 from engineer_helper.machining_time import calculate_operation
+from engineer_helper.nii_links import components
 from engineer_helper.parameter_details import annotate_parameters
-from engineer_helper.route_estimates import proposed_inputs
+from engineer_helper.route_estimates import proposed_inputs, request_actions
 from engineer_helper.route_totals import check_table_edits
 from engineer_helper.time_parameters import trace_operation
 from engineer_helper.turning_modes import apply_catalog_modes
@@ -72,6 +73,126 @@ class TurningTests(unittest.TestCase):
             None,
             {"round_mass": {"kg": 13}},
         )
+
+    def batch_operation(self):
+        self.proposal["assume_p3"] = True
+        self.proposal["steps"]["1.1"].update(
+            cut="skin", before=109, after=70, passes=1, turning_class=""
+        )
+        self.proposal["steps"]["2.1"] = dict(
+            self.proposal["steps"]["1.1"], after=65
+        )
+        first = self.request["steps"][0]
+        first["turning_phase"] = "rough"
+        self.request["steps"].append(
+            dict(first, id="2.1", surface_id="S02", drawing_ref="y")
+        )
+        groups = [
+            {"fixture": "chuck", "clamped_ids": [hold], "surface_ids": [cut]}
+            for hold, cut in (("S02", "S01"), ("S01", "S02"))
+        ]
+        op = {
+            **self.operation,
+            "number": "005",
+            "scope_review": {
+                "setups": groups,
+                "reason": "Обработать по установам",
+            },
+            "setups": groups,
+            "calculation": calculate_operation(self.inputs()),
+        }
+        apply_catalog_modes(
+            [op], {"material": "Сталь 38Х2МЮА", "round_mass": {"kg": 13}}
+        )
+        return op
+
+    def batch_answer(self, task):
+        request = task["operations"]["005"]
+        rows = [
+            {
+                "insert": data["insert"],
+                "complexity": "simple",
+                "change_fixture": index == 1,
+                "reason": "Универсальное приспособление",
+            }
+            for index, data in enumerate(request["batch_option"])
+        ]
+        decision = {
+            "strategy": "per_setup",
+            "shared": False,
+            "one_tool_per_setup": True,
+            "reason": "Обработка партии в два этапа",
+            "positions": rows,
+        }
+        actions = {
+            key: {
+                **spec,
+                "seconds": 12,
+                "reason": "Замер одного действия",
+                "alternative": "Другая оснастка",
+                "verify": "Хронометраж",
+            }
+            for key, spec in request["actions"].items()
+            if key != "change"
+        }
+        return {"005": {**actions, "setup_plan": decision}}
+
+    def test_one_setup_charge_per_position_for_consecutive_batches(self):
+        op = self.batch_operation()
+        request_actions(self.batch_answer, [op], {})
+        result = op["calculation"]
+        fields = result["fields"]
+        self.assertFalse(op["action_issues"])
+        self.assertEqual(result["summary"][2]["value"], 9 + 12)
+        self.assertNotIn(
+            "change", [action["action"] for action in fields["actions"]]
+        )
+        selected = [
+            (scope, value, context["tool_count"])
+            for name, scope, value, context in components(fields, {})
+            if name == "setup_total"
+        ]
+        self.assertEqual(selected, [("setup.1", 9, 1), ("setup.2", 12, 1)])
+        edited = deepcopy(fields)
+        edited["setups"][1]["setup_id"] = "batch-1"
+        with self.assertRaises(ValueError):
+            check_table_edits(fields, edited)
+        with self.assertRaisesRegex(ValueError, "наладка"):
+            calculate_operation(edited)
+        for field, value in (
+            ("insert", "unknown"),
+            ("change_fixture", True),
+            ("tool_count", 3),
+        ):
+            edited = deepcopy(fields)
+            edited["time_basis"]["batch_setups"][0][field] = value
+            with self.assertRaisesRegex(ValueError, "наладка"):
+                calculate_operation(edited)
+
+    def test_incomplete_or_conflicting_batch_is_never_priced(self):
+        source = self.batch_operation()
+        for problem in ("insert", "complexity", "duplicate", "count"):
+            op = deepcopy(source)
+
+            def consult(task, problem=problem):
+                if task.get("repair"):
+                    return {}
+                reply = self.batch_answer(task)
+                plan = reply["005"]["setup_plan"]
+                if problem == "insert":
+                    plan["positions"][0]["insert"] = "other"
+                if problem == "complexity":
+                    plan["positions"][1]["complexity"] = "complex"
+                if problem == "duplicate":
+                    reply["005"]["change"] = reply["005"]["mount"]
+                if problem == "count":
+                    plan["positions"].pop()
+                return reply
+
+            with self.subTest(problem=problem):
+                request_actions(consult, [op], {})
+                self.assertIsNone(op["calculation"]["summary"][2]["value"])
+                self.assertTrue(op["action_issues"])
 
     def test_select_cells_and_exclude_double_count(self):
         fields = self.inputs()

@@ -41,6 +41,24 @@ def components(fields, stock):
     context = turning_context(fields, stock)
     for name in ("service_percent", "rest_percent"):
         yield name, "operation", basis[name], context
+    if positions := basis.get("batch_setups"):
+        for index, (setup, position) in enumerate(
+            zip(fields["setups"], positions, strict=True), 1
+        ):
+            conditions = {
+                **context,
+                **{
+                    name: position[name]
+                    for name in ("complexity", "tool_count", "change_fixture")
+                },
+            }
+            yield (
+                "setup_total",
+                f"setup.{index}",
+                setup["setup_total"],
+                conditions,
+            )
+        return
     if len(fields["setups"]) != 1 and not basis.get("shared_setup"):
         return
     setup = fields["setups"][0]

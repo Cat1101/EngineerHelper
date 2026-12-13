@@ -3,6 +3,7 @@
 import math
 import re
 
+from .batch_setups import verify_batch_setups
 from .time_coverage import CUTTING
 from .turning_schedule import verified_passes
 
@@ -419,6 +420,7 @@ def calculate_operation(fields):
     rows = fields.get("setups")
     if not isinstance(rows, list) or not 1 <= len(rows) <= 20:
         raise ValueError("Требуется от 1 до 20 установов.")
+    verify_batch_setups(fields)
     missing = []
     batch = number(fields, "batch_size", "Партия, шт.", missing, integer=True)
     setups = [setup_time(row, batch) for row in rows]

@@ -935,7 +935,8 @@ def estimate_operations(
     if retrieval:
         for operation in operations:
             fields = operation.get("calculation", {}).get("fields", {})
-            if fields.get("time_basis", {}).get("shared_setup"):
+            basis = fields.get("time_basis", {})
+            if basis.get("shared_setup") or basis.get("batch_setups"):
                 retrieval.nii.link(operation, stock or {})
     if any("calculation" not in op for op in operations):
         checks.append(
