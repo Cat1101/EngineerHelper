@@ -3,7 +3,11 @@ from copy import deepcopy
 
 from engineer_helper.process_draft import normalize_plan, stage_instructions
 from engineer_helper.surfaces import link_operations
-from engineer_helper.turning_scope import contact_sizes, review_turning_plan
+from engineer_helper.turning_scope import (
+    contact_sizes,
+    moved_callouts_match,
+    review_turning_plan,
+)
 
 
 class ScopeTests(unittest.TestCase):
@@ -249,8 +253,51 @@ class ScopeTests(unittest.TestCase):
         proposal["reason"] = "Фланец не обрабатывается"
         self.assertEqual(self.run_review(proposal), self.plan)
 
-    def test_common_pass_is_not_split_and_stages_are_isolated(self):
+    def test_mixed_common_pass_needs_explicit_replacement(self):
+        raw = self.plan["operations"][0]
+        raw.update(common_pass=True, common_basis="От торца до бурта")
+        self.assertEqual(self.run_review(self.answer), self.plan)
+        proposal = dict(self.answer, replace_common_pass=True)
+        result = self.run_review(proposal)
+        main = result["operations"][1]
+        self.assertFalse(main["common_pass"])
+        self.assertNotIn("common_basis", main)
+        history = main["scope_review"]["replaced_common_pass"]
+        self.assertEqual(history["minimum_after_mm"], 70)
+        self.assertEqual(history["basis"], raw["common_basis"])
+        self.assertTrue(raw["common_pass"])
+
+    def test_radius_and_groove_keep_their_own_drawing_refs(self):
+        raw = self.plan["operations"][0]
+        raw["action"] = "Точение ступеней. Радиусы R1 и R2. Канавка Ø45,8."
+        self.evidence["c"]["label"] = "R1"
+        self.evidence["d"]["label"] = "R2"
+        self.evidence["e"]["label"] = "Ø45,8"
+        self.assertEqual(self.run_review(self.answer), self.plan)
+        self.answer["work"]["2"]["drawing_refs"] = ["c", "d"]
+        self.answer["work"]["3"]["drawing_refs"] = ["e"]
+        result = self.run_review(self.answer)
+        self.assertEqual(
+            result["operations"][1]["action"], "Точение ступеней."
+        )
+
+    def test_identical_dimensions_cannot_replace_an_explicit_reference(self):
+        labels = {"pdf1": "R1,5", "pdf2": "R1,5"}
+        action = "Радиусы R1.5 (pdf1, pdf2)."
+        self.assertFalse(moved_callouts_match(action, ["pdf1"], labels))
+        self.assertTrue(moved_callouts_match(action, list(labels), labels))
+
+    def test_tool_radius_is_not_a_separate_cut(self):
+        self.plan["operations"][0]["action"] = (
+            "Точение ступеней. Радиус пластины R0,8."
+        )
+        self.assertEqual(self.run_review(self.answer), self.plan)
+
+    def test_unmixed_common_pass_is_not_split_and_stages_are_isolated(self):
         self.plan["operations"][0]["common_pass"] = True
+        self.plan["operations"][0]["action"] = (
+            "Общий черновой проход по ступеням."
+        )
         result = review_turning_plan(
             lambda task: self.fail(),
             self.plan,

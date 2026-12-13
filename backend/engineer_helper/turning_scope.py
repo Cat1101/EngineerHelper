@@ -47,7 +47,7 @@ def assignment_issues(groups, cylinders):
 
 
 def scope_request(raw, surfaces, evidence):
-    if raw.get("kind") != "turning" or raw.get("common_pass"):
+    if raw.get("kind") != "turning":
         return None
     ids = known_ids(raw.get("surface_ids"), surfaces, limit=100)
     if len(ids) < 2 or ids != raw["surface_ids"]:
@@ -90,7 +90,7 @@ def scope_request(raw, surfaces, evidence):
     }
     if not remaining:
         return None
-    return {
+    request = {
         "longitudinal": " ".join(main),
         "cylinders": cylinders,
         "fixtures": FIXTURES,
@@ -99,6 +99,14 @@ def scope_request(raw, surfaces, evidence):
         "initial_issues": assignment_issues(raw.get("setups"), cylinders),
         "phase": raw.get("turning_phase"),
     }
+    if raw.get("common_pass"):
+        request["common_pass"] = {
+            "basis": check_text(raw.get("common_basis"), 300),
+            "minimum_after_mm": max(
+                final_interval(item["label"])[0] for item in cylinders.values()
+            ),
+        }
+    return request
 
 
 def grip_mismatch(cylinders, clamped, name):
@@ -238,8 +246,35 @@ def contact_sizes(operation):
     return contacts
 
 
+def moved_callouts_match(action, refs, drawing):
+    labels = " ".join(drawing[ref] for ref in refs)
+    if angles(action) != angles(labels):
+        return False
+    for pattern in (
+        r"\b[RР]\s*(\d+(?:[.,]\d+)?)",
+        r"[⌀Ø∅]\s*(\d+(?:[.,]\d+)?)",
+    ):
+        required = {
+            decimal(value)
+            for value in re.findall(pattern, action, re.IGNORECASE)
+        }
+        actual = {
+            decimal(value)
+            for value in re.findall(pattern, labels, re.IGNORECASE)
+        }
+        if not required.issubset(actual):
+            return False
+    explicit = set(re.findall(r"\b(?:pdf|text|sheet)\d+\b", action))
+    return explicit.issubset(refs)
+
+
 def separate_work(raw, request, proposal, variant):
     if not isinstance(proposal, dict):
+        return None
+    if (
+        "common_pass" in request
+        and proposal.get("replace_common_pass") is not True
+    ):
         return None
     reason = check_text(proposal.get("reason"), 600)
     work = proposal.get("work")
@@ -273,8 +308,7 @@ def separate_work(raw, request, proposal, variant):
             or (variant and variant.conflicts(setup))
         ):
             return None
-        labels = " ".join(request["drawing"][ref] for ref in refs)
-        if angles(action) != angles(labels):
+        if not moved_callouts_match(action, refs, request["drawing"]):
             return None
         moved.update(refs)
         selected = before if position == "before" else after
@@ -310,6 +344,12 @@ def separate_work(raw, request, proposal, variant):
             "strategy": proposal.get("strategy"),
         },
     }
+    if "common_pass" in request:
+        longitudinal["common_pass"] = False
+        longitudinal.pop("common_basis", None)
+        longitudinal["scope_review"]["replaced_common_pass"] = request[
+            "common_pass"
+        ]
     return [*before, longitudinal, *after]
 
 
