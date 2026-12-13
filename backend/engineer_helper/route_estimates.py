@@ -360,7 +360,7 @@ def proposed_inputs(operation, request, row, book, stock):
             )
             if problem:
                 step["issues"].append(problem)
-                if transitions and "запаса хода" in problem:
+                if transitions and step.get("length_source"):
                     transitions[-1]["issues"].append(
                         "Перепроверить глубину сверления вместе с длиной резьбы"
                     )

@@ -4,6 +4,7 @@ from engineer_helper.machining_time import cutting
 from engineer_helper.route_estimates import proposed_inputs, route_requests
 from engineer_helper.thread_preparation import (
     checked_card,
+    depth_groups,
     pilot_option,
     plan_tapping,
     verify_pair,
@@ -37,9 +38,12 @@ class TappingTests(unittest.TestCase):
         )
         return requests[0]
 
-    def pair(self):
+    def pair(self, depth=25):
         request = self.request()
-        request["travel_dimensions"] = {"depth": {"mm": 25}, "end": {"mm": 20}}
+        request["travel_dimensions"] = {
+            "depth": {"mm": depth},
+            "end": {"mm": 20},
+        }
         common = {
             "thread_table_id": request["steps"][0]["pilot_option"]["id"],
             "thread_process": "cut",
@@ -77,6 +81,11 @@ class TappingTests(unittest.TestCase):
         }
         fields = proposed_inputs(self.op, request, proposal, None, self.stock)
         return fields["setups"][0]["transitions"]
+
+    def test_depth_conflict_reopens_both_steps_for_retry(self):
+        pilot, tap = self.pair(depth=19)
+        self.assertIn("превышает", tap["issues"][0])
+        self.assertIn("Перепроверить", pilot["issues"][0])
 
     def test_pair_checked_and_bound_once(self):
         pilot, tap = self.pair()
@@ -141,6 +150,29 @@ class TappingTests(unittest.TestCase):
                 None,
                 self.stock,
             )
+
+    def test_common_depth_datum(self):
+        line = {
+            "axis": "horizontal",
+            "box": [40, 80, 50, 90],
+            "ends": [10, 80],
+            "mm": 7,
+        }
+        dimensions = {
+            "hole": line,
+            "thread": {**line, "ends": [30, 80], "mm": 5},
+            "other_side": {**line, "box": [40, 5, 50, 20]},
+            "other_datum": {**line, "ends": [5, 60]},
+        }
+        groups = depth_groups(dimensions, [85, 40, 90, 50])
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["lines"], [["thread", 5], ["hole", 7]])
+        pilot, tap = self.pair()
+        pilot["length_source"] = line
+        tap["length_source"] = dimensions["other_datum"]
+        self.assertIn("общей базы", verify_pair(pilot, tap))
+        tap["length_source"] = dimensions["thread"]
+        self.assertFalse(verify_pair(pilot, tap))
 
     def test_return_and_cutting_tap(self):
         _, tap = self.pair()

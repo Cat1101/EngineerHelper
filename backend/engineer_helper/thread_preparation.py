@@ -136,6 +136,60 @@ def plan_tapping(operations, evidence):
             setup["transitions"] = texts
 
 
+def depth_groups(dimensions, box):
+    """Offer dimensions drawn on one side of the same datum, without selecting a depth."""
+    if not box:
+        return []
+    groups = {}
+    for ref, dim in dimensions.items():
+        if not dim.get("ends") or not dim.get("box"):
+            continue
+        axis = dim["axis"]
+        along = 0 if axis == "horizontal" else 1
+        across = 1 - along
+        center = (box[along] + box[along + 2]) / 2
+        low, high = dim["ends"]
+        index = 0 if abs(center - low) < abs(center - high) else 1
+        datum = dim["ends"][index]
+        if dim["box"][across] > box[across + 2]:
+            side = "below"
+        elif dim["box"][across + 2] < box[across]:
+            side = "above"
+        else:
+            continue
+        if along == 1:
+            side = "right" if side == "below" else "left"
+        groups.setdefault((axis, datum, index, side), []).append(ref)
+
+    candidates = []
+    for (axis, datum, _, side), refs in groups.items():
+        if len(refs) < 2:
+            continue
+        along = 0 if axis == "horizontal" else 1
+        distance = abs(datum - (box[along] + box[along + 2]) / 2)
+        candidates.append(
+            {
+                "axis": axis,
+                "datum": datum,
+                "side": side,
+                "distance_px": distance,
+                "lines": [
+                    [ref, dimensions[ref]["mm"]]
+                    for ref in sorted(refs, key=lambda k: dimensions[k]["mm"])
+                ],
+            }
+        )
+    if not candidates:
+        return []
+    nearest = min(item["distance_px"] for item in candidates)
+    tolerance = max(box[2] - box[0], box[3] - box[1])
+    return [
+        item
+        for item in candidates
+        if item["distance_px"] <= nearest + tolerance
+    ][:6]
+
+
 def attach_options(requests, stock, evidence):
     material = material_ref(stock, evidence)
     for request in requests:
@@ -156,6 +210,11 @@ def attach_options(requests, stock, evidence):
             option = pilot_option(label, material)
             if option:
                 item["pilot_option"] = option
+                if item["phase"] == "tap":
+                    request["depth_groups"] = depth_groups(
+                        request.get("travel_dimensions", {}),
+                        evidence[ref].get("box"),
+                    )
 
 
 def method_for(kind, item):
@@ -249,6 +308,17 @@ def verify_pair(pilot, tap):
     if thread_depth > hole_depth:
         return "Глубина резьбы превышает глубину сверления"
     if tap.get("hole_type") == "blind":
+        drill_line = pilot.get("length_source", {})
+        tap_line = tap.get("length_source", {})
+        if drill_line.get("ends") and tap_line.get("ends"):
+            shared = any(
+                left == right
+                for left, right in zip(
+                    drill_line["ends"], tap_line["ends"], strict=True
+                )
+            )
+            if not shared or drill_line.get("axis") != tap_line.get("axis"):
+                return "Глубины сверления и резьбы требуют общей базы на одной оси"
         overrun = numeric(tap.get("overrun"))
         if (
             overrun is None
