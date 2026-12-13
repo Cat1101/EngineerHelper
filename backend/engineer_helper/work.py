@@ -208,6 +208,9 @@ class WorkStore:
         self.root.mkdir(parents=True, exist_ok=True)
         self.database = root / "works.sqlite3"
         with self.connect() as db:
+            from .cowork_store import initialize
+
+            initialize(db)
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS people (
@@ -450,7 +453,7 @@ class WorkStore:
             viewed = work["version"] if version is None else version
             snapshot = self.version(db, work_id, viewed)
             return {
-                **self.change_view(db, account, work),
+                **self.change_view(db, account, work, viewed=viewed),
                 "viewed_version": viewed,
                 "snapshot": {
                     **snapshot,
@@ -460,7 +463,9 @@ class WorkStore:
                 },
             }
 
-    def change_view(self, db, account, work):
+    def change_view(self, db, account, work, *, viewed=None):
+        from .cowork_store import operations
+
         history = []
         for event in db.execute(
             "SELECT version, action, actor, at, comment, reference, assignee_name "
@@ -472,7 +477,13 @@ class WorkStore:
             if entry["reference"]:
                 entry["reference"] = json.loads(entry["reference"])
             history.append(entry)
-        return {"work": self.view(account, work), "history": history}
+        return {
+            "work": self.view(account, work),
+            "history": history,
+            "cowork_operations": operations(
+                db, work["id"], work["version"] if viewed is None else viewed
+            ),
+        }
 
     def file(self, account, work_id, *, sheet=False, revision=None):
         with self.connect() as db:
@@ -529,6 +540,15 @@ class WorkStore:
                 db.execute(
                     "INSERT INTO versions VALUES (?, ?, ?)",
                     (work_id, version, data),
+                )
+                from .cowork_store import carry_operations
+
+                carry_operations(
+                    db,
+                    work_id,
+                    version,
+                    json.loads(previous["snapshot"]),
+                    json.loads(data),
                 )
             elif action == "assign":
                 assignee = payload.get("assignee")

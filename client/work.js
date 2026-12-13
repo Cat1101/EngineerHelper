@@ -130,6 +130,30 @@ export function workPanel(state, { engineers, pending, selected, canAnalyze }, c
   source.href = `/api/work/${work.id}/source`;
   header.append(source);
   panel.append(header);
+  for (const op of Object.values(state.cowork_operations || {})) {
+    const details = node("details");
+    details.append(node("summary", "Предложение по " + op.raw), node("p", op.proposal),
+      node("p", [op.machine?.model, op.tool?.name, op.author.display_name, "По версии " + op.source_version].filter(Boolean).join(" · ")));
+    for (const resource of [op.machine, op.tool]) {
+      if (!resource?.source) continue;
+      const src = resource.source;
+      const label = src.page ? src.document + ", стр. " + src.page
+        : src.document + ", " + src.sheet + ", строка " + src.row + ", " + src.date;
+      if (resource.url) {
+        const link = node("a", label);
+        const url = new URL(resource.url, location.origin);
+        if (url.origin === location.origin && ["/api/plant-document", "/api/plant-inventory"].includes(url.pathname)) {
+          link.href = url.href;
+          const line = node("p");
+          line.append(link);
+          details.append(line);
+          continue;
+        }
+      }
+      details.append(node("p", label));
+    }
+    panel.append(details);
+  }
 
   const returnNote = history.find((event) => event.action === "return");
   if (returnNote && work.status === "changes_requested") {

@@ -81,3 +81,7 @@ node --check client/app.js
 Веса, ключи и результаты локальных запусков исключены из Git. Происхождение
 и условия распространения весов указаны в
 [карточке модели ESKD-YOLO26](https://huggingface.co/p4ulbr4dl3y/eskd-yolo26).
+
+## Навыки GigaCowork
+
+[Локальный MCP-сервер, импорт пяти навыков и сценарий защиты](docs/gigacowork.md)

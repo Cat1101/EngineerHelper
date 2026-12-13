@@ -1,0 +1,43 @@
+{
+  "clientId": "gigacowork",
+  "name": "GigaCowork",
+  "protocol": "openid-connect",
+  "enabled": true,
+  "publicClient": false,
+  "clientAuthenticatorType": "client-secret",
+  "standardFlowEnabled": true,
+  "implicitFlowEnabled": false,
+  "directAccessGrantsEnabled": false,
+  "serviceAccountsEnabled": false,
+  "redirectUris": [
+    "http://127.0.0.1:8767/callback"
+  ],
+  "protocolMappers": [
+    {
+      "name": "EngineerHelper roles",
+      "protocol": "openid-connect",
+      "protocolMapper": "oidc-usermodel-realm-role-mapper",
+      "config": {
+        "claim.name": "engineer_helper_roles",
+        "jsonType.label": "String",
+        "multivalued": "true",
+        "id.token.claim": "false",
+        "access.token.claim": "true",
+        "userinfo.token.claim": "false"
+      }
+    },
+    {
+      "name": "EngineerHelper MCP audience",
+      "protocol": "openid-connect",
+      "protocolMapper": "oidc-audience-mapper",
+      "config": {
+        "included.custom.audience": "http://127.0.0.1:8766/mcp",
+        "access.token.claim": "true",
+        "id.token.claim": "false"
+      }
+    }
+  ],
+  "attributes": {
+    "pkce.code.challenge.method": "S256"
+  }
+}

@@ -21,12 +21,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcp = ["mcp==1.30.0", "PyJWT[crypto]>=2.10,<3", "openpyxl>=3.1,<4"]
 archived-scans = ["onnxruntime>=1.17,<2"]
 plant-catalog = ["openpyxl>=3.1,<4"]
 knowledge = ["openpyxl>=3.1,<4", "onnxruntime>=1.17,<2", "tokenizers>=0.21,<1"]
 dev = ["ruff>=0.15,<1"]
 
 [project.scripts]
+engineer-helper-mcp = "engineer_helper.mcp_server:main"
 engineer-helper = "engineer_helper.server:main"
 engineer-analyze = "engineer_helper.cli:main"
 

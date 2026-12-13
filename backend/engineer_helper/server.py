@@ -81,6 +81,8 @@ STATIC_ASSETS = {
     "/engineer-view.js": Path(__file__).with_name("engineer_view.js"),
     "/knowledge.js": "knowledge.js",
     "/plant-archive.js": "plant-archive.js",
+    "/cowork-review.html": "cowork-review.html",
+    "/cowork-review.js": "cowork-review.js",
     "/style.css": "style.css",
 }
 ASSET_TYPES = {
@@ -919,7 +921,21 @@ class DrawingHandler(BaseHTTPRequestHandler):
             return
         route = url.path.removeprefix("/api/work")
         try:
-            if route == "" and self.command == "GET":
+            if re.fullmatch(
+                r"/catalog/[a-f0-9]{32}", route
+            ) and self.command in {"GET", "POST"}:
+                from .cowork_store import review
+
+                self.send_json(
+                    HTTPStatus.OK,
+                    review(
+                        store,
+                        account,
+                        route.split("/")[-1],
+                        self.command == "POST",
+                    ),
+                )
+            elif route == "" and self.command == "GET":
                 status = parse_qs(url.query).get("status", [""])[0]
                 self.send_json(
                     HTTPStatus.OK, {"works": store.list(account, status)}
