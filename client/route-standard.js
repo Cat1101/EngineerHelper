@@ -14,7 +14,8 @@ const parameters = { ...labels, batch_size: "Партия", auxiliary: "Тв", s
   count: "Повторы", minutes: "Время", speed: "Скорость", feed: "Подача", main: "Основное время",
   load: "Загрузка", cycle: "Цикл", teeth: "Зубья", rpm_limit: "Предел оборотов",
   rpm_min: "Минимум оборотов", feed_limit: "Предел подачи", diameter_limit: "Предел диаметра",
-  stroke_mm: "Ход станка", seconds: "Длительность" };
+  stroke_mm: "Ход станка", seconds: "Длительность", allowance: "Припуск на сторону",
+  depth: "Глубина за проход", travel: "Путь инструмента", supplements: "Обслуживание и отдых" };
 const origins = { drawing: "Чертёж", document: "Документ", model: "Qwen",
   engineer: "Технолог", derived: "Расчёт" };
 
@@ -32,10 +33,13 @@ export function parameterLines(op) {
     const proposed = typeof item.proposal === "number" && item.proposal !== item.value ?
       "Предложение Qwen · " + number(item.proposal) + " " + item.unit : "";
     const links = (item.evidence_ids || []).filter(id =>
-      /^https:\/\/(www\.kennametal\.com|www\.tallk\.ru|ru\.djvu\.online)\//.test(id));
-    const note = [statusNames[item.status], origins[item.origin], reference, proposed, item.reason, item.verify,
-      item.alternative, ...item.issues].filter(Boolean).join(" · ");
-    rows.push({ title, value, note, state: item.status, id: item.source?.id, links });
+      /^https:\/\/(www\.kennametal\.com|www\.tallk\.ru|ru\.djvu\.online|meganorm\.ru)\//.test(id));
+    const refs = [...new Set([...(item.drawing_refs || []), ...(item.evidence_ids || [])])];
+    const summary = [statusNames[item.status], origins[item.origin], reference, proposed, item.reason,
+      ...item.issues].filter(Boolean).join(" · ");
+    const note = [summary, item.verify, item.alternative].filter(Boolean).join(" · ");
+    rows.push({ key, title, value, summary, note, state: item.status, id: item.source?.id, links, refs,
+      dependencies: item.depends || [], verify: item.verify, alternative: item.alternative });
   }
   return rows;
 }

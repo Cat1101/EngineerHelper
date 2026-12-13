@@ -290,6 +290,62 @@ function decide(op, controls) {
   }
 }
 
+function parameterPanel(op, draft, controls) {
+  const inputs = element("details", "", "parameter-list");
+  inputs.append(element("summary", "Параметры и основания"));
+  const items = parameterLines(op);
+  const byKey = new Map(items.map(item => [item.key, item]));
+  const nodes = new Map();
+  for (const item of items) {
+    const line = element("div");
+    line.dataset.status = item.state;
+    line.dataset.parameter = item.key;
+    const refs = item.refs.filter(key => draft.evidence?.[key]?.box);
+    const note = element("small", item.id ? item.note : item.summary);
+    const extra = element("section", "", "parameter-basis");
+    extra.hidden = true;
+    const show = () => {
+      if (item.id) return showSource(item.id);
+      extra.hidden = !extra.hidden;
+      value.setAttribute("aria-expanded", String(!extra.hidden));
+      if (!extra.hidden && refs.length) controls.openEvidence(refs[0]);
+    };
+    const value = button(item.value, show);
+    nodes.set(item.key, { line, value });
+    value.setAttribute("aria-label", item.title + " · " + item.value);
+    if (!item.id) value.setAttribute("aria-expanded", "false");
+    if (item.verify) extra.append(element("p", "Проверка · " + item.verify));
+    if (item.alternative) extra.append(element("p", "Альтернатива · " + item.alternative));
+    for (const key of refs) {
+      const link = button("Чертёж · " + draft.evidence[key].label, () => controls.openEvidence(key));
+      link.dataset.region = key;
+      link.setAttribute("aria-pressed", "false");
+      extra.append(link);
+    }
+    for (const url of item.links) {
+      const link = element("a", new URL(url).hostname);
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      extra.append(link);
+    }
+    if (item.dependencies.length) extra.append(element("strong", "Исходные значения"));
+    for (const key of item.dependencies) {
+      const input = byKey.get(key);
+      if (!input) continue;
+      extra.append(button(input.title + " · " + input.value, () => {
+        const target = nodes.get(key);
+        target.line.scrollIntoView({ block: "center" });
+        target.value.focus({ preventScroll: true });
+      }));
+    }
+    if (!extra.childElementCount && !item.id) extra.append(element("p", "Нет дополнительных оснований"));
+    line.append(element("span", item.title), value, note, extra);
+    inputs.append(line);
+  }
+  return inputs;
+}
+
 export function calculationPanel(op, draft, controls) {
   const section = element("section", "", "time-section");
   const result = op.calculation;
@@ -320,26 +376,7 @@ export function calculationPanel(op, draft, controls) {
       });
     });
     for (const line of evidenceLines(op)) details.append(element("p", line, "audit-muted"));
-    if (result.parameters) {
-      const inputs = element("details", "", "parameter-list");
-      inputs.append(element("summary", "Параметры и основания"));
-      for (const item of parameterLines(op)) {
-        const line = element("div");
-        line.dataset.status = item.state;
-        const value = item.id ? button(item.value, () => showSource(item.id)) : element("strong", item.value);
-        const note = element("small", item.note);
-        for (const url of item.links) {
-          const link = element("a", new URL(url).hostname);
-          link.href = url;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-          note.append(" · ", link);
-        }
-        line.append(element("span", item.title), value, note);
-        inputs.append(line);
-      }
-      details.append(inputs);
-    }
+    if (result.parameters) details.append(parameterPanel(op, draft, controls));
     section.append(details);
     if (result.missing.length && !row) {
       const missing = element("details");

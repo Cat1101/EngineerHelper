@@ -385,6 +385,10 @@ button.record:hover { background: #f0f7f3; }
 .knowledge-upload input[type="checkbox"] { min-width: 0; justify-self: start; }
 .parameter-list > div { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 9px; border-bottom: 1px solid var(--border); }
 .parameter-list small { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.parameter-basis:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; grid-column: 1 / -1; gap: 8px; padding: 8px 0; }
+.parameter-basis p, .parameter-basis strong { width: 100%; margin: 0; }
+.parameter-basis a { color: inherit; overflow-wrap: anywhere; }
+.parameter-list > div:focus-within { outline: 2px solid var(--green); outline-offset: -2px; }
 .parameter-list [data-status="estimate"] { background: #fff6e2; color: #764610; }
 .parameter-list [data-status="incomplete"] { background: #fff3f0; color: #87332b; }
 .parameter-list [data-status="calculated"] { background: var(--pale); color: var(--green); }
