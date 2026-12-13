@@ -6,6 +6,7 @@ import re
 from .axial_lengths import axial_spans, check_length, length_candidates
 from .batch_setups import apply_batch_setups, batch_option, batch_selection
 from .diameter_review import reconcile_diameters
+from .direct_work import estimate_direct
 from .finishing_allowance import allowance_issue
 from .machining_time import METHODS, calculate_operation, transition
 from .missing_parameters import fill_missing_parameters
@@ -706,7 +707,9 @@ def estimate_route(
         ],
     }
     processed = []
-    for group in batches(requests):
+    direct = estimate_direct(ask, by_number, stock or {}, evidence, surfaces)
+    remaining = [row for row in requests if row["number"] not in direct]
+    for group in batches(remaining):
         request_batch(ask, common, group, by_number, book, legacy)
         processed.extend(by_number[request["number"]] for request in group)
         common["previous"] = previous_sizes(processed)

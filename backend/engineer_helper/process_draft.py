@@ -733,6 +733,13 @@ def normalize_plan(answer, evidence):
 
 def stage_instructions(stage):
     instructions = process_skill()
+    instructions, _, direct = instructions.partition("## Этап direct_work")
+    if stage == "direct_work":
+        return (
+            instructions.partition("## Границы исполнения")[0]
+            + "## Этап direct_work"
+            + direct
+        )
     instructions, _, fill = instructions.partition(
         "## Этап fill_missing_parameters"
     )

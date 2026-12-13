@@ -1,0 +1,81 @@
+import unittest
+
+from engineer_helper.direct_work import estimate_direct
+from engineer_helper.route_totals import summarize
+
+
+def action(title, ref, count):
+    return {
+        "action": title,
+        "refs": [ref],
+        "zones": count,
+        "repeats": 1,
+        "count": count,
+        "minutes": 0.25,
+        "unit": "мин",
+        "reason": "Контроль микрометром",
+        "alternative": "Калибр",
+        "verify": "Проверить хронометражем",
+    }
+
+
+class WorkTests(unittest.TestCase):
+    def setUp(self):
+        self.op = {
+            "number": "300",
+            "kind": "inspection",
+            "action": "Контроль",
+            "drawing_refs": ["a", "b"],
+            "setups": [{"name": "Контроль", "transitions": ["Контроль"]}],
+        }
+        self.evidence = {"a": {"label": "4 отв. Ø8"}, "b": {"label": "Ø12"}}
+        self.actions = [
+            action("Проверить отверстия", "a", 4),
+            action("Измерить ступень", "b", 1),
+        ]
+
+    def check_route(self):
+        def ask(task):
+            self.assertEqual(task["stage"], "direct_work")
+            return {
+                "300": {
+                    "conditions": "Проверка детали",
+                    "complete": True,
+                    "actions": self.actions,
+                }
+            }
+
+        estimate_direct(ask, {"300": self.op}, {}, self.evidence, [])
+        summarize(
+            {
+                "operations": [self.op],
+                "parameter_version": 2,
+                "evidence": self.evidence,
+            }
+        )
+        return self.op["calculation"]["parameters"]
+
+    def test_group_and_separate_measurement(self):
+        graph = self.check_route()
+        self.assertEqual(graph["main"]["value"], 1.25)
+        self.assertEqual(graph["main"]["status"], "estimate")
+        self.assertEqual(graph["step.1.1.minutes"]["drawing_refs"], ["a"])
+
+    def test_omitted_group_or_aggregate_blocks_completion(self):
+        self.actions[0].update(zones=1, count=1)
+        graph = self.check_route()
+        self.assertEqual(graph["main"]["status"], "incomplete")
+        self.assertEqual(graph["step.1.1.main"]["value"], 0.25)
+        self.assertIn("пропущены зоны", str(self.op["direct_issues"]))
+
+    def test_duplicate(self):
+        self.actions.append(self.actions[1])
+        graph = self.check_route()
+        self.assertEqual(graph["main"]["status"], "incomplete")
+        self.assertEqual(graph["main"]["value"], 1.25)
+
+    def test_total_cannot_cover_all_work(self):
+        self.actions[0].update(action="Вся операция")
+        graph = self.check_route()
+        self.assertEqual(graph["main"]["status"], "incomplete")
+        self.assertIn("Не учтены выноски", str(self.op["direct_issues"]))

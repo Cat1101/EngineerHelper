@@ -68,6 +68,7 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
     calculation = operation.get("calculation", {})
     reasons = list(calculation.get("missing", []))
     reasons.extend(operation.get("allowance_issues", []))
+    reasons.extend(operation.get("direct_issues", []))
     if not calculation:
         reasons.append("Нет расчёта")
     if operation.get("hold"):
@@ -92,6 +93,20 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
         key = f"{number}/{i + 1}/{j + 1}"
         seen.add(position)
         if not cutting and step.get("method") not in CUTTING:
+            if operation.get("direct_proposal"):
+                refs = step.get("action_refs", [])
+                if (
+                    step["method"] != operation["kind"]
+                    or any(ref not in evidence for ref in refs)
+                    or step.get("count")
+                    != step.get("zones_count", 0) * step.get("repeats", 0)
+                    or not step.get("assumptions", {})
+                    .get("minutes", {})
+                    .get("action")
+                ):
+                    reasons.append(
+                        f"{key} · проверить приём, выноски и повторы"
+                    )
             continue
         modes.add(key)
         identity = step.get("surface_id")

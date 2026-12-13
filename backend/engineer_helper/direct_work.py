@@ -1,0 +1,224 @@
+"""Expand non-cutting work into countable actions without accepting operation totals."""
+
+import re
+from copy import deepcopy
+
+from .machining_time import TIMED, calculate_operation
+from .plant_resources import MODEL_ERRORS, check_text
+from .route_plan import GROUP, positive
+from .time_assumptions import select_assumption
+
+DIRECT = set(TIMED) - {"timed"}
+
+
+def action_task(operation, evidence, surfaces):
+    refs = set(operation.get("drawing_refs", []))
+    zones = {}
+    for surface in surfaces:
+        if surface["id"] in operation.get("surface_ids", []):
+            zones[surface["id"]] = {
+                "name": surface.get("name"),
+                "refs": surface.get("dimension_refs", []),
+            }
+            refs.update(surface.get("dimension_refs", []))
+    return {
+        "kind": operation["kind"],
+        "action": operation["action"],
+        "required": operation.get("drawing_refs", []),
+        "zones": zones,
+        "labels": {
+            ref: evidence[ref]["label"]
+            for ref in sorted(refs)
+            if ref in evidence
+        },
+        "hold": operation.get("hold"),
+        "handbook": operation.get("reference_context", {}),
+    }
+
+
+def action_step(raw, task):
+    if not isinstance(raw, dict):
+        raise TypeError("Нет объекта приёма")
+    name = check_text(raw.get("action"), 160)
+    count = positive(raw.get("count"))
+    refs = raw.get("refs")
+    if (
+        not isinstance(refs, list)
+        or not all(
+            isinstance(ref, str) and ref in task["labels"] for ref in refs
+        )
+        or (not refs and task["required"])
+    ):
+        raise ValueError("Нет привязки приёма к исходной работе")
+    if not count or not count.is_integer() or count > 9999:
+        raise ValueError("Нужно целое число повторений")
+    zones = positive(raw.get("zones"))
+    repeats = positive(raw.get("repeats"))
+    if (
+        not zones
+        or not repeats
+        or not zones.is_integer()
+        or not repeats.is_integer()
+        or count != zones * repeats
+    ):
+        raise ValueError(
+            "Повторы не совпадают с числом зон и действий на зону"
+        )
+    if task["kind"] in {"marking", "deburring", "fitting", "inspection"}:
+        groups = [
+            int(match[1])
+            for ref in refs
+            if (match := GROUP.search(task["labels"][ref]))
+        ]
+        if groups and zones < max(groups):
+            raise ValueError("В группе пропущены зоны")
+    if not name or re.search(
+        r"вся деталь|все переходы|всех размеров|комплекс работ",
+        name,
+        re.IGNORECASE,
+    ):
+        raise ValueError("Укажите один конкретный приём")
+    step = {
+        "method": task["kind"],
+        "surface_id": "",
+        "drawing_ref": refs[0] if refs else None,
+        "action_refs": refs,
+        "count": int(count),
+        "zones_count": int(zones),
+        "repeats": int(repeats),
+        "mode_reference": check_text(raw.get("reason"), 450),
+        "issues": [],
+    }
+    details = {
+        key: raw.get(key) for key in ("reason", "verify", "alternative")
+    }
+    select_assumption(
+        step,
+        "minutes",
+        {
+            **details,
+            "action": name,
+            "value": raw.get("minutes"),
+            "unit": raw.get("unit"),
+        },
+        "мин",
+    )
+    if task["kind"] == "heat_treatment":
+        if zones != 1:
+            raise ValueError("Загрузка печи учитывается один раз на цикл")
+        for key, unit in (("cycle", "мин"), ("load", "шт.")):
+            if raw.get(key) is not None:
+                select_assumption(step, key, raw[key], unit)
+    return step
+
+
+def process_actions(task, row):
+    actions = row.get("actions")
+    if not isinstance(actions, list) or not 1 <= len(actions) <= 40:
+        raise ValueError("Нет перечня отдельных действий")
+    accepted = []
+    issues = []
+    labels = set()
+    covered = set()
+    for index, raw in enumerate(actions, 1):
+        try:
+            step = action_step(raw, task)
+            label = step["assumptions"]["minutes"]["action"]
+            key = (
+                re.sub(r"\W+", "", label.casefold()),
+                tuple(sorted(step["action_refs"])),
+            )
+            if key in labels:
+                raise ValueError("Повтор одного приёма")
+            labels.add(key)
+            accepted.append(step)
+            covered.update(step["action_refs"])
+        except (ValueError, TypeError) as error:
+            issues.append(f"Приём {index} · {error}")
+    missing = sorted(set(task["required"]) - covered)
+    if missing:
+        issues.append("Не учтены выноски · " + ", ".join(missing))
+    if row.get("complete") is not True:
+        issues.append("Модель не подтвердила полноту действий")
+    if task["kind"] == "blank" and (
+        row.get("boundary") not in {"in_house", "purchased"}
+        or not check_text(row.get("method"), 250)
+    ):
+        issues.append("Уточнить способ получения и границы работ предприятия")
+    if not check_text(row.get("conditions"), 600):
+        issues.append("Не описаны условия выполнения")
+    return accepted, issues
+
+
+def apply_actions(operation, task, proposal):
+    operation["direct_proposal"] = proposal
+    if not isinstance(proposal, dict):
+        operation["direct_issues"] = ["Нет разбивки труда на действия"]
+        return
+    try:
+        steps, issues = process_actions(task, proposal)
+    except (ValueError, TypeError) as error:
+        operation["direct_issues"] = [str(error)]
+        return
+    operation["direct_issues"] = issues
+    if not steps:
+        return
+    title = operation["setups"][0]["name"]
+    operation["original_setups"] = deepcopy(operation["setups"])
+    operation["setups"] = [
+        {
+            "name": title,
+            "transitions": [
+                step["assumptions"]["minutes"]["action"] for step in steps
+            ],
+        }
+    ]
+    fields = {
+        "scenario": True,
+        "batch_size": 10,
+        "batch_assumption": True,
+        "batch_reference": "Допущение для сравнения · N = 10, заменить размером заказа",
+        "conditions": check_text(proposal.get("conditions"), 600),
+        "piece_reference": "",
+        "setups": [{"setup_reference": "", "transitions": steps}],
+    }
+    operation["calculation"] = calculate_operation(fields)
+
+
+def direct_groups(tasks):
+    group = {}
+    size = 0
+    for number, task in tasks.items():
+        weight = len(task["required"]) + 1
+        if group and (len(group) >= 3 or size + weight > 16):
+            yield group
+            group = {}
+            size = 0
+        group[number] = task
+        size += weight
+    if group:
+        yield group
+
+
+def estimate_direct(ask, operations, stock, evidence, surfaces):
+    tasks = {
+        number: action_task(op, evidence, surfaces)
+        for number, op in operations.items()
+        if op["kind"] in DIRECT and op.get("action") and op.get("setups")
+    }
+    for group in direct_groups(tasks):
+        task = {
+            "stage": "direct_work",
+            "operations": group,
+            "stock": stock,
+            "batch_size": 10,
+            "production": "Мелкосерийное",
+        }
+        try:
+            answer = ask(task)
+        except MODEL_ERRORS:
+            answer = {}
+        for number, request in group.items():
+            proposal = answer.get(number) if isinstance(answer, dict) else None
+            apply_actions(operations[number], request, proposal)
+    return set(tasks)
