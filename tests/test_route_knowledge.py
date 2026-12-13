@@ -24,7 +24,7 @@ LOOKUP = {
 class RouteSearchTests(unittest.TestCase):
     def test_limit_counts_all_groups_and_only_actual_outgoing_references(self):
         self.stage()
-        search = RouteSearch(self.store)
+        search = RouteSearch(self.store, limits=SearchLimits(prefetch=False))
         hits = [{"id": str(number)} for number in range(10)]
         result = {
             "matches": hits[:2],
@@ -45,7 +45,9 @@ class RouteSearchTests(unittest.TestCase):
 
     def test_budget_cutoff_does_not_log_untransmitted_results(self):
         self.stage()
-        search = RouteSearch(self.store, limits=SearchLimits(rounds=1))
+        search = RouteSearch(
+            self.store, limits=SearchLimits(rounds=1, prefetch=False)
+        )
         search.run(self.consult, self.operation, {})
         log = self.operation["retrieval"]
         self.assertFalse(log["sent"])
@@ -229,7 +231,9 @@ class RouteSearchTests(unittest.TestCase):
                 ],
             }, USAGE
 
-        RouteSearch(self.store).run(consult, self.operation, {})
+        RouteSearch(self.store, limits=SearchLimits(prefetch=False)).run(
+            consult, self.operation, {}
+        )
         log = self.operation["retrieval"]
         self.assertEqual(log["requests"], 3)
         self.assertEqual(log["visuals"], 1)
@@ -241,7 +245,7 @@ class RouteSearchTests(unittest.TestCase):
 
     def test_retrieve_select_and_propagate(self):
         key = self.stage()
-        search = RouteSearch(self.store)
+        search = RouteSearch(self.store, limits=SearchLimits(prefetch=False))
         search.run(self.consult, self.operation, {})
         self.assertEqual(search.report()["requests"], 2)
         self.assertEqual(search.report()["tokens"], 400)
@@ -256,6 +260,52 @@ class RouteSearchTests(unittest.TestCase):
         self.assertEqual(parameter["origin"], "document")
         self.assertEqual(parameter["value"], 0.25)
         self.assertEqual(parameter["status"], "estimate")
+
+    def test_one_round_uses_same_checked_cell_with_prefetch(self):
+        key = self.stage()
+        search = RouteSearch(self.store, limits=SearchLimits(rounds=1))
+        search.run(self.consult, self.operation, {})
+        log = self.operation["retrieval"]
+        self.assertEqual(log["sent"], [key])
+        self.assertEqual(log["requests"], 1)
+        self.assertEqual(log["cost_rub"], 0.1)
+        self.assertEqual(log["remaining"], {})
+        self.assertEqual(
+            log["initial_tables"][0]["call"]["tool"], "lookup_table"
+        )
+        selected = log["events"][0][0]["result"]["selected"]
+        self.assertEqual(selected, [key])
+        fields = self.operation["calculation"]["fields"]
+        self.assertEqual(fields["auxiliary"], 0.25)
+        self.assertEqual(
+            fields["source_inputs"]["auxiliary"]["evidence_ids"], [key]
+        )
+
+    def test_prefetch_does_not_assign_a_value_without_model_selection(self):
+        self.stage()
+        search = RouteSearch(self.store)
+        search.run(lambda *args: ({"calls": []}, USAGE), self.operation, {})
+        self.assertTrue(self.operation["retrieval"]["sent"])
+        self.assertNotIn("auxiliary", self.operation["calculation"]["fields"])
+
+    def test_prefetch_budget_and_edition_checks(self):
+        self.stage()
+        for limits in (SearchLimits(rounds=0), SearchLimits(rubles=0)):
+            search = RouteSearch(self.store, limits=limits)
+            search.run(lambda *args: self.fail(), self.operation, {})
+            self.assertFalse(self.operation["retrieval"]["sent"])
+            self.assertFalse(self.operation["retrieval"].get("initial_tables"))
+
+        def consult(task, images, limit):
+            self.stage(raw="0,75")
+            return self.consult(task, images, limit)
+
+        search = RouteSearch(self.store)
+        search.run(consult, self.operation, {})
+        log = self.operation["retrieval"]
+        self.assertIn("Изменилась редакция", log["stop"])
+        self.assertEqual(log["requests"], 1)
+        self.assertNotIn("auxiliary", self.operation["calculation"]["fields"])
 
     def test_decisions_preserve_assumptions_and_compare_actual_editions(self):
         key = self.stage(external=False)
@@ -342,7 +392,9 @@ class RouteSearchTests(unittest.TestCase):
 
     def test_limits_and_api_error(self):
         self.stage()
-        search = RouteSearch(self.store, limits=SearchLimits(rubles=0.1))
+        search = RouteSearch(
+            self.store, limits=SearchLimits(rubles=0.1, prefetch=False)
+        )
         search.run(self.consult, self.operation, {})
         self.assertEqual(search.requests, 1)
         self.assertIn("Бюджет", self.operation["retrieval"]["stop"])
@@ -358,11 +410,25 @@ class RouteSearchTests(unittest.TestCase):
 
     def test_duplicate_search_stops(self):
         self.stage()
-        search = RouteSearch(self.store)
+        search = RouteSearch(self.store, limits=SearchLimits(prefetch=False))
         search.run(
             lambda *args: ({"calls": [LOOKUP]}, USAGE), self.operation, {}
         )
         self.assertEqual(search.requests, 2)
+        self.assertEqual(
+            self.operation["retrieval"]["stop"], "Нет новых данных"
+        )
+
+    def test_prefetched_table_is_not_requested_again_for_the_same_conditions(
+        self,
+    ):
+        self.stage()
+        search = RouteSearch(self.store)
+        search.run(
+            lambda *args: ({"calls": [LOOKUP]}, USAGE), self.operation, {}
+        )
+        self.assertEqual(search.requests, 1)
+        self.assertEqual(self.operation["retrieval"]["events"], [[]])
         self.assertEqual(
             self.operation["retrieval"]["stop"], "Нет новых данных"
         )

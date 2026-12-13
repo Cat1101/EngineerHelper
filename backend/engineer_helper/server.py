@@ -891,6 +891,14 @@ def main():
     parser.add_argument("--knowledge-plant", action="store_true")
     parser.add_argument("--knowledge-encoder", type=Path)
     parser.add_argument("--knowledge-qwen", action="store_true")
+    parser.add_argument(
+        "--knowledge-prefetch",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+    )
+    parser.add_argument(
+        "--knowledge-rounds", type=int, choices=range(4), default=3
+    )
     parser.add_argument("--knowledge-seconds", type=float, default=180)
     parser.add_argument("--knowledge-tokens", type=int, default=48000)
     parser.add_argument("--knowledge-rubles", type=float, default=4)
@@ -910,6 +918,8 @@ def main():
             seconds=settings.knowledge_seconds,
             tokens=settings.knowledge_tokens,
             rubles=settings.knowledge_rubles,
+            prefetch=settings.knowledge_prefetch,
+            rounds=settings.knowledge_rounds,
         )
         access = (
             ("general", "plant") if settings.knowledge_plant else ("general",)

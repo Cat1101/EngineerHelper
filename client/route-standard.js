@@ -54,14 +54,17 @@ export function searchLines(op) {
   const lines = ["Поиск · " + search.stop];
   for (const check of search.visual_checks || []) lines.push(check.message);
   if (search.requests != null) {
-    lines.push([search.requests + " запросов", search.tokens + " токенов",
+    lines.push(["Запросов " + search.requests, "токенов " + search.tokens,
       search.cost_rub == null ? "Стоимость неизвестна" : number(search.cost_rub) + " ₽",
       number(search.seconds) + " с"].join(" · "));
   }
   for (const [question, scope] of Object.entries(search.remaining || {})) {
     lines.push("Уточнить · " + question + " · " + scope.join(", "));
   }
-  for (const row of search.events.flat()) {
+  for (const target of search.prefetch_errors || []) {
+    lines.push("Не удалось заранее проверить таблицу · " + target);
+  }
+  for (const row of [...(search.initial_tables || []), ...search.events.flat()]) {
     if (row.result.error) lines.push(row.result.error);
     lines.push(...(row.result.issues || []));
     for (const key of ["matches", "unknown", "rejected"]) {
@@ -337,8 +340,8 @@ export function standardPanel(draft, print = false) {
   body.append(counters, element("p", "По источникам · " + data.source_count + " операций. Остальные строки требуют проверки исходных данных."));
   if (draft.retrieval) {
     const search = draft.retrieval;
-    body.append(element("p", "Поиск Qwen · " + search.requests + " запросов · " + search.tokens +
-      " токенов · " + number(search.cost_rub) + " ₽ · " + number(search.seconds) + " с"));
+    body.append(element("p", "Поиск Qwen · запросов " + search.requests + " · токенов " + search.tokens +
+      " · " + number(search.cost_rub) + " ₽ · " + number(search.seconds) + " с"));
   }
   if (draft.time_history?.length) {
     const lines = [];

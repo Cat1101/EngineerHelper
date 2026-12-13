@@ -248,7 +248,9 @@ def operation_details(op, row):
             )
         for question, scopes in search.get("remaining", {}).items():
             lines.append(f"Уточнить · {question} · {', '.join(scopes)}")
-        for events in search["events"]:
+        for target in search.get("prefetch_errors", []):
+            lines.append(f"Не удалось заранее проверить таблицу · {target}")
+        for events in [search.get("initial_tables", []), *search["events"]]:
             for event in events:
                 output = event["result"]
                 lines.extend(output.get("issues", []))

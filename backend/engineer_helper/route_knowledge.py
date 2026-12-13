@@ -37,6 +37,7 @@ class SearchLimits:
     rubles: float = 4
     rounds: int = 3
     visuals: int = 2
+    prefetch: bool = True
 
     def __post_init__(self):
         for value in (self.seconds, self.tokens, self.rubles):
@@ -46,6 +47,13 @@ class SearchLimits:
                 )
         if not 0 <= self.rounds <= 3 or not 0 <= self.visuals <= 2:
             raise ValueError("Разрешены до трёх раундов и двух сверок")
+
+
+def command_signature(command):
+    keys = ("tool", "parameter", "kind", "query", "id", "evidence_id")
+    if command.get("tool") == "lookup_table":
+        keys = ("tool", "parameter", "kind")
+    return canonical({key: command.get(key) for key in keys})
 
 
 def outgoing_links(results):
@@ -294,6 +302,23 @@ class RouteSearch:
                 offered.add(hit["id"])
         return result
 
+    def initial_tables(self, fields, context, offered, log):
+        """Find eligible rows locally before the first choice by the model."""
+        results = []
+        for target in missing_targets(fields):
+            if self.exhausted():
+                break
+            command = {"tool": "lookup_table", "parameter": target}
+            try:
+                output = self.execute(
+                    command, fields, context, offered, log, []
+                )
+            except (ValueError, PermissionError, sqlite3.Error, OSError):
+                log.setdefault("prefetch_errors", []).append(target)
+                continue
+            results.append({"call": command, "result": output})
+        return results
+
     def run(self, ask, operation, stock):
         before = self.requests, self.tokens, self.rubles
         started = perf_counter()
@@ -344,6 +369,10 @@ class RouteSearch:
         seen = set()
         results = []
         images = []
+        if self.limits.prefetch and self.limits.rounds:
+            results = self.initial_tables(fields, context, offered, log)
+            log["initial_tables"] = results
+            seen.update(command_signature(event["call"]) for event in results)
         for _ in range(self.limits.rounds):
             if self.exhausted():
                 log["stop"] = "Бюджет поиска исчерпан или расход неизвестен"
@@ -366,6 +395,9 @@ class RouteSearch:
                     task, images, min(1200, self.limits.tokens - self.tokens)
                 )
                 self.account(usage)
+                if index_version(self.store, self.encoder) != self.version:
+                    log["stop"] = "Изменилась редакция, повторить поиск"
+                    break
                 log["visual_checks"].extend(
                     review_images(self.store, results, reply)
                 )
@@ -394,19 +426,7 @@ class RouteSearch:
                         }
                     )
                     continue
-                signature = canonical(
-                    {
-                        key: command.get(key)
-                        for key in (
-                            "tool",
-                            "parameter",
-                            "kind",
-                            "query",
-                            "id",
-                            "evidence_id",
-                        )
-                    }
-                )
+                signature = command_signature(command)
                 if signature in seen:
                     continue
                 seen.add(signature)

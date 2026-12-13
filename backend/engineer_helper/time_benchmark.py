@@ -18,6 +18,7 @@ from .norm_sources import norm_sources
 from .plant_catalog import Catalog
 from .plant_documents import PlantDocuments
 from .qwen import QwenClient, load_environment
+from .route_knowledge import SearchLimits
 from .server import AnalysisServer
 
 
@@ -143,6 +144,14 @@ def main():
     parser.add_argument("--handbook", type=Path)
     parser.add_argument("--knowledge-db", type=Path)
     parser.add_argument("--knowledge-encoder", type=Path)
+    parser.add_argument(
+        "--knowledge-prefetch",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+    )
+    parser.add_argument(
+        "--knowledge-rounds", type=int, choices=range(4), default=3
+    )
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument(
         "--variant",
@@ -194,6 +203,9 @@ def main():
         if args.knowledge_db
         else None,
         knowledge_qwen=bool(args.knowledge_db),
+        knowledge_limits=SearchLimits(
+            prefetch=args.knowledge_prefetch, rounds=args.knowledge_rounds
+        ),
         encoder=LocalEncoder(args.knowledge_encoder)
         if args.knowledge_encoder
         else None,
