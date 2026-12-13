@@ -5,6 +5,7 @@ from collections import defaultdict
 from copy import deepcopy
 from math import isclose
 
+from .finishing_allowance import allowance_issue
 from .plant_resources import MODEL_ERRORS, check_text
 from .route_plan import positive
 from .time_coverage import CUTTING, final_interval
@@ -46,6 +47,10 @@ def check_turning_scope(operation):
 def conflicts(steps, start, target):
     expected = start
     issues = []
+    final = positive(steps[-1].get("after")) if steps else None
+    finishing_target = target
+    if final and target[0] <= final <= target[1]:
+        finishing_target = [final, final]
     for row in steps:
         before = positive(row.get("before"))
         after = positive(row.get("after"))
@@ -55,6 +60,11 @@ def conflicts(steps, start, target):
             issues.append(
                 f"{row['key']} · разрыв от Ø{expected:g} до Ø{before:g}"
             )
+        issue = allowance_issue(
+            row.get("finishing_allowance"), finishing_target, before, after
+        )
+        if issue:
+            issues.append(f"{row['key']} · {issue}")
         expected = after
     if not expected or not target[0] <= expected <= target[1]:
         issues.append("Не получен размер в допуске выноски")
@@ -77,6 +87,12 @@ def chain_candidates(operations, requests, stock):
             ref = item["drawing_ref"]
             identity = item["surface_id"]
             pair = (identity, ref)
+            if item.get("finishing_allowance"):
+                target = final_interval(item["labels"].get(ref, ""))
+                if allowance_issue(
+                    item["finishing_allowance"], target, start, None
+                ):
+                    blocked.add(pair)
             if item.get("zones"):
                 blocked.update(
                     (zone["surface_id"], zone["drawing_ref"])
@@ -113,6 +129,11 @@ def chain_candidates(operations, requests, stock):
                     "label": label,
                     "kind": kind,
                     "phase": item.get("turning_phase"),
+                    **(
+                        {"finishing_allowance": item["finishing_allowance"]}
+                        if item.get("finishing_allowance")
+                        else {}
+                    ),
                     "before": positive(raw.get("before")),
                     "after": positive(raw.get("after")),
                     "mode_reference": check_text(
@@ -158,6 +179,7 @@ def validated_chain(chain, proposal):
                 "before": positive(raw.get("before")),
                 "after": positive(raw.get("after")),
                 "mode_reference": reason,
+                "finishing_allowance": original.get("finishing_allowance"),
             }
         )
     if conflicts(steps, chain["stock_mm"], chain["target_mm"]):

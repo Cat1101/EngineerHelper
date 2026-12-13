@@ -13,6 +13,9 @@ from engineer_helper.time_acceptance import (
     label_matches,
     recheck_route,
     reference_coverage,
+    selected_parts,
+    timing_comparison,
+    transition_label,
 )
 from engineer_helper.trial_integrity import audit_series
 
@@ -48,6 +51,54 @@ class AcceptanceTest(unittest.TestCase):
                     }
                 )
             self.assertTrue(audit_series({0: runs}, 1)["complete"])
+            second = root / "sources" / "other.pdf"
+            second.write_bytes(b"other drawing")
+            manifest["sha256"][second.name] = sha256(
+                second.read_bytes()
+            ).hexdigest()
+            other_runs = []
+            for index, run in enumerate(runs):
+                run["draft"]["versions"] = {
+                    "drawing": manifest["sha256"][drawing.name],
+                    "formulas": "same",
+                }
+                other = root / f"other-{index}"
+                other.mkdir()
+                (other / "call-01.response.json").write_text(
+                    json.dumps({"id": f"other-{index}"}), encoding="utf-8"
+                )
+                other_runs.append(
+                    {
+                        **run,
+                        "draft": {
+                            "retrieval": {"index": "a"},
+                            "versions": {
+                                "drawing": manifest["sha256"][second.name],
+                                "formulas": "same",
+                            },
+                        },
+                        "meta": {"requests": 1, "drawing": second.name},
+                        "path": str(other),
+                    }
+                )
+            parts = {0: runs, 1: other_runs}
+            self.assertTrue(audit_series(parts, 2)["complete"])
+            other_runs[0]["draft"]["versions"]["drawing"] = manifest["sha256"][
+                drawing.name
+            ]
+            self.assertIn(
+                "чертёж не совпадает", str(audit_series(parts, 2)["issues"])
+            )
+            self.assertFalse(audit_series({0: runs}, 2)["complete"])
+            selected = selected_parts([2], [{}, {}])
+            audit = audit_series({1: runs}, 2, selected=selected)
+            self.assertTrue(audit["complete"])
+            self.assertEqual(audit["selected_parts"], [2])
+            self.assertEqual(audit["catalog_size"], 2)
+            with self.assertRaises(ValueError):
+                selected_parts([0], [{}, {}])
+            with self.assertRaises(ValueError):
+                selected_parts([3], [{}, {}])
             self.assertFalse(audit_series({0: runs[:1]}, 1)["complete"])
             response.write_text(json.dumps({"id": "0"}), encoding="utf-8")
             drawing.write_bytes(b"modified")
@@ -148,6 +199,41 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual(check["refs"], ["a", None])
         self.assertIn("Нет отдельной привязки", str(check["open"]))
         self.assertIn("перехода", str(check["open"]))
+
+    def test_common_pass_counts_all_zones_once(self):
+        zones = [{"drawing_ref": "b"}, {"drawing_ref": "a"}]
+        step = {"drawing_ref": "a", "zones": zones}
+        self.assertEqual(transition_label(step), "общий проход (a, b) × 1")
+        self.assertNotEqual(transition_label(step), transition_label(zones[1]))
+
+    def test_setup_spread_is_independent_of_missing_piece_and_phase(self):
+        def trial(minutes, phase, repeats=1):
+            operation = {
+                "kind": "turning",
+                "turning_phase": phase,
+                "work": [[{"drawing_ref": "a", "count": repeats}]],
+            }
+            row = {
+                "number": "010",
+                "status": "incomplete",
+                "states": {"setup": "estimate", "piece": "incomplete"},
+                "setup": minutes,
+                "piece": None,
+            }
+            return {
+                "draft": {"surfaces": [], "operations": [operation]},
+                "standard": {"rows": [row]},
+            }
+
+        runs = [trial(5, "rough"), trial(6, "rough"), trial(7, "finish")]
+        groups = timing_comparison(runs)
+        self.assertEqual(len(groups), 2)
+        self.assertEqual({group["metric"] for group in groups}, {"setup"})
+        self.assertEqual({group["spread"] for group in groups}, {1, None})
+        runs[1] = trial(6, "rough", repeats=2)
+        self.assertTrue(
+            all(g["spread"] is None for g in timing_comparison(runs))
+        )
 
     def test_missing_and_repeated_elements_differ(self):
         runs = [

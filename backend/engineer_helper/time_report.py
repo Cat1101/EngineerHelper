@@ -6,7 +6,7 @@ from html import escape
 from pathlib import Path
 
 from .acceptance_coverage import independent_coverage
-from .time_acceptance import assigned_sources, compare
+from .time_acceptance import assigned_sources, compare, timing_comparison
 from .trial_integrity import audit_series
 
 STYLE = """
@@ -248,7 +248,9 @@ def operation_details(op, row):
             )
         for question, scopes in search.get("remaining", {}).items():
             lines.append(f"Уточнить · {question} · {', '.join(scopes)}")
-        for events in search["events"]:
+        for target in search.get("prefetch_errors", []):
+            lines.append(f"Не удалось заранее проверить таблицу · {target}")
+        for events in [search.get("initial_tables", []), *search["events"]]:
             for event in events:
                 output = event["result"]
                 lines.extend(output.get("issues", []))
@@ -808,37 +810,29 @@ def variation(runs):
             f"{title} · {len(items)} расхождений",
             table(["Признак", "Число появлений"], rows),
         )
-    body += "<p>Частичные суммы относятся к разным наборам операций. Для сравнения времени ниже приведены Тшт рассчитанных строк одного вида и одной группы выносок. Прочерк означает отсутствие сопоставимого расчёта.</p>"
-    series = {}
-    for index, trial in enumerate(runs):
-        if not trial.get("draft"):
-            continue
-        draft = trial["draft"]
-        surfaces = {
-            row["id"]: row["dimension_refs"] for row in draft["surfaces"]
-        }
-        for op, row in zip(draft["operations"], trial["standard"]["rows"]):
-            if row["status"] == "incomplete":
-                continue
-            refs = sorted(
-                {
-                    key
-                    for identity in op["surface_ids"]
-                    for key in surfaces[identity]
-                }
-            )
-            key = row["title"] + " · " + ", ".join(refs)
-            times = series.setdefault(key, [None] * len(runs))
-            times[index] = (times[index] or 0) + row["piece"]
+    body += (
+        "<p>Тшт и Тпз сопоставлены отдельно по виду обработки и выноскам. "
+        "Для переходов учитываются стадия, разбивка по установам и повторы. "
+        "Одинаковые операции внутри одного запуска не объединены. "
+        "Размах указан при наличии хотя бы двух сопоставимых значений.</p>"
+    )
+    series = timing_comparison(runs)
     if not series:
         return body + "<p>Нет рассчитанных строк для оценки разброса.</p>"
     rows = []
-    for key, times in series.items():
-        values = [value for value in times if value is not None]
-        spread = max(values) - min(values) if len(values) > 1 else None
-        rows.append([key, *times, spread])
+    for group in series:
+        times = [
+            f"{item['number']} · {text(item['minutes'])} · {STATUS[item['status']]}"
+            if item
+            else None
+            for item in group["runs"]
+        ]
+        label = (
+            "Тшт, мин/шт." if group["metric"] == "piece" else "Тпз, мин/партию"
+        )
+        rows.append([group["group"], label, *times, group["spread"]])
     labels = [f"№ {i + 1}" for i in range(len(runs))]
-    return body + table(["Группа", *labels, "Размах, мин"], rows)
+    return body + table(["Группа", "Показатель", *labels, "Размах, мин"], rows)
 
 
 def labor_rows(parts, criteria):
@@ -979,7 +973,9 @@ def coverage_table(parts, criteria):
     )
 
 
-def write_reports(root, parts, criteria, baseline=(), additional=()):
+def write_reports(
+    root, parts, criteria, baseline=(), additional=(), *, selected=None
+):
     root.mkdir(exist_ok=True, parents=True)
     links = []
     all_rows = []
@@ -1048,8 +1044,13 @@ def write_reports(root, parts, criteria, baseline=(), additional=()):
             if "draft" in trial
         ),
     )
-    audit = audit_series(parts, len(criteria))
+    audit = audit_series(parts, len(criteria), selected=selected)
     summary += "<h2>Проверка контрольной серии</h2>"
+    names = [criteria[index - 1]["title"] for index in audit["selected_parts"]]
+    summary += (
+        f"<p>Выбрано листов {len(names)} из {len(criteria)} · "
+        f"{text(', '.join(names))}. Результаты относятся только к этим листам.</p>"
+    )
     summary += (
         f"<p>Основных запусков {audit['runs']} · "
         f"уникальных ответов API {audit['distinct_responses']}</p>"
@@ -1139,6 +1140,7 @@ def write_reports(root, parts, criteria, baseline=(), additional=()):
                     {
                         "title": criteria[index]["title"],
                         "differences": compare(runs),
+                        "timing": timing_comparison(runs),
                         "results": [
                             {
                                 key: value

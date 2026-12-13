@@ -9,6 +9,7 @@ FORMULA_MODULES = (
     "axial_lengths",
     "batch_setups",
     "diameter_review",
+    "finishing_allowance",
     "machining_time",
     "metric_parameters",
     "nii_links",

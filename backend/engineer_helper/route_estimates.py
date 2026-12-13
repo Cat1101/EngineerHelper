@@ -6,6 +6,7 @@ import re
 from .axial_lengths import axial_spans, check_length, length_candidates
 from .batch_setups import apply_batch_setups, batch_option, batch_selection
 from .diameter_review import reconcile_diameters
+from .finishing_allowance import allowance_issue
 from .machining_time import METHODS, calculate_operation, transition
 from .plant_resources import MODEL_ERRORS, check_text
 from .route_knowledge import questions
@@ -58,6 +59,11 @@ def requests_for(operation, labels):
                 ],
                 "common_basis": item.get("common_basis"),
                 "turning_phase": operation.get("turning_phase"),
+                **(
+                    {"finishing_allowance": operation["finishing_allowance"]}
+                    if "finishing_allowance" in operation
+                    else {}
+                ),
             }
 
 
@@ -68,6 +74,11 @@ def estimate_request(operation, labels):
         "action": operation.get("action"),
         "setups": [s["name"] for s in operation.get("setups", [])],
         "hold": operation.get("hold"),
+        **(
+            {"allowance_issues": operation["allowance_issues"]}
+            if operation.get("allowance_issues")
+            else {}
+        ),
         "steps": list(requests_for(operation, labels)),
         "resources": {
             item["id"]: item.get("text") or item.get("name")
@@ -178,14 +189,24 @@ def read_step(operation, request, raw):
         )
     if step.get("turning_phase") == "rough" and step["cut"] == "precision":
         issues.append("Чистовой рез противоречит черновому переходу")
-    if kind == "turning" and step.get("cut") and positive(step.get("after")):
+    if kind == "turning" and step.get("cut"):
         zones = request.get("zones") or [request]
         for zone in zones:
             target = final_interval(
                 zone["labels"].get(zone["drawing_ref"], "")
             )
-            after = positive(step["after"])
-            if target and after < target[0]:
+            after = positive(step.get("after"))
+            if not step["internal"]:
+                issue = allowance_issue(
+                    request.get("finishing_allowance"),
+                    target,
+                    positive(step.get("before")),
+                    after,
+                    common=bool(request.get("zones")),
+                )
+                if issue:
+                    issues.append(f"{zone['drawing_ref']} · {issue}")
+            if target and after and after < target[0]:
                 issues.append(
                     f"{zone['drawing_ref']} · Ø{after:g} меньше нижней границы Ø{target[0]:g} мм"
                 )

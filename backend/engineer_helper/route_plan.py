@@ -4,9 +4,10 @@ import math
 import re
 from copy import deepcopy
 
+from .finishing_allowance import allowance_issue, declared_allowance
 from .plant_resources import check_text
 from .surfaces import known_ids
-from .time_coverage import CUTTING
+from .time_coverage import CUTTING, final_interval
 
 GROUP = re.compile(r"(\d+)\s*(?:отв|сфер|паз|шт)", re.IGNORECASE)
 
@@ -138,6 +139,10 @@ def turning_work(items, raw, operation):
     phase = raw.get("turning_phase")
     if phase in ("rough", "finish"):
         operation["turning_phase"] = phase
+    if phase == "rough":
+        allowance = declared_allowance(operation.get("action"))
+        if allowance:
+            operation["finishing_allowance"] = allowance
     if not raw.get("common_pass"):
         return items
     reason = check_text(raw.get("common_basis"), 300)
@@ -169,6 +174,26 @@ def turning_work(items, raw, operation):
     ]
 
 
+def check_rough_stock(operation, stock, items, evidence):
+    allowance = operation.get("finishing_allowance")
+    if (
+        not allowance
+        or not isinstance(stock, dict)
+        or stock.get("form") != "round"
+    ):
+        return
+    diameter = positive(stock.get("diameter"))
+    for item in items:
+        for zone in item.get("zones") or [item]:
+            ref = zone["drawing_ref"]
+            target = final_interval(evidence[ref]["label"])
+            issue = allowance_issue(allowance, target, diameter, None)
+            if issue:
+                message = f"{zone['surface_id']} / {ref} · {issue}"
+                operation.setdefault("allowance_issues", []).append(message)
+                operation.setdefault("checks", []).append(message)
+
+
 def plan_work(plan, operations, surfaces, evidence, variant):
     by_id = {row["id"]: row for row in surfaces}
     for operation, raw in zip(operations, plan["operations"]):
@@ -181,6 +206,7 @@ def plan_work(plan, operations, surfaces, evidence, variant):
             continue
         if operation["kind"] == "turning":
             items = turning_work(items, raw, operation)
+            check_rough_stock(operation, plan.get("stock"), items, evidence)
         requested = raw.get("setups")
         setups = []
         if isinstance(requested, list):
