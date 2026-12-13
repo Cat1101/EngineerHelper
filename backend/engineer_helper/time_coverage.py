@@ -346,6 +346,47 @@ def check_chains(identity, entries, draft, surface):
     ]
 
 
+def independent_rough_cut(entries, draft):
+    """Keep only an independently valid rough cut preceding planned finishing."""
+    if len(entries) < 2:
+        return False
+    _, first, result = entries[0]
+    stock = draft.get("stock", {})
+    ref = first.get("drawing_ref")
+    if (
+        not ref
+        or first.get("turning_phase") != "rough"
+        or first.get("method") != "turning"
+        or first.get("internal")
+        or first.get("issues")
+        or stock.get("form") != "round"
+        or not stock.get("diameter")
+        or stock.get("within_limits") is False
+        or metric(result, "Припуск на сторону") is None
+    ):
+        return False
+    following = entries[1][1]
+    if (
+        following.get("drawing_ref") != ref
+        or following.get("method") != "turning"
+        or following.get("turning_phase") != "finish"
+        or following.get("internal")
+    ):
+        return False
+    label = draft.get("evidence", {}).get(ref, {}).get("label", "")
+    target = final_interval(label)
+    before = decimal(first["before"])
+    after = decimal(first["after"])
+    return bool(
+        target
+        and before == stock["diameter"]
+        and before > after > target[1]
+        and not check_finishing_allowance(
+            first, draft["evidence"], before, after, None
+        )
+    )
+
+
 def route_coverage(draft):
     chains = {
         row["id"]: []
@@ -376,7 +417,12 @@ def route_coverage(draft):
         )
         if reason:
             surface_gaps[identity] = reason
-            for key, _, _ in entries:
+            affected = (
+                entries[1:]
+                if independent_rough_cut(entries, draft)
+                else entries
+            )
+            for key, _, _ in affected:
                 number = key.split("/")[0]
                 time_gaps.setdefault(number, []).append(
                     f"{identity} · {reason}"
