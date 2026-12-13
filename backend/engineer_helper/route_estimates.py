@@ -671,37 +671,104 @@ def estimate_route(
             )
 
 
+def plan_batches(ask, candidates):
+    if not candidates:
+        return
+    tasks = {
+        number: {
+            key: row[key]
+            for key in (
+                "batch_size",
+                "batch_option",
+                "contacts",
+                "equipment",
+                "operation",
+            )
+        }
+        for number, (_, row) in candidates.items()
+    }
+    try:
+        answer = ask({"stage": "batch_plan", "operations": tasks})
+    except MODEL_ERRORS:
+        answer = {}
+    for number, (operation, request) in candidates.items():
+        fields = operation["calculation"]["fields"]
+        proposal = answer.get(number) if isinstance(answer, dict) else None
+        operation["batch_proposal"] = proposal
+        option = request.pop("batch_option")
+        positions = batch_selection(option, proposal)
+        if not positions:
+            operation["action_issues"] = [
+                "Не подтверждена раздельная наладка по установам"
+            ]
+            continue
+        if not apply_batch_setups(fields, positions, proposal["reason"]):
+            operation["action_issues"] = [
+                "Для заявленной сложности и состава наладки нет строки карты 2"
+            ]
+            continue
+        operation["calculation"] = calculate_operation(fields)
+        request["batch_setups"] = option
+        request["actions"] = action_request(fields)
+        request["conditions"] = proposal["reason"]
+        request["fixture"] = {
+            "type": fields["time_basis"]["conditions"]["fixture"]
+        }
+
+
+def action_inputs(operation):
+    fields = operation.get("calculation", {}).get("fields", {})
+    required = action_request(fields)
+    if not required:
+        return None
+    request = {
+        "actions": required,
+        "conditions": fields["conditions"],
+        "covered": list(fields["time_basis"]["references"]),
+        "operation": operation.get("action"),
+        "setups": operation.get("setups", []),
+        "equipment": fields.get("machine_table", {}).get("model"),
+        "fixture": fields["time_basis"]["conditions"],
+    }
+    if operation.get("scope_review"):
+        contacts = contact_sizes(operation)
+        if not contacts or any(
+            not positive(size)
+            for contact in contacts
+            for size in contact["diameters_mm"].values()
+        ):
+            operation["action_issues"] = [
+                "Не определены диаметры зажима по установам"
+            ]
+            return None
+        request["contacts"] = contacts
+        option = batch_option(fields, contacts)
+        if (
+            option
+            and not operation.get("hold")
+            and operation["calculation"]["summary"][0]["value"]
+        ):
+            request["batch_option"] = option
+            request["batch_size"] = fields.get("batch_size")
+    return request
+
+
 def request_actions(ask, operations, stock):
     requests = {}
+    candidates = {}
     for operation in operations:
-        fields = operation.get("calculation", {}).get("fields", {})
-        required = action_request(fields)
-        if required:
-            requests[operation["number"]] = {
-                "actions": required,
-                "conditions": fields["conditions"],
-                "covered": fields["time_basis"]["references"],
-                "operation": operation.get("action"),
-                "setups": operation.get("setups", []),
-                "equipment": fields.get("machine_table", {}).get("model"),
-                "fixture": fields["time_basis"]["conditions"],
-            }
-            if operation.get("scope_review"):
-                contacts = contact_sizes(operation)
-                if not contacts or any(
-                    not positive(size)
-                    for contact in contacts
-                    for size in contact["diameters_mm"].values()
-                ):
-                    del requests[operation["number"]]
-                    continue
-                request = requests[operation["number"]]
-                request["contacts"] = contacts
-                option = batch_option(fields, contacts)
-                if option:
-                    request["batch_option"] = option
-                    request["batch_size"] = fields.get("batch_size")
-                    request["conditions"] = operation["scope_review"]["reason"]
+        request = action_inputs(operation)
+        if not request:
+            continue
+        number = operation["number"]
+        if "batch_option" in request:
+            candidates[number] = (operation, request)
+        else:
+            requests[number] = request
+    plan_batches(ask, candidates)
+    for number, (_, request) in candidates.items():
+        if request.get("batch_setups"):
+            requests[number] = request
     if not requests:
         return
     try:
@@ -719,18 +786,6 @@ def request_actions(ask, operations, stock):
             continue
         fields = operation["calculation"]["fields"]
         raw = screened[number]
-        decision = raw.get("setup_plan")
-        option = requests[number].get("batch_option", [])
-        positions = batch_selection(option, decision)
-        if positions:
-            if not apply_batch_setups(fields, positions, decision["reason"]):
-                operation["action_issues"].append(
-                    "Для заявленной сложности и состава наладки нет строки карты 2"
-                )
-                continue
-            raw = {
-                key: value for key, value in raw.items() if key != "setup_plan"
-            }
         if isinstance(raw, dict) and "alternatives" in raw:
             bounds = action_scenarios(fields, raw)
             if bounds:

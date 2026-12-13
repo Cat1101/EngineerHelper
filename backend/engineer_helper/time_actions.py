@@ -4,7 +4,6 @@ import re
 from copy import deepcopy
 from math import fsum
 
-from .batch_setups import batch_selection
 from .diameter_review import EXTRA_CUTS
 from .machining_time import calculate_operation
 from .parameters import compare_scenarios
@@ -146,19 +145,17 @@ def screen_actions(request, proposal):
     """Keep feedback about rejected actions outside the numerical inputs."""
     issues = []
     checked = dict(proposal) if isinstance(proposal, dict) else {}
-    decision = checked.get("setup_plan")
-    separate = batch_selection(request.get("batch_option"), decision)
-    if separate and any(
-        key in checked for key in ("prepare", "adjust", "finish", "change")
-    ):
-        issues.append(
-            "Повторно начислены действия, включённые в отдельные наладки"
+    if request.get("batch_setups"):
+        unexpected = set(checked).difference(
+            request["actions"], {"alternatives"}
         )
-        checked.pop("setup_plan")
-        separate = None
+        if unexpected:
+            issues.append(
+                "Не запрошены при раздельной наладке · "
+                + ", ".join(sorted(unexpected))
+            )
+            return {}, issues
     for key, spec in request["actions"].items():
-        if separate and key in ("change", "prepare", "adjust", "finish"):
-            continue
         raw = checked.get(key)
         name = spec["name"]
         if not isinstance(raw, dict):
@@ -190,7 +187,9 @@ def screen_actions(request, proposal):
         if errors:
             issues.append(" · ".join([name, *errors]))
             checked.pop(key, None)
-    if len(request.get("setups", [])) > 1 or request.get("contacts"):
+    if not request.get("batch_setups") and (
+        len(request.get("setups", [])) > 1 or request.get("contacts")
+    ):
         decision = checked.get("setup_plan")
         if (
             not isinstance(decision, dict)
@@ -199,12 +198,12 @@ def screen_actions(request, proposal):
         ):
             checked.pop("setup_plan", None)
             issues.append("Не обоснована схема наладки")
-        elif not decision["shared"] and not separate:
+        elif not decision["shared"]:
             issues.append("Модель не подтвердила общую наладку")
-        elif decision["shared"] and decision.get("strategy") == "per_setup":
+        elif decision.get("strategy") == "per_setup":
             checked.pop("setup_plan")
             issues.append("Нельзя объединять раздельные наладки")
-        elif not separate and request.get("contacts"):
+        elif request.get("contacts"):
             reason = decision["reason"]
             if re.search(
                 r"(?:диапазон\w*|рассчитан\w*)[^.]{0,40}\d+\s*(?:мм|[-–—])",
@@ -225,15 +224,16 @@ def repair_request(request, checked, issues):
         for key, spec in request["actions"].items()
         if not isinstance(checked.get(key), dict)
     }
-    setup_needed = len(request["setups"]) > 1 and "setup_plan" not in checked
+    setup_needed = (
+        len(request["setups"]) > 1
+        and not request.get("batch_setups")
+        and "setup_plan" not in checked
+    )
     if not missing and not setup_needed:
         return None
     plan = checked.get("setup_plan")
     if isinstance(plan, dict) and plan.get("shared") is False:
-        if not batch_selection(request.get("batch_option"), plan):
-            return None
-        for key in ("prepare", "adjust", "finish", "change"):
-            missing.pop(key, None)
+        return None
     task = {
         key: request[key]
         for key in (
@@ -243,7 +243,7 @@ def repair_request(request, checked, issues):
             "contacts",
             "setups",
             "covered",
-            "batch_option",
+            "batch_setups",
             "batch_size",
         )
         if key in request

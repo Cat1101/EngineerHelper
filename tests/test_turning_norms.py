@@ -108,6 +108,14 @@ class TurningTests(unittest.TestCase):
 
     def batch_answer(self, task):
         request = task["operations"]["005"]
+        if task["stage"] == "actions":
+            self.assertEqual(
+                set(request["actions"]),
+                {"mount", "remove", "measure", "position"},
+            )
+            return {"005": self.manual_actions(request)}
+        self.assertEqual(task["stage"], "batch_plan")
+        self.assertNotIn("actions", request)
         rows = [
             {
                 "insert": data["insert"],
@@ -124,7 +132,10 @@ class TurningTests(unittest.TestCase):
             "reason": "Обработка партии в два этапа",
             "positions": rows,
         }
-        actions = {
+        return {"005": decision}
+
+    def manual_actions(self, request):
+        return {
             key: {
                 **spec,
                 "seconds": 12,
@@ -133,9 +144,7 @@ class TurningTests(unittest.TestCase):
                 "verify": "Хронометраж",
             }
             for key, spec in request["actions"].items()
-            if key != "change"
         }
-        return {"005": {**actions, "setup_plan": decision}}
 
     def test_one_setup_charge_per_position_for_consecutive_batches(self):
         op = self.batch_operation()
@@ -178,12 +187,12 @@ class TurningTests(unittest.TestCase):
                 if task.get("repair"):
                     return {}
                 reply = self.batch_answer(task)
-                plan = reply["005"]["setup_plan"]
+                plan = reply["005"]
                 if problem == "insert":
                     plan["positions"][0]["insert"] = "other"
                 if problem == "complexity":
                     plan["positions"][1]["complexity"] = "complex"
-                if problem == "duplicate":
+                if problem == "duplicate" and task["stage"] == "actions":
                     reply["005"]["change"] = reply["005"]["mount"]
                 if problem == "count":
                     plan["positions"].pop()
@@ -191,7 +200,13 @@ class TurningTests(unittest.TestCase):
 
             with self.subTest(problem=problem):
                 request_actions(consult, [op], {})
-                self.assertIsNone(op["calculation"]["summary"][2]["value"])
+                if problem == "duplicate":
+                    self.assertIsNone(op["calculation"]["summary"][1]["value"])
+                    self.assertEqual(
+                        op["calculation"]["summary"][2]["value"], 21
+                    )
+                else:
+                    self.assertIsNone(op["calculation"]["summary"][2]["value"])
                 self.assertTrue(op["action_issues"])
 
     def test_select_cells_and_exclude_double_count(self):

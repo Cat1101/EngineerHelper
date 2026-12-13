@@ -750,6 +750,7 @@ def stage_instructions(stage):
         )
     if stage not in {
         "estimate",
+        "batch_plan",
         "actions",
         "knowledge",
         "explain",
@@ -759,6 +760,9 @@ def stage_instructions(stage):
     header = common.partition("## Границы исполнения")[0]
     inputs, _, explanation = estimates.partition("## Этап explain")
     inputs, _, actions = inputs.partition("## Этап actions")
+    inputs, _, batch = inputs.partition("## Этап batch_plan")
+    if stage == "batch_plan":
+        return header + "## Этап batch_plan" + batch
     inputs, _, diameters = inputs.partition("## Этап diameter_review")
     if stage == "diameter_review":
         return header + "## Этап diameter_review" + diameters
