@@ -268,13 +268,24 @@ def moved_callouts_match(action, refs, drawing):
     return explicit.issubset(refs)
 
 
+def replacement_reason(proposal):
+    """Require an explicit, unambiguous decision and keep its justification."""
+    flags = [
+        proposal[key]
+        for key in ("replace_common_pass", "common_pass_replaced")
+        if key in proposal
+    ]
+    if not flags or any(value is not True for value in flags):
+        return ""
+    if "common_pass_reason" in proposal or "common_pass_replaced" in proposal:
+        return check_text(proposal.get("common_pass_reason"), 600)
+    return check_text(proposal.get("reason"), 600)
+
+
 def separate_work(raw, request, proposal, variant):
     if not isinstance(proposal, dict):
         return None
-    if (
-        "common_pass" in request
-        and proposal.get("replace_common_pass") is not True
-    ):
+    if "common_pass" in request and not replacement_reason(proposal):
         return None
     reason = check_text(proposal.get("reason"), 600)
     work = proposal.get("work")
@@ -347,9 +358,10 @@ def separate_work(raw, request, proposal, variant):
     if "common_pass" in request:
         longitudinal["common_pass"] = False
         longitudinal.pop("common_basis", None)
-        longitudinal["scope_review"]["replaced_common_pass"] = request[
-            "common_pass"
-        ]
+        longitudinal["scope_review"]["replaced_common_pass"] = {
+            **request["common_pass"],
+            "reason": replacement_reason(proposal),
+        }
     return [*before, longitudinal, *after]
 
 
@@ -434,6 +446,46 @@ def review_grips(ask, requests, proposals):
     return result
 
 
+def rejection_reasons(request, proposal):
+    cylinders = request["cylinders"]
+    assigned = expand_setups(proposal, cylinders)
+    issues = assignment_issues(assigned, cylinders)
+    if "common_pass" in request and not replacement_reason(proposal):
+        issues.append("Не подтверждена замена общего прохода")
+    work = proposal.get("work")
+    if isinstance(work, dict):
+        for key, action in request["work"].items():
+            row = work.get(key)
+            references = (
+                row.get("drawing_refs") if isinstance(row, dict) else None
+            )
+            refs = known_ids(references, request["drawing"], limit=32)
+            if (
+                not refs
+                or refs != references
+                or not moved_callouts_match(action, refs, request["drawing"])
+            ):
+                issues.append(f"Проверить выноски работы {key} · {action}")
+    return issues or ["Проверить зажим и обоснование разделения работ"]
+
+
+def review_warnings(answer):
+    rows = answer.get("checks") if isinstance(answer, dict) else None
+    if not isinstance(rows, list):
+        return []
+    warnings = []
+    for row in rows[:8]:
+        if isinstance(row, dict):
+            title = check_text(row.get("issue"), 180)
+            detail = check_text(row.get("detail"), 800)
+            message = " · ".join(filter(None, (title, detail)))
+        else:
+            message = check_text(row, 800)
+        if message:
+            warnings.append(message)
+    return warnings
+
+
 def review_turning_plan(
     ask, plan, surfaces, evidence, variant, maximum, *, audit=None
 ):
@@ -473,11 +525,7 @@ def review_turning_plan(
                     "Недостаточно места в маршруте для разделения работ"
                 ]
             elif isinstance(proposal, dict):
-                cylinders = request["cylinders"]
-                assigned = expand_setups(proposal, cylinders)
-                problems = assignment_issues(assigned, cylinders) or [
-                    "Проверить выноски, зажим и обоснование разделения работ"
-                ]
+                problems = rejection_reasons(request, proposal)
             audit[len(expanded)] = {
                 "initial": request["initial_issues"],
                 "rejected": problems,
@@ -495,4 +543,8 @@ def review_turning_plan(
             expanded.extend(split)
         else:
             expanded.append(raw)
-    return {**plan, "operations": expanded}
+    result = {**plan, "operations": expanded}
+    result.pop("scope_warnings", None)
+    if warnings := review_warnings(answer):
+        result["scope_warnings"] = warnings
+    return result

@@ -267,6 +267,41 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(history["basis"], raw["common_basis"])
         self.assertTrue(raw["common_pass"])
 
+    def test_separate_replacement_reason_requires_consistent_flags(self):
+        self.plan["operations"][0]["common_pass"] = True
+        proposal = dict(self.answer, common_pass_replaced=True)
+        self.assertEqual(self.run_review(proposal), self.plan)
+        proposal["common_pass_reason"] = "Нужны разные диаметры после съёма"
+        for flag in (False, 1, None, "true"):
+            conflicting = dict(proposal, replace_common_pass=flag)
+            self.assertEqual(self.run_review(conflicting), self.plan)
+        result = self.run_review(proposal)
+        review = result["operations"][1]["scope_review"]
+        self.assertEqual(
+            review["replaced_common_pass"]["reason"],
+            proposal["common_pass_reason"],
+        )
+
+    def test_review_warnings_survive_rejected_proposal(self):
+        def consult(task):
+            return {
+                "operations": {"1": None},
+                "checks": [
+                    {"issue": "Канавка", "detail": "Проверить глубину"},
+                    {"issue": 5},
+                    "Проверить закрепление",
+                ],
+            }
+
+        result = review_turning_plan(
+            consult, self.plan, self.surfaces, self.evidence, None, 18
+        )
+        self.assertEqual(
+            result["scope_warnings"],
+            ["Канавка · Проверить глубину", "Проверить закрепление"],
+        )
+        self.assertEqual(result["operations"], self.plan["operations"])
+
     def test_radius_and_groove_keep_their_own_drawing_refs(self):
         raw = self.plan["operations"][0]
         raw["action"] = "Точение ступеней. Радиусы R1 и R2. Канавка Ø45,8."

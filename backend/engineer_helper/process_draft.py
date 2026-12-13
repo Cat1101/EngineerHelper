@@ -1082,12 +1082,21 @@ def build_process_draft(
             if expanded is not plan:
                 plan = expanded
                 operations, checks = normalize_plan(plan, evidence)
+                checks.extend(plan.get("scope_warnings", []))
                 for op, raw in zip(operations, plan["operations"]):
                     if raw.get("scope_hold"):
                         op["hold"] = raw["scope_hold"]
                     if raw.get("scope_review"):
                         op["scope_review"] = raw["scope_review"]
                         op["checks"].append(raw["scope_review"]["reason"])
+                        replacement = raw["scope_review"].get(
+                            "replaced_common_pass"
+                        )
+                        if replacement:
+                            op["checks"].append(
+                                "Замена общего прохода · "
+                                + replacement["reason"]
+                            )
                 for index, event in scope_audit.items():
                     op = operations[index]
                     op["scope_audit"] = event
