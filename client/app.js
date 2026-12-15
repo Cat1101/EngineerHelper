@@ -843,6 +843,8 @@ async function buildProcess(drawing) {
   const { page, sha256 } = drawing.source;
   const variant = drawing.process_variant;
   if (drawing.process_variants?.length && !variant) return;
+  const previousDraft = activeProcess(drawing).draft;
+  if (previousDraft && !confirm("Пересобрать маршрут? Будет отправлен платный запрос к Qwen. После сборки потребуется повторная сверка.")) return;
   processRequests.add(drawing);
   processErrors.delete(drawing);
   renderDetails();
@@ -850,7 +852,6 @@ async function buildProcess(drawing) {
     const query = new URLSearchParams({ page });
     if (variant) query.set("variant", variant);
     let changes = processChanges(drawing);
-    const previousDraft = activeProcess(drawing).draft;
     if (previousDraft?.decisions?.length || previousDraft?.edited) {
       changes ||= { sha256, page, records: [], removed: [] };
       changes.decisions = previousDraft.decisions;
@@ -879,6 +880,7 @@ async function buildProcess(drawing) {
       throw new Error("Ответ относится к другому исполнению. Повторите построение.");
     }
     if (previousDraft) {
+      result.issue_comments = previousDraft.issue_comments || [];
       result.history = [...(previousDraft.history || []), {
         action: "Пересборка", author: result.model, at: new Date().toISOString(),
         note: "Сформирована новая версия. Требуется повторная сверка.",
@@ -1109,12 +1111,20 @@ function renderProcess(drawing) {
       renderDetails();
       persistDraft();
     },
+    comment: (issue, note) => {
+      if (!note || !canEdit() || current !== drawing || run.stale || processRequests.has(drawing)) return;
+      const event = record("Комментарий к замечанию", session.display_name, issue + " — " + note);
+      (run.draft.issue_comments ||= []).push({ issue, note, author: event.author, at: event.at });
+      persistDraft();
+      return event.author;
+    },
     decide: (issue, note) => {
-      if (current !== drawing || run.stale || processRequests.has(drawing)) return;
+      if (!canEdit() || current !== drawing || run.stale || processRequests.has(drawing)) return;
+      if (!confirm("Изменить решение? Расчёты и сверки будут сняты. Для обновления отдельно нажмите «Пересобрать по PDF».")) return;
       const draft = run.draft;
       withdrawApproval("Изменено решение по замечанию.");
       record("Решение по замечанию", session.display_name, issue + " — " + (note || "решение снято"));
-      draft.decisions = draft.decisions.filter(item => item.issue !== issue);
+      draft.decisions = (draft.decisions || []).filter(item => item.issue !== issue);
       if (note) draft.decisions.push({ issue, note });
       draft.decisions_pending = true;
       withdrawStandard(draft);
