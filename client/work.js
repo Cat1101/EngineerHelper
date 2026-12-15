@@ -119,7 +119,7 @@ export function queuePanel({ works, engineers, filter, imported, message, pendin
   return panel;
 }
 
-export function workPanel(state, { engineers, pending, selected, canAnalyze }, controls) {
+export function workPanel(state, { engineers, pending, selected, canAnalyze, reason }, controls) {
   const { work, viewed_version: viewed, history, conflict, unsaved } = state;
   const panel = node("section", "", "panel work-toolbar");
   const header = node("div", "", "work-title");
@@ -192,6 +192,7 @@ export function workPanel(state, { engineers, pending, selected, canAnalyze }, c
     }
   }
   for (const control of actions.querySelectorAll("button")) control.disabled = pending;
+  if (reason) actions.append(node("p", reason, "action-reason"));
   panel.append(actions);
   return panel;
 }

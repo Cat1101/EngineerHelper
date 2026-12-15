@@ -244,6 +244,11 @@ export function routeToolbar(draft, controls) {
   approve.disabled = edit.disabled || draft.decisions_pending || Boolean(draft.sequence_check || draft.localReview);
   actions.append(edit, approve);
   if (!controls.readOnly) section.append(actions);
+  if (!controls.readOnly && approve.disabled) {
+    section.append(element("p", controls.blocked || (draft.sequence_check
+      ? "Исправьте последовательность операций в редакторе маршрута."
+      : "Локальная сверка уже выполнена."), "action-reason"));
+  }
   section.append(element("p", "Заготовка · " + (draft.blank || "Требует уточнения")));
   if (draft.sequence_check) section.append(element("p", draft.sequence_check, "route-error"));
   if (draft.localReview && !controls.stale) {

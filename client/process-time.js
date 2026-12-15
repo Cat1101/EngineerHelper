@@ -388,8 +388,12 @@ export function calculationPanel(op, draft, controls) {
       section.append(missing);
     }
   }
-  if (controls.readOnly) return section;
+  if (controls.readOnly) {
+    section.append(element("p", controls.blocked, "action-reason"));
+    return section;
+  }
   section.append(edit);
+  if (edit.disabled) section.append(element("p", controls.blocked, "action-reason"));
   if (result?.fields.scenario && draft.parameter_version) {
     const decision = button("Решение технолога", () => decide(op, controls));
     decision.disabled = edit.disabled;

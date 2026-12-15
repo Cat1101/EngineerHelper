@@ -116,6 +116,7 @@ function surfaceTree(draft, review, controls) {
     });
     label.prepend(check);
     body.append(label);
+    if (check.disabled) body.append(node("p", controls.blocked, "action-reason"));
     entry.append(heading, body);
     tree.append(entry);
   }
@@ -310,6 +311,7 @@ function operationEntry(operation, draft, review, controls) {
   });
   label.prepend(checkbox);
   body.append(label);
+  if (checkbox.disabled && !operation.setups) body.append(node("p", controls.blocked, "action-reason"));
   detail.append(summary, body);
   entry.append(detail);
   return entry;
@@ -328,6 +330,7 @@ export function processPanel(draft, review, controls) {
   header.append(intro);
   if (!controls.readOnly) header.append(run);
   panel.append(header);
+  if (controls.readOnly) panel.append(node("p", controls.blocked, "action-reason"));
 
   if (controls.variants.length) {
     const field = node("label", "Исполнение", "editor-field process-variant-field");

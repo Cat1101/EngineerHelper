@@ -272,6 +272,14 @@ button.record:hover { background: #f0f7f3; }
 }
 .process-evidence [aria-pressed="true"] { border-color: var(--green); background: var(--pale); }
 .route-links .button { color: var(--green); }
+.action-reason {
+  margin: 4px 0;
+  color: #78470d;
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.present .action-reason { font-size: 15px; }
 .decision-field { display: grid; gap: 6px; margin-top: 6px; }
 .decision-field button { justify-self: start; }
 .decision-field textarea { width: 100%; resize: vertical; }

@@ -151,6 +151,20 @@ async function json(url, options) {
   return result;
 }
 
+function workRestriction() {
+  if (!workState) return "";
+  const { work, conflict, viewed_version: viewed } = workState;
+  if (conflict || viewed !== work.version) return "Открыта старая версия. Нажмите «Открыть актуальное состояние».";
+  if (work.status === "approved") return "Версия утверждена. Для изменений создайте новую работу.";
+  if (work.status === "in_review") return work.actions.includes("approve")
+    ? "Версия на проверке. Для правок верните её исполнителю."
+    : "Версия на проверке. Дождитесь решения старшего технолога.";
+  if (!canEdit()) return work.actions.includes("assign")
+    ? "Правки и отправка доступны исполнителю. Назначьте исполнителя."
+    : "Правки и отправка доступны исполнителю. Запросите назначение у старшего технолога.";
+  return "";
+}
+
 function canEdit() {
   return !workState || (!workState.conflict && workState.viewed_version === workState.work.version
     && workState.work.actions.includes("save"));
@@ -341,7 +355,10 @@ function renderWork() {
   ui.workControls.hidden = false;
   const selectedBox = current?.regions[selected]?.box || (current && activeProcess(current).draft?.evidence?.[selected]?.box);
   ui.workControls.replaceChildren(workPanel(workState, {
-    engineers: workEngineers, pending: workPending,
+    engineers: workEngineers, pending: workPending || processRequests.has(current),
+    reason: processRequests.has(current) ? "Дождитесь окончания сборки маршрута."
+      : workPending ? "Дождитесь ответа сервера."
+      : workRestriction() || (workState.unsaved ? "Перед отправкой сохраните версию." : ""),
     selected: selectedBox ? selected : null, canAnalyze,
   }, {
     latest: () => openWork(workState.work.id),
@@ -846,6 +863,7 @@ async function buildProcess(drawing) {
   const previousDraft = activeProcess(drawing).draft;
   if (previousDraft && !confirm("Пересобрать маршрут? Будет отправлен платный запрос к Qwen. После сборки потребуется повторная сверка.")) return;
   processRequests.add(drawing);
+  if (workState) renderWork();
   processErrors.delete(drawing);
   renderDetails();
   try {
@@ -893,6 +911,7 @@ async function buildProcess(drawing) {
     processErrors.set(drawing, error.message);
   } finally {
     processRequests.delete(drawing);
+    if (workState) renderWork();
     if (drawing === current && activeTab === "process") renderDetails();
   }
 }
@@ -1030,7 +1049,12 @@ function renderProcess(drawing) {
     run.draft.status = "draft";
   }
   const chooseVariant = Boolean(drawing.process_variants?.length && !variant);
+  const blocked = workRestriction() || (processRequests.has(drawing) ? "Дождитесь окончания сборки маршрута."
+    : run.stale ? "Карточка изменилась. Пересоберите маршрут по PDF."
+    : run.draft?.decisions_pending ? "Есть новые решения. Нажмите «Пересобрать по PDF»."
+    : "");
   return processPanel(displayDraft(drawing), run.review || {}, {
+    blocked,
     readOnly: !canEdit(),
     approvedWork: workState?.work.approved_version === workState?.viewed_version &&
       workState?.work.status === "approved" ? workState.work : null,
