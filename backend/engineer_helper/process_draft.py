@@ -1102,6 +1102,7 @@ def build_process_draft(
     variant=None,
     changes=None,
     retrieval=None,
+    progress=None,
 ):
     if client is None:
         client = QwenClient()
@@ -1156,6 +1157,8 @@ def build_process_draft(
         }
         if variant_info:
             visual_input["drawing_variant"] = variant_info
+        if progress:
+            progress("Карта поверхностей")
         visual = inspect_sheet(
             client,
             visual_input,
@@ -1177,6 +1180,8 @@ def build_process_draft(
         if inputs.get("axial_profile"):
             for key, zone in inputs["axial_profile"]["zones"].items():
                 evidence[key]["profile_candidates"] = zone["candidates"]
+        if progress:
+            progress("Построение маршрута")
         plan = model_json(client, inputs, max_tokens=10000)
         operations, checks = normalize_plan(plan, evidence)
         revision = {}
@@ -1221,6 +1226,8 @@ def build_process_draft(
             "Qwen не собрала маршрут. Повторите построение."
         ) from error
 
+    if progress:
+        progress("Проверка маршрута и противоречий")
     validate_variant_plan(
         operations, checks, variant, evidence, inputs["sheet_text"]
     )
@@ -1307,6 +1314,8 @@ def build_process_draft(
             "Qwen не завершила проверку противоречий. Повторите построение."
         )
 
+    if progress:
+        progress("Подбор ресурсов")
     for operation in operations:
         sources, queries = find_sources(
             documents, catalog, operation.pop("searches")
@@ -1369,6 +1378,8 @@ def build_process_draft(
             **sources_loaded,
         )
 
+    if progress:
+        progress("Нормирование")
     estimate_operations(
         client,
         operations,

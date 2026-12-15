@@ -175,8 +175,8 @@ function draftSnapshot() {
   return snapshot;
 }
 
-function workPost(path, fields) {
-  return json(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(fields) });
+function workPost(path, fields, headers = {}) {
+  return json(path, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(fields) });
 }
 
 function sharedPath(action = "") {
@@ -855,6 +855,42 @@ async function findPlantResources(drawing, panel, question, useQwen) {
   }
 }
 
+const buildStates = new WeakMap();
+
+function trackBuild(drawing) {
+  const headers = { "X-Build-Id": crypto.randomUUID().replaceAll("-", "") };
+  const started = performance.now();
+  const state = { stage: "Отправка запроса", time: "0:00", headers };
+  buildStates.set(drawing, state);
+  let busy = false;
+  function tick() {
+    const seconds = Math.floor((performance.now() - started) / 1000);
+    state.time = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+    const target = ui.details.querySelector("[data-build-status]");
+    if (drawing === current && target) target.textContent = state.stage + " · " + state.time;
+  }
+  const timer = setInterval(async () => {
+    tick();
+    if (busy) return;
+    busy = true;
+    try {
+      const { stage } = await json("./api/process-progress", { headers });
+      if (!state.done && stage) state.stage = stage;
+    } catch {
+      if (!state.done) state.stage = "Этап недоступен. Ожидаем ответ сервера";
+    } finally {
+      busy = false;
+    }
+  }, 1000);
+  state.finish = failed => {
+    clearInterval(timer);
+    state.done = true;
+    state.stage = failed ? "Ошибка сборки" : "Сборка завершена";
+    tick();
+  };
+  return state;
+}
+
 async function buildProcess(drawing) {
   if (!canEdit() || (!pdfFile && !workState) || processRequests.has(drawing) || drawing !== current) return;
   const { page, sha256 } = drawing.source;
@@ -863,6 +899,7 @@ async function buildProcess(drawing) {
   const previousDraft = activeProcess(drawing).draft;
   if (previousDraft && !confirm("Пересобрать маршрут? Будет отправлен платный запрос к Qwen. После сборки потребуется повторная сверка.")) return;
   processRequests.add(drawing);
+  const build = trackBuild(drawing);
   if (workState) renderWork();
   processErrors.delete(drawing);
   renderDetails();
@@ -878,15 +915,15 @@ async function buildProcess(drawing) {
     }
     let result;
     if (workState) {
-      result = await workPost(sharedPath("process"), { variant, changes, revision: workState.work.revision });
+      result = await workPost(sharedPath("process"), { variant, changes, revision: workState.work.revision }, build.headers);
     } else {
-      const request = { method: "POST", body: pdfFile };
+      const request = { method: "POST", body: pdfFile, headers: build.headers };
       if (changes) {
         request.body = new FormData();
         request.body.append("pdf", pdfFile);
         request.body.append("changes", JSON.stringify(changes));
       } else {
-        request.headers = { "Content-Type": "application/pdf" };
+        request.headers["Content-Type"] = "application/pdf";
       }
       result = await json(`./api/process-draft?${query}`, request);
     }
@@ -910,6 +947,7 @@ async function buildProcess(drawing) {
   } catch (error) {
     processErrors.set(drawing, error.message);
   } finally {
+    build.finish(processErrors.has(drawing));
     processRequests.delete(drawing);
     if (workState) renderWork();
     if (drawing === current && activeTab === "process") renderDetails();
@@ -1054,6 +1092,7 @@ function renderProcess(drawing) {
     : run.draft?.decisions_pending ? "Есть новые решения. Нажмите «Пересобрать по PDF»."
     : "");
   return processPanel(displayDraft(drawing), run.review || {}, {
+    build: buildStates.get(drawing),
     blocked,
     readOnly: !canEdit(),
     approvedWork: workState?.work.approved_version === workState?.viewed_version &&
@@ -1071,6 +1110,7 @@ function renderProcess(drawing) {
     showView: () => highlightView(variant),
     choose: (identity) => {
       drawing.process_variant = identity;
+      buildStates.delete(drawing);
       processErrors.delete(drawing);
       renderDetails();
       selectRegion(null, false);

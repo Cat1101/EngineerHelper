@@ -354,8 +354,13 @@ export function processPanel(draft, review, controls) {
     if (controls.variant?.view_box) panel.append(button("Показать вид", controls.showView));
   }
 
+  if (controls.build) {
+    const { stage, time } = controls.build;
+    const status = node("p", stage + " · " + time, "operation-message process-message");
+    status.dataset.buildStatus = "";
+    panel.append(status);
+  }
   const messages = [
-    controls.pending ? "Qwen читает лист, строит карту, проверяет маршрут и подбирает ресурсы…" : "",
     draft?.audit_status === "unavailable" ? "Проверка Qwen не завершена. Доступны локальные замечания." : "",
     draft?.audit_status === "partial" ? "Проверка неполная. Часть привязок не подтверждена." : "",
     draft?.decisions_pending ? "Решения сохранены. Пересоберите маршрут, чтобы учесть их." : "",

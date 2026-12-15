@@ -142,6 +142,35 @@ class WorkApiTest(unittest.TestCase):
     def open(self, account, work, suffix=""):
         return self.request(account, "GET", f"/api/work/{work['id']}{suffix}")
 
+    def test_build_progress_is_private_and_cleared_on_failure(self):
+        token = "b" * 32
+        path = "/api/process-progress"
+        for account in (self.engineer, self.other):
+            self.headers[account]["X-Build-Id"] = token
+
+        def stage(account):
+            return self.request(account, "GET", path).json()["stage"]
+
+        def simulate(*args, progress):
+            self.assertEqual(stage(self.engineer), "Чтение листа")
+            progress("Подбор ресурсов")
+            self.assertEqual(stage(self.engineer), "Подбор ресурсов")
+            self.assertIsNone(stage(self.other))
+            self.headers[self.engineer]["X-Build-Id"] = "a" * 32
+            self.assertIsNone(stage(self.engineer))
+            self.headers[self.engineer]["X-Build-Id"] = token
+            raise ValueError("Ошибка сборки")
+
+        self.headers[self.engineer]["Content-Type"] = "application/pdf"
+        with patch.object(self.server, "process_draft", side_effect=simulate):
+            result = self.request(
+                self.engineer, "POST", "/api/process-draft?page=1",
+                data=b"%PDF-test",
+            )
+        self.assertEqual(result.status_code, 400, result.text)
+        self.assertIn("Ошибка сборки", result.json()["error"])
+        self.assertIsNone(stage(self.engineer))
+
     def test_provider_outage_blocks_data_but_allows_logout(self):
         with patch.object(
             self.auth, "provider_endpoints", side_effect=ProviderUnavailable

@@ -182,6 +182,8 @@ class AnalysisServer(ThreadingHTTPServer):
         self.authentication = authentication
         self.works = getattr(settings, "work_store", None)
         self.analysis_lock = Lock()
+        self.progress_lock = Lock()
+        self.active_build = None
         self.catalog = getattr(settings, "plant_catalog", Catalog())
         self.plant_documents = getattr(settings, "plant_documents", None)
         self.foundry = getattr(settings, "foundry", None)
@@ -323,7 +325,8 @@ class AnalysisServer(ThreadingHTTPServer):
             }
 
     def process_draft(
-        self, data, page, identity=None, changes=None, *, client=None
+        self, data, page, identity=None, changes=None, *, client=None,
+        progress=None,
     ):
         if not os.getenv("QWEN_API_KEY", "").strip():
             raise AnalysisUnavailable(
@@ -365,6 +368,7 @@ class AnalysisServer(ThreadingHTTPServer):
                 variant=variant,
                 changes=changes,
                 retrieval=retrieval,
+                progress=progress,
             )
             versions = result.setdefault("versions", {})
             versions["drawing"] = sha256(data).hexdigest()
@@ -604,8 +608,50 @@ class DrawingHandler(BaseHTTPRequestHandler):
             )
             self.auth_redirect("/", clear_login, session_cookie)
 
+    def run_process(self, data, page, variant, changes, work_id=None):
+        # analysis_lock admits one build at a time. Never retain past sessions.
+        token = self.headers.get("X-Build-Id", "")
+        if not token:
+            return self.server.process_draft(data, page, variant, changes)
+        if not re.fullmatch(r"[a-f0-9]{32}", token):
+            raise ValueError("Некорректный идентификатор сборки.")
+
+        def report(stage):
+            with self.server.progress_lock:
+                self.server.active_build = (
+                    self.session_id, token, work_id, stage
+                )
+
+        report("Чтение листа")
+        try:
+            return self.server.process_draft(
+                data, page, variant, changes, progress=report
+            )
+        finally:
+            with self.server.progress_lock:
+                self.server.active_build = None
+
+    def process_progress(self):
+        token = self.headers.get("X-Build-Id")
+        with self.server.progress_lock:
+            active = self.server.active_build
+        stage = None
+        if active and active[:2] == (self.session_id, token):
+            _, _, work_id, stage = active
+            if work_id:
+                store = self.server.works
+                try:
+                    with store.connect() as db:
+                        store.record(db, self.session.account, work_id)
+                except WorkError:
+                    stage = None
+        self.send_json(HTTPStatus.OK, {"stage": stage})
+
     def get_api(self, url):
         route = url.path
+        if route == "/api/process-progress":
+            self.process_progress()
+            return
         if route == "/api/session":
             if self.server.works:
                 try:
@@ -1221,8 +1267,8 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 changes = check_process_changes(
                     payload.get("changes"), original, page
                 )
-                return self.server.process_draft(
-                    original, page, variant, changes
+                return self.run_process(
+                    original, page, variant, changes, work_id
                 )
             if action == "geometry":
                 regions = payload.get("regions")
@@ -1502,7 +1548,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 ).get("variant", [])
                 if len(identities) > 1:
                     raise ValueError("Выберите одно исполнение чертежа.")
-                result = self.server.process_draft(
+                result = self.run_process(
                     data, page, identities[0] if identities else None, changes
                 )
             elif content_type == PDF_TYPE:
