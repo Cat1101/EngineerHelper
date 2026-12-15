@@ -280,6 +280,31 @@ class WorkApiTest(unittest.TestCase):
             [],
         )
 
+    def test_submit_and_approve_recheck_stored_routes(self):
+        for flag in ({"decisions_pending": True}, {"status": "stale"}):
+            draft = snapshot()
+            draft["process_draft"].update(flag)
+            work = self.created(self.engineer, draft=draft)
+            response = self.change(self.engineer, work, "submit")
+            self.assertEqual(response.status_code, 422, response.text)
+
+        draft = snapshot()
+        draft["process_draft"]["standard"] = {"rows": [{"piece": None}]}
+        work = self.created(self.engineer, draft=draft)
+        work = self.changed(self.engineer, work, "submit")
+        # A legacy version already in review, with another execution stale.
+        draft["process_runs"] = {
+            "other": {"stale": True, "draft": {"status": "draft"}}
+        }
+        with self.server.works.connect() as db:
+            db.execute(
+                "UPDATE versions SET snapshot=? WHERE work_id=?",
+                (json.dumps(draft), work["id"]),
+            )
+        response = self.change(self.senior, work, "approve")
+        self.assertEqual(response.status_code, 422, response.text)
+        self.changed(self.senior, work, "return", comment="Пересобрать")
+
     def test_review_round_trip_and_immutable_history(self):
         work = self.created(self.senior, assignee=self.engineer)
         work = self.changed(

@@ -343,6 +343,18 @@ function showWorkReference(reference) {
   }
 }
 
+function staleRouteName(drawing) {
+  const outdated = (draft, stale) => draft && (stale || draft.stale ||
+    draft.status === "stale" || draft.decisions_pending);
+  if (outdated(drawing?.process_draft, drawing.process_stale)) return "Маршрут";
+  for (const [id, run] of Object.entries(drawing?.process_runs || {})) {
+    if (outdated(run.draft, run.stale)) {
+      return drawing.process_variants?.find(item => item.id === id)?.name || "Маршрут исполнения";
+    }
+  }
+  return "";
+}
+
 function renderWork() {
   if (!workState) return;
   byId("saved").textContent = workState.conflict ? "Конфликт версий" :
@@ -355,6 +367,7 @@ function renderWork() {
   ui.workControls.hidden = false;
   const selectedBox = current?.regions[selected]?.box || (current && activeProcess(current).draft?.evidence?.[selected]?.box);
   ui.workControls.replaceChildren(workPanel(workState, {
+    staleRoute: current && staleRouteName(current),
     engineers: workEngineers, pending: workPending || processRequests.has(current),
     reason: processRequests.has(current) ? "Дождитесь окончания сборки маршрута."
       : workPending ? "Дождитесь ответа сервера."
