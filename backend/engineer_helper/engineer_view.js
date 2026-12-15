@@ -96,6 +96,24 @@ export function distinctRefs(ids, evidence) {
   });
 }
 
+export function openConflicts(draft, number) {
+  return (draft.findings || []).filter(issue => issue.kind === "conflict" &&
+    issue.operation_numbers.includes(number) && !issueDecision(draft, issue));
+}
+
+export function disputedPiece(draft) {
+  const { rows, modes } = draft.standard;
+  const excluded = new Set(modes.assistant.excluded?.piece || []);
+  const values = new Map();
+  for (const row of rows) {
+    if (!Number.isFinite(row.piece) || excluded.has(row.number)) continue;
+    if (openConflicts(draft, row.number).length) values.set(row.number, row.piece);
+  }
+  const minutes = [...values.values()].reduce((sum, value) => sum + value, 0);
+  const total = modes.assistant.totals.piece;
+  return { numbers: [...values.keys()], minutes, share: total > 0 ? minutes / total : null };
+}
+
 export function engineerView(draft, openDrawing, reviewStatus) {
   const panel = document.createElement("section");
   panel.className = "engineer-view";
@@ -305,6 +323,18 @@ export function engineerView(draft, openDrawing, reviewStatus) {
     const count = data.coverage[key];
     add(box, "small", count + " из " + rows.length + " · " +
       (!count ? statuses.incomplete : count > standard.modes.sources.coverage[key] ? statuses.estimate : statuses.calculated));
+  }
+  const disputed = disputedPiece(draft);
+  if (data.coverage.piece && disputed.numbers.length) {
+    const share = disputed.share == null ? "" : " (" +
+      disputed.share.toLocaleString("ru-RU", { style: "percent", maximumFractionDigits: 1 }) + ")";
+    const summary = add(panel, "div");
+    summary.className = "conflict disputed-piece";
+    add(summary, "strong", "Из рассчитанного Тшт требуют согласования " +
+      totalsFormat.format(disputed.minutes) + " мин/шт." + share);
+    add(summary, "div", "Открытые противоречия · " + disputed.numbers.length + " из " +
+      data.coverage.piece + " рассчитанных операций · " + disputed.numbers.join(", "));
+    add(summary, "small", "Это время уже входит в сумму Тшт.");
   }
   if (data.partial) {
     add(panel, "p", "Охват показателей различается. Время изготовления всей детали пока неизвестно.");

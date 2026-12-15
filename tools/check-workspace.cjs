@@ -42,11 +42,25 @@ async function check(browser, url, pdf, json) {
   }
 
   const operation = draft.operations.find(op => op.drawing_refs.some(key => draft.evidence[key]?.box));
+  const conflicts = new Set(draft.findings.filter(issue => issue.kind === "conflict" &&
+    !draft.decisions?.some(item => item.issue === issue.title)).flatMap(issue => issue.operation_numbers));
+  const disputed = expected.filter(row => row.piece != null && conflicts.has(row.number) &&
+    !draft.standard.modes.assistant.excluded.piece.includes(row.number));
+  const missing = expected.find(row => row.piece == null);
   const position = () => page.locator("#viewport").evaluate(view => [view.scrollLeft, view.scrollTop]);
   for (const [width, height] of [[1920, 1080], [1366, 768]]) {
     await page.setViewportSize({ width, height });
     await page.locator("#present").click();
     assert.equal(await page.locator("#present").getAttribute("aria-pressed"), "true");
+    if (missing) {
+      await page.locator(`[data-operation="${missing.number}"]`).click();
+      await page.locator("#properties .piece-guidance").waitFor();
+    }
+    if (disputed.length) {
+      await page.locator(`[data-operation="${disputed[0].number}"]`).click();
+      await page.locator("#properties .disputed-warning").waitFor();
+    }
+    await page.keyboard.press("Escape");
     await page.locator("#present").click();
     await page.locator(`[data-operation="${operation.number}"]`).click();
     await page.locator("#selection").waitFor();
@@ -65,6 +79,11 @@ async function check(browser, url, pdf, json) {
     const counts = draft.standard.modes.assistant.coverage;
     const totals = draft.standard.modes.assistant.totals;
     const minutes = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (disputed.length) {
+      const text = await report.locator(".disputed-piece").innerText();
+      assert(text.includes(minutes.format(disputed.reduce((sum, item) => sum + item.piece, 0))));
+      assert(text.includes(disputed.length + " из " + counts.piece));
+    }
     assert.deepEqual(await report.locator(".engineer-kpis strong").allTextContents(),
       ["piece", "setup", "unit", "batch"].map(key => totals[key] == null ? "—" : minutes.format(totals[key])));
     assert((await report.locator(".engineer-kpis small").first().innerText())
