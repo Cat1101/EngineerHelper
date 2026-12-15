@@ -672,6 +672,17 @@ class DrawingHandler(BaseHTTPRequestHandler):
         if route == "/api/plant-document":
             self.open_plant_document(parse_qs(url.query))
             return
+        if route == "/api/inventory-search":
+            query = parse_qs(url.query).get("q", [""])[0].strip()
+            catalog = self.server.catalog
+            if not query or len(query) > 160:
+                self.send_json(400, {"error": "Укажите название до 160 знаков."})
+            elif catalog.inventory is None:
+                self.send_json(503, {"error": "Складская ведомость не подключена."})
+            else:
+                items = catalog.find_inventory(query, limit=20)
+                self.send_json(200, {"items": items})
+            return
         if route == "/api/plant-inventory":
             self.open_plant_inventory(parse_qs(url.query))
             return
@@ -734,7 +745,9 @@ class DrawingHandler(BaseHTTPRequestHandler):
         elif route == "/api/process-revision":
             self.process_action(
                 lambda payload: revise_route(
-                    payload, book=self.server.norms.get("handbook")
+                    payload,
+                    book=self.server.norms.get("handbook"),
+                    inventory=self.server.catalog.inventory,
                 )
             )
         elif route == "/api/process-time":

@@ -1,3 +1,5 @@
+import { api } from "./api.js";
+
 export function element(tag, text = "", className = "") {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -161,10 +163,76 @@ export function engineerRoute(draft) {
   };
 }
 
+function inventoryPicker(row, original, render) {
+  const panel = element("fieldset", "", "route-choices");
+  panel.append(element("legend", "Инструмент со склада"));
+  const query = element("input");
+  query.type = "search";
+  query.maxLength = 160;
+  query.placeholder = "Название инструмента";
+  const output = element("div");
+  const search = button("Найти на складе", async () => {
+    if (!query.value.trim()) {
+      output.textContent = "Введите название инструмента.";
+      return;
+    }
+    search.disabled = true;
+    output.textContent = "Поиск…";
+    try {
+      const response = await api("./api/inventory-search?q=" + encodeURIComponent(query.value.trim()));
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      output.textContent = data.items.length ? "" : "Совпадений нет. Уточните название.";
+      for (const item of data.items) {
+        const entry = element("div", "", "stock-item");
+        const assign = button("Назначить на операцию", () => {
+          const known = original?.sources?.find(s => s.kind === "xlsx" &&
+            s.source.file_id === item.source.file_id && s.source.sheet === item.source.sheet &&
+            s.source.row === item.source.row && s.name === item.name);
+          row.stock = known ? null : item;
+          row.tools = [...new Set([...row.tools.filter(id => id !== "inventory"), known?.id || "inventory"])];
+          render();
+        });
+        assign.disabled = item.quantity <= 0;
+        entry.append(element("p", stockLabel(item)), assign);
+        output.append(entry);
+      }
+    } catch (error) {
+      output.textContent = error.message || "Не удалось получить ведомость.";
+    } finally {
+      search.disabled = false;
+    }
+  });
+  query.addEventListener("keydown", event => {
+    if (event.key === "Enter") search.click();
+  });
+  const manual = field("Инструмент вручную", row, "tool_note");
+  manual.hidden = !row.tool_note;
+  const showManual = button("Указать вручную", () => {
+    manual.hidden = false;
+    manual.querySelector("input").focus();
+  });
+  const actions = element("div", "", "actions");
+  actions.append(query, search, showManual);
+  panel.append(actions, manual, output);
+  return panel;
+}
+
+function stockLabel(item) {
+  const source = item.source;
+  return item.name + " · остаток " + item.quantity + " " + item.unit +
+    " · " + source.document + ", " + source.sheet + ", строка " + source.row + " · " + source.date;
+}
+
 function editRoute(draft, controls) {
   const operations = draft.operations.map(operationFields);
   const changes = { blank: draft.blank || "", author: "", note: "", operations };
-  const { content } = openDialog("Редактор маршрута", "Сохранить маршрут", () => controls.revise(changes));
+  const { content } = openDialog("Редактор маршрута", "Сохранить маршрут", () => controls.revise({
+    ...changes,
+    operations: operations.map(({ stock, ...row }) => ({
+      ...row, inventory_source: row.tools.includes("inventory") ? stock?.source : undefined,
+    })),
+  }));
   const list = element("div", "", "revision-list");
   const expanded = new Set([operations[0]]);
   const kinds = draft.operation_kinds || Object.fromEntries(draft.operations.map(op => [op.kind, op.title]));
@@ -201,12 +269,13 @@ function editRoute(draft, controls) {
       }
       for (const [type, key, title] of [["pdf", "machines", "Оборудование"], ["xlsx", "tools", "Инструмент"]]) {
         const available = (original?.sources || []).filter(item => item.kind === type);
+        if (type === "xlsx" && row.stock) available.push({ ...row.stock, id: "inventory" });
         if (available.length) section.append(choices(title, row, key, available.map(item =>
-          [item.id, item.text ? item.text + " · стр. " + item.page : item.name + " · строка " + item.source.row])));
+          [item.id, item.text ? item.text + " · стр. " + item.page : stockLabel(item)])));
       }
       const manual = element("div", "", "route-grid");
-      manual.append(field("Оборудование вручную", row, "machine_note"), field("Инструмент вручную", row, "tool_note"));
-      section.append(manual);
+      manual.append(field("Оборудование вручную", row, "machine_note"));
+      section.append(manual, inventoryPicker(row, original, render));
     });
   }
   const add = button("Добавить операцию", () => {
