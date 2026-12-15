@@ -11,13 +11,13 @@
 Get-Command pdftoppm
 ```
 
-Запустите Keycloak и настройте роли по [основной инструкции](../README.md).
+При первом импорте realm Keycloak создаёт клиент `gigacowork` вместе с веб-клиентом. До первого запуска задайте в локальном `.env` отдельный случайный `MCP_CLIENT_SECRET`. Для локальной проверки оставьте `MCP_RESOURCE_URL=http://127.0.0.1:8766/mcp`. Для внешнего подключения укажите адрес, совпадающий с `--resource`. Настройте роли по [основной инструкции](../README.md).
 
 ```powershell
 docker compose up -d
 ```
 
-Для коннектора добавьте клиент в существующий realm `engineer-helper` через **Clients → Import client**. Используйте [client.example.json](../integrations/gigacowork/client.example.json). Если клиент `gigacowork` уже есть, сверьте его параметры с примером. Оставьте клиент веб-приложения без изменений. В разделе Credentials получите секрет клиента коннектора для ввода при проверке. Храните его вне репозитория.
+Для существующего realm повторный запуск Compose не обновляет клиентов и аудиторию. Если клиента `gigacowork` ещё нет, добавьте его через **Clients → Import client** из [client.example.json](../integrations/gigacowork/client.example.json). Если клиент уже есть, сверьте его параметры с примером. Оставьте клиент веб-приложения без изменений. В разделе Credentials получите секрет клиента коннектора для ввода при проверке. Храните его вне репозитория.
 
 Для локальной проверки в примере заданы Standard Flow, PKCE S256, callback `http://127.0.0.1:8767/callback`, роли `engineer_helper_roles` и аудитория `http://127.0.0.1:8766/mcp` в access token.
 
