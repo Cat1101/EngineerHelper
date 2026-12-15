@@ -2247,6 +2247,7 @@ function chooseOperation(op) {
   }
   const properties = byId("properties");
   properties.replaceChildren(inspector({ ...run, draft: displayDraft(current) }, op, ref, {
+    restriction: workRestriction() || (processRequests.has(current) ? "Дождитесь окончания сборки." : ""),
     locate: key => {
       locate(key);
       chooseOperation(op);

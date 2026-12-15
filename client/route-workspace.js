@@ -1,4 +1,4 @@
-import { distinctRefs, issueDecision } from "./engineer-view.js";
+import { distinctRefs, issueDecision, pieceGuidance } from "./engineer-view.js";
 
 const formatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 5 });
 const number = value => value == null ? "—" : formatter.format(value);
@@ -141,6 +141,8 @@ export function inspector(run, op, ref, actions) {
     grid.append(value);
   }
   panel.append(grid);
+  const guidance = pieceGuidance(run, op, time, actions.restriction);
+  if (guidance) panel.append(element("p", guidance, "action-reason piece-guidance"));
   if (time?.batch_size) panel.append(element("p", "Партия · " + number(time.batch_size) + " шт.   ·   Тпз на партию"));
   function group(title, opened) {
     const section = element("details");

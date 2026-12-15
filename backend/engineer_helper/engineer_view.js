@@ -1,3 +1,21 @@
+export function pieceGuidance(run, op, time, restriction) {
+  if (run.stale || run.draft.status === "stale" || run.draft.decisions_pending) {
+    return "Тшт требует пересборки. " + (restriction || "Пересоберите маршрут по PDF.");
+  }
+  if (time?.piece != null) return "";
+  const missing = [...new Set([...(time?.missing || []), ...(op.calculation?.missing || [])])]
+    .filter(text => !/Тпз|подготовка, мин|завершение, мин|размер партии|^(operation|step|setup|main|piece|batch|unit|order|action)\b/i.test(text));
+  const reason = missing.find(text => /переход \d+/.test(text)) || missing[0] ||
+    op.direct_issues?.[0] || op.hold || (op.calculation ? "Нет итоговой оценки" : "Нет расчёта");
+  let step = op.calculation ? "Откройте «Все параметры» → «Изменить параметры» и уточните данные."
+    : "Откройте «Все параметры» → «Рассчитать режимы и время».";
+  if (!op.setups || /разбивки труда|состав переходов/i.test(reason)) {
+    step = "В «Править маршрут» уточните переходы операции.";
+  }
+  return "Тшт не рассчитано. " + reason.replace(/^(\d+)\/(\d+)\/(\d+) · /, "Переход $2.$3 · ") +
+    " — " + (restriction || step);
+}
+
 // Shared by the report tab, print layout and portable local files.
 function sameConflict(a, b) {
   const overlap = key => a[key]?.some(value => b[key]?.includes(value));

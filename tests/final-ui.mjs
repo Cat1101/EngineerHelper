@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupFindings, issueDecision } from "../backend/engineer_helper/engineer_view.js";
+import { groupFindings, issueDecision, pieceGuidance } from "../backend/engineer_helper/engineer_view.js";
+
+test("piece guidance selects the transition and ignores missing batch setup", () => {
+  const run = { draft: {} };
+  const op = { setups: [], calculation: {} };
+  const row = { piece: null, missing: ["Источник Тпз", "Установ 1, переход 2 · Проходы"] };
+  assert.match(pieceGuidance(run, op, row), /переход 2 · Проходы.*Изменить параметры/);
+  assert.equal(pieceGuidance(run, op, { piece: 0 }), "");
+  assert.match(pieceGuidance({ ...run, stale: true }, op, row), /Пересоберите/);
+});
 
 const drawing = {
   kind: "conflict", source: "drawing", title: "Уточнить количество сфер ⌀12H6. На виде — 5, в требованиях — 6.",
