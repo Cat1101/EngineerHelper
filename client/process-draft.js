@@ -1,5 +1,5 @@
 import { sourceEntry } from "./plant-resources.js";
-import { distinctRefs } from "./engineer-view.js";
+import { distinctRefs, issueTitles, issueDecision } from "./engineer-view.js";
 import { routeToolbar } from "./process-editor.js";
 import { plantArchive } from "./plant-archive.js";
 import { calculationPanel, timeOverview } from "./process-time.js";
@@ -128,7 +128,7 @@ function commentField(issue, draft, controls) {
   const list = node("div");
   const show = item => list.append(node("p", item.author + " · " + item.note, "work-note"));
   for (const item of draft.issue_comments || []) {
-    if (item.issue === issue) show(item);
+    if (issueTitles(issue).includes(item.issue)) show(item);
   }
   form.append(list);
   if (controls.readOnly || controls.stale || controls.pending) return form;
@@ -143,7 +143,7 @@ function commentField(issue, draft, controls) {
   form.addEventListener("submit", event => {
     event.preventDefault();
     const note = input.value.trim();
-    const author = controls.comment(issue, note);
+    const author = controls.comment(issue.title, note);
     if (!author) return;
     show({ author, note });
     input.value = "";
@@ -185,8 +185,7 @@ function auditPanel(draft, controls) {
   const panel = node("details", "", "audit-section audit-findings");
   const names = { conflict: "Противоречие", coverage: "Полнота маршрута", requirement: "Требование" };
   const issues = [...draft.findings].sort((a, b) => Number(b.kind === "conflict") - Number(a.kind === "conflict"));
-  const resolved = new Set((draft.decisions || []).map(item => item.issue));
-  const conflicts = issues.filter(item => item.kind === "conflict" && !resolved.has(item.title));
+  const conflicts = issues.filter(item => item.kind === "conflict" && !issueDecision(draft, item));
   const message = conflicts.length ? " · Противоречия " + conflicts.length : "";
   panel.append(node("summary", "Замечания · " + issues.length + message));
   panel.open = conflicts.length > 0;
@@ -196,13 +195,21 @@ function auditPanel(draft, controls) {
     entry.issue = issue;
     entry.open = conflicts[0] === issue;
     const heading = node("summary", issue.title);
-    if (resolved.has(issue.title)) heading.append(node("span", "Есть решение", "process-operation-meta"));
+    const decision = issueDecision(draft, issue);
+    if (decision) heading.append(node("span", "Есть решение", "process-operation-meta"));
     const body = node("div", "", "audit-body");
-    body.append(node("strong", names[issue.kind]), node("p", issue.impact),
+    body.append(node("strong", names[issue.kind]));
+    if (issue.members) {
+      for (const item of issue.members) {
+        const source = { drawing: "Чертёж", route: "Маршрут", qwen: "Проверка Qwen" }[item.source] || "Основание";
+        body.append(node("p", source + " · " + (item.title === issue.title ? "" : item.title + ". ") + item.impact));
+      }
+    } else body.append(node("p", issue.impact));
+    body.append(
       evidenceLinks(issue.drawing_refs, draft, controls),
       routeLinks(issue.surface_ids, issue.operation_numbers, draft),
-      commentField(issue.title, draft, controls),
-      decisionField(issue.title, draft, controls));
+      commentField(issue, draft, controls),
+      decisionField(decision?.issue || issue.title, draft, controls));
     entry.append(heading, body);
     heading.addEventListener("click", () => {
       if (!entry.open) controls.openEvidence(issue.drawing_refs.find(key => draft.evidence[key]?.box));

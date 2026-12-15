@@ -2121,7 +2121,7 @@ function renderWorkspace() {
   if (draft) renderDimensionIndex(draft);
   if (!draft || activeTab !== "process") return;
   labelReferences(ui.details, draft);
-  const dock = routeTable(run, chooseOperation);
+  const dock = routeTable({ ...run, draft }, chooseOperation);
   ui.workspace.append(dock);
   if (folded) dock.querySelector("button").click();
   if (filter) dock.querySelector("input").click();
@@ -2181,7 +2181,7 @@ function reveal(selector) {
 function openIssue(issue) {
   reveal(".audit-findings");
   const entry = [...ui.details.querySelectorAll(".audit-findings .audit-entry")]
-    .find(item => item.issue === issue);
+    .find(item => item.issue === issue || item.issue.members?.includes(issue.members?.[0] || issue));
   if (!entry) return;
   entry.open = true;
   entry.scrollIntoView({ block: "start" });

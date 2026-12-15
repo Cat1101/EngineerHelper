@@ -1,4 +1,50 @@
 // Shared by the report tab, print layout and portable local files.
+function sameConflict(a, b) {
+  const overlap = key => a[key]?.some(value => b[key]?.includes(value));
+  if (!overlap("drawing_refs") && !overlap("surface_ids")) return false;
+  if (a.surface_ids?.length && b.surface_ids?.length && !overlap("surface_ids")) return false;
+  const normalize = text => text.trim().replace(/\s+/g, " ").replace(/[Ø∅]/g, "⌀")
+    .replace(/Н(?=\d)/g, "H").replace(/н(?=\d)/g, "h").replace(/(\d)\.(?=\d)/g, "$1,");
+  if (normalize(a.title) === normalize(b.title)) return true;
+  // Only fold paraphrases when the drawing itself establishes the disputed counts.
+  const [drawing, other] = a.source === "drawing" ? [a, b] : [b, a];
+  if (drawing.source !== "drawing" || other.source !== "qwen" || !overlap("drawing_refs")) return false;
+  const match = normalize(drawing.title).match(/^Уточнить (количество (?:сфер|отверстий) ⌀\S+)\. На виде — (\d+), в требованиях — (\d+)\./);
+  if (!match) return false;
+  const title = normalize(other.title);
+  const prefix = title.match(/^(?:Уточнить )?([Кк]оличество (?:сфер|отверстий) ⌀[\d,]+[a-zа-яA-ZА-Я]*\d*)[ :;.]/);
+  if (!prefix || prefix[1].replace(/^К/, "к") !== match[1]) return false;
+  const counts = title.slice(prefix[0].length).match(/\d+/g) || [];
+  return counts.includes(match[2]) && counts.includes(match[3]);
+}
+
+export function groupFindings(findings) {
+  const groups = [];
+  for (const item of findings) {
+    const group = item.kind === "conflict" && groups.find(rows =>
+      rows[0].kind === "conflict" && rows.every(row => sameConflict(row, item)));
+    if (group) group.push(item);
+    else groups.push([item]);
+  }
+  return groups.map(rows => {
+    if (rows.length === 1) return rows[0];
+    const union = key => [...new Set(rows.flatMap(row => row[key] || []))];
+    return {
+      ...rows[0], members: rows,
+      drawing_refs: union("drawing_refs"), surface_ids: union("surface_ids"),
+      operation_numbers: union("operation_numbers"), impact: union("impact").join(" "),
+    };
+  });
+}
+
+export function issueTitles(issue) {
+  return (issue.members || [issue]).map(item => item.title);
+}
+
+export function issueDecision(draft, issue) {
+  return draft.decisions?.find(item => issueTitles(issue).includes(item.issue));
+}
+
 export function requirementView(draft, groups) {
   if (!draft?.evidence) return draft;
   const key = item => JSON.stringify([item.label, item.box]);
@@ -17,7 +63,7 @@ export function requirementView(draft, groups) {
       .replace(/ ([а-я]\)) /gi, "\n$1 ");
     evidence[id] = { ...item, ...group, label };
   }
-  return { ...draft, evidence };
+  return { ...draft, evidence, findings: draft.findings && groupFindings(draft.findings) };
 }
 
 export function distinctRefs(ids, evidence) {
@@ -273,9 +319,13 @@ export function engineerView(draft, openDrawing, reviewStatus) {
     add(details, "p", op.action);
     for (const issue of draft.findings || []) {
       if (issue.kind !== "conflict" || !issue.operation_numbers.includes(op.number)) continue;
-      const decision = draft.decisions?.find(item => item.issue === issue.title);
+      const decision = issueDecision(draft, issue);
       const warning = add(details, "p", (decision ? "Решение · " + decision.note + " · " : "Противоречие · ") + issue.title);
       warning.className = decision ? "" : "conflict";
+      if (issue.members) add(details, "p", issue.impact);
+      for (const comment of draft.issue_comments || []) {
+        if (issueTitles(issue).includes(comment.issue)) add(details, "p", comment.author + " · " + comment.note);
+      }
       drawing(details, issue.drawing_refs);
     }
     for (const warning of new Set(row.warnings || [])) add(details, "p", warning);

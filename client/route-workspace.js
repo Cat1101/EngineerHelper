@@ -1,4 +1,4 @@
-import { distinctRefs } from "./engineer-view.js";
+import { distinctRefs, issueDecision } from "./engineer-view.js";
 
 const formatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 5 });
 const number = value => value == null ? "—" : formatter.format(value);
@@ -41,7 +41,7 @@ function machine(op) {
 
 function conflicts(draft, op) {
   return draft.findings?.filter(issue => issue.kind === "conflict" && issue.operation_numbers.includes(op.number)
-    && !draft.decisions?.some(item => item.issue === issue.title)) || [];
+    && !issueDecision(draft, issue)) || [];
 }
 
 function standard(run) {
