@@ -1,6 +1,10 @@
 # Set MCP_HOST to the approved DNS name, then run Caddy on the MCP host.
 {$MCP_HOST} {
-    @connector path /mcp /mcp/* /.well-known/oauth-protected-resource*
-    reverse_proxy @connector 127.0.0.1:8766
-    respond 404
+	@connector path /mcp /mcp/* /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp
+	handle @connector {
+		reverse_proxy 127.0.0.1:8766
+	}
+	handle {
+		respond 404
+	}
 }
