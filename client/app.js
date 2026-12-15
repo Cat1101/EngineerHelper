@@ -2032,6 +2032,7 @@ const symbols = {
   sheet: "M3 5h18v14H3zM12 15h9M12 15v4",
   surfaces: "M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4",
   checks: "M3 12l6 6L21 5",
+  sections: "M3 4h18v16H3zM10 4v16M5 8h3M5 12h3M5 16h3",
 };
 function addSymbol(button, key) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -2059,9 +2060,13 @@ byId("focus-region").onclick = () => {
   if (activeTab === "report") setTab("process");
   locate(selected);
 };
-byId("present").onclick = event => {
-  event.currentTarget.setAttribute("aria-pressed", document.body.classList.toggle("present"));
-};
+function updateDemoView() {
+  document.body.classList.toggle("present", location.hash === "#demo");
+}
+updateDemoView();
+window.addEventListener("hashchange", updateDemoView);
+addSymbol(byId("tree-toggle"), "sections");
+
 function toggleTree(collapse) {
   ui.workspace.classList.toggle("collapsed", collapse);
   byId("tree-toggle").setAttribute("aria-expanded", String(!collapse));

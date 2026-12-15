@@ -50,8 +50,14 @@ async function check(browser, url, pdf, json) {
   const position = () => page.locator("#viewport").evaluate(view => [view.scrollLeft, view.scrollTop]);
   for (const [width, height] of [[1920, 1080], [1366, 768]]) {
     await page.setViewportSize({ width, height });
-    await page.locator("#present").click();
-    assert.equal(await page.locator("#present").getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator("#present").count(), 0);
+    const sections = page.getByRole("button", { name: "Разделы", exact: true });
+    const expanded = await page.locator("#sections").isVisible();
+    await sections.click();
+    assert.equal(await page.locator("#sections").isVisible(), !expanded);
+    await sections.click();
+    await page.evaluate(() => { location.hash = "demo"; });
+    await page.locator("body.present").waitFor();
     if (missing) {
       await page.locator(`[data-operation="${missing.number}"]`).click();
       await page.locator("#properties .piece-guidance").waitFor();
@@ -61,7 +67,8 @@ async function check(browser, url, pdf, json) {
       await page.locator("#properties .disputed-warning").waitFor();
     }
     await page.keyboard.press("Escape");
-    await page.locator("#present").click();
+    await page.evaluate(() => { location.hash = ""; });
+    await page.locator("body.present").waitFor({ state: "detached" });
     await page.locator(`[data-operation="${operation.number}"]`).click();
     await page.locator("#selection").waitFor();
     await page.waitForFunction(() => document.getElementById("sheet-image").naturalWidth > 0);

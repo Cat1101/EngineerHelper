@@ -590,6 +590,10 @@ fieldset.operation-time {
     padding: 5px 9px; font-size: 14px; font-weight: 500; border-radius: 3px; white-space: normal;
   }
   .commands button { border-color: transparent; }
+  main > .heading .commands:last-child { border-right: 0; padding-right: 0; }
+  #tree-toggle { display: inline-flex; align-items: center; gap: 5px; }
+  #tree-toggle[aria-expanded=true] { color: #114f90; background: var(--pale); }
+  #tree-toggle svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; }
   button.button.primary, .commands [aria-pressed=true], button.button.primary:hover:enabled {
     background: var(--green); color: white; border-color: var(--green);
   }

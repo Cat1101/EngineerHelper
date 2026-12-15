@@ -31,7 +31,7 @@
     <a class="button primary" href="/auth/login" id="login" hidden>Войти через Keycloak</a>
   </section>
   <main hidden>
-    <div class="heading">
+    <div class="heading" role="group" aria-label="Команды рабочего места">
       <div class="commands" data-group="Файл">
         <button id="resume" type="button" class="button" hidden>Продолжить работу</button>
         <button id="upload-button" type="button" class="button primary">Открыть чертёж</button>
@@ -40,18 +40,17 @@
       <div class="commands work-commands" data-group="Работы">
         <button id="works-button">Мои работы</button>
         <button id="review-queue" hidden>На проверке</button>
-        <button id="share-work" hidden>Создать из чертежа</button>
-        <button id="local-button" hidden>Локально</button>
+        <button id="share-work" hidden>Создать работу</button>
+        <button id="local-button" hidden>К началу</button>
       </div>
       <div class="commands loaded" data-group="Вид">
-        <button id="tree-toggle">Дерево</button>
+        <button id="tree-toggle" aria-controls="sections">Разделы</button>
         <button id="fit">Вписать лист</button>
-        <button id="focus-region" disabled>К выделению</button>
-        <button id="present" aria-pressed="false">Для записи</button>
+        <button id="focus-region" disabled>Показать на листе</button>
       </div>
       <div class="commands loaded" data-group="Техпроцесс">
         <button data-go="process">Маршрут</button>
-        <button id="open-route" hidden>Из файла</button>
+        <button id="open-route" hidden>Загрузить маршрут</button>
         <input id="route-file" type="file" accept=".json,application/json" hidden>
         <button id="knowledge-button" type="button" class="button" hidden>Справочники</button>
       </div>
@@ -69,8 +68,8 @@
     </form>
 
     <div class="workspace" id="workspace" hidden>
-      <aside class="tree">
-        <h2>Дерево детали</h2>
+      <aside class="tree" id="sections" aria-labelledby="sections-title">
+        <h2 id="sections-title">Разделы</h2>
         <div id="tree-content"></div>
         <div class="splitter" data-panel="tree"></div>
       </aside>
