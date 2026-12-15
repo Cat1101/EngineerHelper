@@ -80,6 +80,19 @@ class RevisionTest(unittest.TestCase):
             "operations": self.edits,
         }
 
+    def test_inventory_assignment_checks_source_and_balance(self):
+        source = {"file_id": "current", "sheet": "Склад", "row": 9}
+        item = {"source": source, "name": "Резец", "quantity": 2, "unit": "шт"}
+        self.edits[0].update(inventory_source=source, tools=["inventory"])
+        for inventory in ([], [{**item, "quantity": 0}]):
+            with self.assertRaises(ValueError):
+                revise_route(self.request, inventory=inventory)
+        draft = revise_route(self.request, inventory=[item])
+        first = draft["operations"][0]
+        self.assertEqual(first["tools"], [first["sources"][-1]["id"]])
+        self.assertEqual(first["sources"][-1]["source"], source)
+        self.assertEqual(item["quantity"], 2)
+
     def test_order_links_and_history(self):
         self.edits.reverse()
         draft = revise_route(self.request)

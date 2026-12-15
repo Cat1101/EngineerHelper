@@ -541,6 +541,7 @@ class WorkApiTest(unittest.TestCase):
                 variant["id"]: {
                     "draft": {
                         "evidence": {"sheet1": {"box": [0, 0, 10, 10]}},
+                        "operations": [{"number": "030"}],
                         "source": {
                             "sha256": sha256(original).hexdigest(),
                             "page": 1,
@@ -568,11 +569,16 @@ class WorkApiTest(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
         work = self.changed(self.engineer, work, "save", snapshot=draft)
         work = self.changed(self.engineer, work, "submit")
+        invalid = self.change(
+            self.senior, work, "return", comment="Нет операции", operation="099"
+        )
+        self.assertEqual(invalid.status_code, 400)
         work = self.changed(
             self.senior,
             work,
             "return",
             comment="Уточните зону",
+            operation="030",
             region="sheet1",
             variant=variant["id"],
         )
@@ -582,5 +588,10 @@ class WorkApiTest(unittest.TestCase):
         )
         self.assertEqual(
             reopened["history"][0]["reference"],
-            {"version": 2, "region": "sheet1", "variant": variant["id"]},
+            {
+                "version": 2,
+                "region": "sheet1",
+                "variant": variant["id"],
+                "operation": "030",
+            },
         )

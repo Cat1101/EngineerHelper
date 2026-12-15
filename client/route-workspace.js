@@ -1,4 +1,4 @@
-import { distinctRefs } from "./engineer-view.js";
+import { distinctRefs, openConflicts, pieceGuidance } from "./engineer-view.js";
 
 const formatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 5 });
 const number = value => value == null ? "—" : formatter.format(value);
@@ -39,11 +39,6 @@ function machine(op) {
   }).join(", ") || op.machine_note || "—";
 }
 
-function conflicts(draft, op) {
-  return draft.findings?.filter(issue => issue.kind === "conflict" && issue.operation_numbers.includes(op.number)
-    && !draft.decisions?.some(item => item.issue === issue.title)) || [];
-}
-
 function standard(run) {
   if (run.stale || run.draft.decisions_pending) return null;
   return run.draft.standard;
@@ -81,7 +76,7 @@ export function routeTable(run, choose) {
   for (const op of draft.operations) {
     const row = body.insertRow();
     const time = data?.rows?.find(item => item.number === op.number);
-    const conflict = conflicts(draft, op).length;
+    const conflict = openConflicts(draft, op.number).length;
     const verified = review?.[op.number] && !run.stale && !draft.decisions_pending;
     const state = conflict ? "Противоречие" : verified ? "Сверено" : op.hold ? "Согласовать" : "На сверку";
     row.dataset.operation = op.number;
@@ -131,7 +126,7 @@ export function inspector(run, op, ref, actions) {
     panel.append(link);
     if (relevant.length) panel.append(element("p", relevant.map(item => item.name).join(", ")));
   } else panel.append(element("p", "У операции нет выноски с координатами."));
-  const issues = conflicts(draft, op);
+  const issues = openConflicts(draft, op.number);
   if (issues.length) panel.append(button("Противоречия · " + issues.length, () => actions.issue(issues[0])));
   if (op.hold) panel.append(element("p", op.hold, "caution"));
   const grid = element("div", null, "op-values");
@@ -141,6 +136,11 @@ export function inspector(run, op, ref, actions) {
     grid.append(value);
   }
   panel.append(grid);
+  if (issues.length && time?.piece != null) {
+    panel.append(element("p", "Предварительная оценка. Исходные данные требуют согласования.", "action-reason disputed-warning"));
+  }
+  const guidance = pieceGuidance(run, op, time, actions.restriction);
+  if (guidance) panel.append(element("p", guidance, "action-reason piece-guidance"));
   if (time?.batch_size) panel.append(element("p", "Партия · " + number(time.batch_size) + " шт.   ·   Тпз на партию"));
   function group(title, opened) {
     const section = element("details");

@@ -119,7 +119,15 @@ export function queuePanel({ works, engineers, filter, imported, message, pendin
   return panel;
 }
 
-export function workPanel(state, { engineers, pending, selected, canAnalyze, reason, staleRoute }, controls) {
+function referenceButtons(reference, controls) {
+  const links = [];
+  if (reference?.region) links.push(button("Открыть выноску", () => controls.reference(reference)));
+  if (reference?.operation) links.push(button("Операция " + reference.operation,
+    () => controls.reference({ ...reference, jumpToOperation: true })));
+  return links;
+}
+
+export function workPanel(state, { engineers, pending, selected, canAnalyze, reason, staleRoute, operations }, controls) {
   const { work, viewed_version: viewed, history, conflict, unsaved } = state;
   const panel = node("section", "", "panel work-toolbar");
   const header = node("div", "", "work-title");
@@ -158,7 +166,7 @@ export function workPanel(state, { engineers, pending, selected, canAnalyze, rea
   const returnNote = history.find((event) => event.action === "return");
   if (returnNote && work.status === "changes_requested") {
     const note = node("p", returnNote.comment, "notice work-note");
-    if (returnNote.reference) note.append(" ", button("Открыть выноску", () => controls.reference(returnNote.reference)));
+    note.append(...referenceButtons(returnNote.reference, controls));
     panel.append(note);
   }
   const actions = node("div", "", "actions");
@@ -194,8 +202,17 @@ export function workPanel(state, { engineers, pending, selected, canAnalyze, rea
       comment.required = true;
       comment.maxLength = 2000;
       form.append(field("Замечание", comment));
+      if (operations?.length) {
+        const select = node("select");
+        select.name = "operation";
+        select.append(new Option("Без привязки", ""));
+        for (const op of operations) select.append(new Option(op.number + " · " + op.title, op.number));
+        form.append(field("Операция", select));
+      }
       if (selected) form.append(node("p", "К замечанию будет прикреплена выбранная выноска.", "operation-message"));
-      submitForm(form, "Вернуть", (data) => controls.change("return", { comment: data.get("comment"), region: selected }), pending);
+      submitForm(form, "Вернуть", (data) => controls.change("return", {
+        comment: data.get("comment"), region: selected, operation: data.get("operation") || undefined,
+      }), pending);
       details.append(form);
       actions.append(details);
     }
@@ -216,7 +233,7 @@ export function historyPanel(history, controls) {
     if (event.comment) entry.append(node("p", event.comment, "work-note"));
     const actions = node("div", "", "actions");
     actions.append(button(`Открыть версию ${event.version}`, () => controls.version(event.version)));
-    if (event.reference) actions.append(button("Открыть выноску", () => controls.reference(event.reference)));
+    actions.append(...referenceButtons(event.reference, controls));
     entry.append(actions);
     list.append(entry);
   }

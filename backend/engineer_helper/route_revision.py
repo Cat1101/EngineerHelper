@@ -159,7 +159,22 @@ def revision_event(payload, action):
     }
 
 
-def revise_route(payload, *, book=None):
+def assign_inventory(row, previous, inventory):
+    source = row.get("inventory_source")
+    if not source:
+        return previous
+    item = next(
+        (item for item in inventory or () if item["source"] == source),
+        None,
+    )
+    if not item or item["quantity"] <= 0:
+        raise ValueError("Позиция недоступна. Повторите поиск на складе.")
+    sources = list(previous.get("sources", []))
+    sources.append({"kind": "xlsx", "id": "inventory", **item})
+    return {**previous, "sources": sources}
+
+
+def revise_route(payload, *, book=None, inventory=None):
     draft = deepcopy(payload["draft"])
     event = revision_event(payload, "Правка маршрута")
     blank = required(payload.get("blank"), "Заготовка", 600)
@@ -180,7 +195,8 @@ def revise_route(payload, *, book=None):
         if key is not None and (key not in originals or key in renumber):
             raise ValueError("Неизвестная или повторная операция.")
         previous = originals.get(key, {})
-        edit = read_edit(row, previous, surfaces)
+        resources = assign_inventory(row, previous, inventory)
+        edit = read_edit(row, resources, surfaces)
         number = f"{index * 5:03}"
         if key:
             renumber[key] = number
@@ -191,7 +207,7 @@ def revise_route(payload, *, book=None):
             "drawing_refs": [],
             "sources": [],
             "queries": [],
-            **previous,
+            **resources,
             **edit,
             "number": number,
         }

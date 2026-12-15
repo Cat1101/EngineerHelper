@@ -15,12 +15,18 @@ async function open(page, review = false) {
   await page.locator(".work-toolbar").waitFor();
 }
 
+async function warnsOnExit(page) {
+  return page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+}
+
 async function editAndSubmit(page, version) {
   await page.locator("[data-go=report]").click();
   await page.locator("#report-note").fill("Сверка по листу · версия " + version);
   await click(page, "Сохранить комментарий");
+  assert(await warnsOnExit(page));
   await click(page, "Сохранить версию");
   await page.locator("#saved").filter({ hasText: "версия " + version }).waitFor();
+  assert.equal(await warnsOnExit(page), false);
   await click(page, "Отправить на проверку");
   await page.locator(".work-status").filter({ hasText: "На проверке" }).waitFor();
   assert(await page.locator("#report-note").evaluate(note => note.readOnly));
@@ -70,10 +76,13 @@ async function main() {
     await senior.locator("#selection").waitFor();
     await senior.locator(".work-return summary").click();
     await senior.locator(".work-return .operation-message").waitFor();
+    await senior.locator(".work-return select[name=operation]").selectOption("030");
     await senior.locator(".work-return textarea").fill("Уточните отметку сверки.");
     await click(senior, "Вернуть");
     await senior.locator(".work-status").filter({ hasText: "На доработке" }).waitFor();
     await open(engineer);
+    await click(engineer.locator(".work-note"), "Операция 030");
+    await engineer.locator('[data-operation="030"][aria-selected=true]').waitFor();
     await click(engineer.locator(".work-note"), "Открыть выноску");
     await engineer.locator("#selection").waitFor();
     assert.equal(await engineer.locator("#pick").textContent(), await senior.locator("#pick").textContent());
@@ -85,6 +94,7 @@ async function main() {
     assert.match(await senior.locator(".engineer-view").innerText(), /Утверждена версия 3/);
     await click(senior, "История");
     const events = senior.locator(".work-history-entry");
+    await events.getByRole("button", { name: "Операция 030" }).waitFor();
     assert.equal(await events.count(), 8);
     await click(events.filter({ hasText: "Возврат на доработку" }), "Открыть версию 2");
     await senior.locator("#works-dialog").waitFor({ state: "hidden" });

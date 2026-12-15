@@ -110,21 +110,46 @@ function action(label, run, className = "button small") {
   return button;
 }
 
+const localWrites = new WeakMap();
+let savedSnapshot = "";
+
+function hasPendingChanges() {
+  if (!session) return false;
+  if (workState?.unsaved || savingEdit || localWrites.has(current)) return true;
+  if (edit && (edit.box || JSON.stringify([...new FormData(ui.editor)]) !== edit.initial)) return true;
+  const report = byId("report-note");
+  if (report && current && report.value.trim() !== current.review_state.note) return true;
+  if (ui.workControls.querySelector(".work-return textarea")?.value.trim()) return true;
+  if ([...document.querySelectorAll(".decision-field textarea")].some(input =>
+    input.value.trim() !== input.defaultValue.trim())) return true;
+  return [...document.querySelectorAll("dialog[open]")].some(dialog => dialog.hasChanges?.());
+}
+
+window.addEventListener("beforeunload", event => {
+  if (!hasPendingChanges()) return;
+  event.preventDefault();
+  event.returnValue = true;
+});
+
 async function persistDraft() {
   if (workState) {
     if (!canEdit()) return false;
-    workState.unsaved = true;
+    workState.unsaved = savedSnapshot !== JSON.stringify(draftSnapshot());
     renderWork();
     return true;
   }
   const drawing = current;
+  const write = {};
+  localWrites.set(drawing, write);
   byId("saved").textContent = "Сохранение…";
   try {
     await saveDraft(drawing);
+    if (localWrites.get(drawing) !== write) return true;
+    localWrites.delete(drawing);
     if (drawing === current) byId("saved").textContent = "Сохранено локально";
     return true;
   } catch {
-    if (drawing !== current) return false;
+    if (drawing !== current || localWrites.get(drawing) !== write) return false;
     byId("saved").textContent = "Не сохранено";
     reviewNotice("Браузер не сохранил черновик. Скачайте карточку во вкладке «Отчёт».");
     return false;
@@ -319,8 +344,9 @@ async function openWork(id, version, reference) {
     ui.worksDialog.close();
     notice();
     show(snapshot, work.filename);
+    savedSnapshot = JSON.stringify(draftSnapshot());
     if (previousTab !== "dimensions") setTab(previousTab);
-    if (reference) selectRegion(reference.region);
+    if (reference) followReference(reference);
   } catch (error) {
     workError(error.message);
   } finally {
@@ -333,11 +359,18 @@ async function openWork(id, version, reference) {
   }
 }
 
+function followReference(reference) {
+  if (!reference.jumpToOperation) return selectRegion(reference.region);
+  const op = activeProcess(current).draft?.operations.find(item => item.number === reference.operation);
+  if (op) chooseOperation(op);
+  else notice("Операция отсутствует. Откройте исходную версию в истории.", true);
+}
+
 function showWorkReference(reference) {
   if (reference.version === workState.viewed_version && (!reference.variant || reference.variant === current.process_variant)) {
     ui.worksDialog.close();
     setTab("process");
-    selectRegion(reference.region);
+    followReference(reference);
   } else {
     openWork(workState.work.id, reference.version, reference);
   }
@@ -361,6 +394,7 @@ function renderWork() {
     workState.unsaved ? "Есть правки" : "На сервере · версия " + workState.viewed_version;
   const lastComment = ui.workControls.querySelector('textarea[name="comment"]')?.value;
   const returnOpen = ui.workControls.querySelector(".work-return")?.open;
+  const lastOperation = ui.workControls.querySelector(".work-return select");
   const card = current?.card;
   const canAnalyze = canEdit() && workState.work.version === 1 && current?.manual
     && !card.dimensions.length && !card.requirements.length;
@@ -368,6 +402,7 @@ function renderWork() {
   const selectedBox = current?.regions[selected]?.box || (current && activeProcess(current).draft?.evidence?.[selected]?.box);
   ui.workControls.replaceChildren(workPanel(workState, {
     staleRoute: current && staleRouteName(current),
+    operations: current && activeProcess(current).draft?.operations,
     engineers: workEngineers, pending: workPending || processRequests.has(current),
     reason: processRequests.has(current) ? "Дождитесь окончания сборки маршрута."
       : workPending ? "Дождитесь ответа сервера."
@@ -389,6 +424,11 @@ function renderWork() {
   });
   ui.workControls.querySelector(".work-title").append(history);
   const returnForm = ui.workControls.querySelector(".work-return");
+  const operation = returnForm?.querySelector("select");
+  if (operation) {
+    operation.dataset.variant = current.process_variant || "";
+    if (lastOperation?.dataset.variant === operation.dataset.variant) operation.value = lastOperation.value;
+  }
   if (returnForm && returnOpen) {
     returnForm.open = true;
     returnForm.querySelector("textarea").value = lastComment || "";
@@ -410,7 +450,10 @@ async function changeWork(action, fields = {}) {
     const variant = action === "return" ? current.process_variant : undefined;
     const data = await workPost(sharedPath(action), { ...fields, variant, revision: workState.work.revision });
     Object.assign(workState, data, { viewed_version: data.work.version });
-    if (action === "save") workState.unsaved = savedContent !== JSON.stringify(draftSnapshot());
+    if (action === "save") {
+      savedSnapshot = savedContent;
+      workState.unsaved = savedContent !== JSON.stringify(draftSnapshot());
+    }
     if (action !== "save") {
       previous = null;
       closeEditor(false);
@@ -1123,6 +1166,7 @@ function renderProcess(drawing) {
     showView: () => highlightView(variant),
     choose: (identity) => {
       drawing.process_variant = identity;
+      if (workState) renderWork();
       buildStates.delete(drawing);
       processErrors.delete(drawing);
       renderDetails();
@@ -1381,6 +1425,7 @@ function openEditor(section, index, trigger) {
     label.append(labelText, input);
     ui.editorFields.append(label);
   }
+  edit.initial = JSON.stringify([...new FormData(ui.editor)]);
   ui.editorOriginal.textContent = item?.raw ? `Текущая запись · ${item.raw}` : "";
   ui.editorOriginal.hidden = !item?.raw;
   ui.editorDelete.hidden = !item;
@@ -2106,7 +2151,7 @@ function renderWorkspace() {
   if (draft) renderDimensionIndex(draft);
   if (!draft || activeTab !== "process") return;
   labelReferences(ui.details, draft);
-  const dock = routeTable(run, chooseOperation);
+  const dock = routeTable({ ...run, draft }, chooseOperation);
   ui.workspace.append(dock);
   if (folded) dock.querySelector("button").click();
   if (filter) dock.querySelector("input").click();
@@ -2166,7 +2211,7 @@ function reveal(selector) {
 function openIssue(issue) {
   reveal(".audit-findings");
   const entry = [...ui.details.querySelectorAll(".audit-findings .audit-entry")]
-    .find(item => item.issue === issue);
+    .find(item => item.issue === issue || item.issue.members?.includes(issue.members?.[0] || issue));
   if (!entry) return;
   entry.open = true;
   entry.scrollIntoView({ block: "start" });
@@ -2232,6 +2277,7 @@ function chooseOperation(op) {
   }
   const properties = byId("properties");
   properties.replaceChildren(inspector({ ...run, draft: displayDraft(current) }, op, ref, {
+    restriction: workRestriction() || (processRequests.has(current) ? "Дождитесь окончания сборки." : ""),
     locate: key => {
       locate(key);
       chooseOperation(op);
