@@ -1204,6 +1204,8 @@ function renderProcess(drawing) {
       draft.decisions = (draft.decisions || []).filter(item => item.issue !== issue);
       if (note) draft.decisions.push({ issue, note });
       draft.decisions_pending = true;
+      processErrors.delete(drawing);
+      buildStates.delete(drawing);
       withdrawStandard(draft);
       run.review = {};
       if (!variant) drawing.process_review = {};
