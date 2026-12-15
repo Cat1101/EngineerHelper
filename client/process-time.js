@@ -178,7 +178,7 @@ function editTime(op, draft, controls) {
   }
   const info = {};
   const { content } = openDialog(op.number + " · Расчёт времени", "Рассчитать и сохранить", () =>
-    controls.calculate(op, inputs, info));
+    controls.calculate(op, inputs, info), () => [inputs, info]);
   function render() {
     content.replaceChildren(element("p", "Мелкосерийное производство · загрузка 0,75. Размер партии меняется во всём маршруте. Одинаковый ID наладки в пределах операции учитывается один раз. Пустое поле означает отсутствие данных."));
     content.append(
@@ -219,7 +219,7 @@ function decide(op, controls) {
   const options = { accept: "Принять сценарий с допущениями", reject: "Отклонить и исключить из сумм" };
   if (controls.knowledge) options.source = "Выбрать ячейку справочника";
   const { content } = openDialog(op.number + " · Решение технолога", "Сохранить решение",
-    () => controls.calculate(op, undefined, info));
+    () => controls.calculate(op, undefined, info), () => info);
   const lookup = element("section");
   function refresh() {
     lookup.replaceChildren();

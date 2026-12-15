@@ -23,6 +23,14 @@ async function check(browser, url, pdf, json) {
   const rows = page.locator(".operation-scroll tbody tr");
   await rows.first().waitFor();
   assert.equal(await rows.count(), draft.operations.length);
+  const warns = () => page.evaluate(() =>
+    !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  await page.getByRole("button", { name: "Править маршрут" }).click();
+  await page.locator(".route-dialog input[name=note]").fill("Пробная правка");
+  assert(await warns());
+  await page.locator(".route-dialog").getByRole("button", { name: "Отмена" }).click();
+  await page.locator(".route-dialog").waitFor({ state: "hidden" });
+  assert.equal(await warns(), false);
   const expected = draft.standard.rows;
   const format = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 5 });
   for (const [i, record] of expected.entries()) {

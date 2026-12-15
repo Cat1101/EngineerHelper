@@ -163,7 +163,7 @@ function decisionField(issue, draft, controls) {
   input.placeholder = "Уточнение для пересборки маршрута";
   input.disabled = controls.readOnly || controls.stale || controls.pending;
   const original = draft.decisions?.find(item => item.issue === issue)?.note || "";
-  input.value = original;
+  input.defaultValue = original;
   const save = node("button", "Учесть при пересборке", "button small");
   save.disabled = true;
   input.addEventListener("input", () => {

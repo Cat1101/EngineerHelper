@@ -35,8 +35,12 @@ export function field(title, row, key, options = {}) {
   return label;
 }
 
-export function openDialog(title, submitText, submit) {
+export function openDialog(title, submitText, submit, state) {
   const dialog = element("dialog", "", "route-dialog");
+  if (state) {
+    const initial = JSON.stringify(state());
+    dialog.hasChanges = () => initial !== JSON.stringify(state());
+  }
   const header = element("header");
   const content = element("section", "", "route-content");
   const footer = element("footer");
@@ -232,7 +236,7 @@ function editRoute(draft, controls) {
     operations: operations.map(({ stock, ...row }) => ({
       ...row, inventory_source: row.tools.includes("inventory") ? stock?.source : undefined,
     })),
-  }));
+  }), () => changes);
   const list = element("div", "", "revision-list");
   const expanded = new Set([operations[0]]);
   const kinds = draft.operation_kinds || Object.fromEntries(draft.operations.map(op => [op.kind, op.title]));
@@ -297,7 +301,7 @@ function approveRoute(draft, controls) {
   const { content } = openDialog("Локальная сверка", "Отметить", () => {
     if (!decision.note.trim()) throw new Error("Укажите основание решения.");
     controls.approve(decision);
-  });
+  }, () => decision);
   const held = draft.operations.filter(op => op.hold).length;
   content.append(element("p", "Замечаний — " + (draft.findings?.length || 0) + ". Операций на согласовании — " + held + "."),
     element("p", "Отметка локальная. Версию утверждает старший технолог в разделе «Работы». Открытые замечания и ограничения остаются видимыми."),

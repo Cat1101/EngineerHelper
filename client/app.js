@@ -110,21 +110,46 @@ function action(label, run, className = "button small") {
   return button;
 }
 
+const localWrites = new WeakMap();
+let savedSnapshot = "";
+
+function hasPendingChanges() {
+  if (!session) return false;
+  if (workState?.unsaved || savingEdit || localWrites.has(current)) return true;
+  if (edit && (edit.box || JSON.stringify([...new FormData(ui.editor)]) !== edit.initial)) return true;
+  const report = byId("report-note");
+  if (report && current && report.value.trim() !== current.review_state.note) return true;
+  if (ui.workControls.querySelector(".work-return textarea")?.value.trim()) return true;
+  if ([...document.querySelectorAll(".decision-field textarea")].some(input =>
+    input.value.trim() !== input.defaultValue.trim())) return true;
+  return [...document.querySelectorAll("dialog[open]")].some(dialog => dialog.hasChanges?.());
+}
+
+window.addEventListener("beforeunload", event => {
+  if (!hasPendingChanges()) return;
+  event.preventDefault();
+  event.returnValue = true;
+});
+
 async function persistDraft() {
   if (workState) {
     if (!canEdit()) return false;
-    workState.unsaved = true;
+    workState.unsaved = savedSnapshot !== JSON.stringify(draftSnapshot());
     renderWork();
     return true;
   }
   const drawing = current;
+  const write = {};
+  localWrites.set(drawing, write);
   byId("saved").textContent = "Сохранение…";
   try {
     await saveDraft(drawing);
+    if (localWrites.get(drawing) !== write) return true;
+    localWrites.delete(drawing);
     if (drawing === current) byId("saved").textContent = "Сохранено локально";
     return true;
   } catch {
-    if (drawing !== current) return false;
+    if (drawing !== current || localWrites.get(drawing) !== write) return false;
     byId("saved").textContent = "Не сохранено";
     reviewNotice("Браузер не сохранил черновик. Скачайте карточку во вкладке «Отчёт».");
     return false;
@@ -319,6 +344,7 @@ async function openWork(id, version, reference) {
     ui.worksDialog.close();
     notice();
     show(snapshot, work.filename);
+    savedSnapshot = JSON.stringify(draftSnapshot());
     if (previousTab !== "dimensions") setTab(previousTab);
     if (reference) followReference(reference);
   } catch (error) {
@@ -424,7 +450,10 @@ async function changeWork(action, fields = {}) {
     const variant = action === "return" ? current.process_variant : undefined;
     const data = await workPost(sharedPath(action), { ...fields, variant, revision: workState.work.revision });
     Object.assign(workState, data, { viewed_version: data.work.version });
-    if (action === "save") workState.unsaved = savedContent !== JSON.stringify(draftSnapshot());
+    if (action === "save") {
+      savedSnapshot = savedContent;
+      workState.unsaved = savedContent !== JSON.stringify(draftSnapshot());
+    }
     if (action !== "save") {
       previous = null;
       closeEditor(false);
@@ -1396,6 +1425,7 @@ function openEditor(section, index, trigger) {
     label.append(labelText, input);
     ui.editorFields.append(label);
   }
+  edit.initial = JSON.stringify([...new FormData(ui.editor)]);
   ui.editorOriginal.textContent = item?.raw ? `Текущая запись · ${item.raw}` : "";
   ui.editorOriginal.hidden = !item?.raw;
   ui.editorDelete.hidden = !item;

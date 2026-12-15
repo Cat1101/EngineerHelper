@@ -15,12 +15,18 @@ async function open(page, review = false) {
   await page.locator(".work-toolbar").waitFor();
 }
 
+async function warnsOnExit(page) {
+  return page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+}
+
 async function editAndSubmit(page, version) {
   await page.locator("[data-go=report]").click();
   await page.locator("#report-note").fill("Сверка по листу · версия " + version);
   await click(page, "Сохранить комментарий");
+  assert(await warnsOnExit(page));
   await click(page, "Сохранить версию");
   await page.locator("#saved").filter({ hasText: "версия " + version }).waitFor();
+  assert.equal(await warnsOnExit(page), false);
   await click(page, "Отправить на проверку");
   await page.locator(".work-status").filter({ hasText: "На проверке" }).waitFor();
   assert(await page.locator("#report-note").evaluate(note => note.readOnly));
