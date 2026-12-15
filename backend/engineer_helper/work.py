@@ -172,6 +172,33 @@ def snapshot_json(snapshot, size, source, variants):
     return data
 
 
+def require_current_routes(snapshot, action):
+    runs = list((snapshot.get("process_runs") or {}).values())
+    runs.append({
+        "draft": snapshot.get("process_draft"),
+        "stale": snapshot.get("process_stale"),
+    })
+    for run in runs:
+        draft = run.get("draft")
+        if not draft:
+            continue
+        if (
+            run.get("stale")
+            or draft.get("stale")
+            or draft.get("status") == "stale"
+            or draft.get("decisions_pending")
+        ):
+            instruction = (
+                "Верните работу на доработку для пересборки по PDF."
+                if action == "approve"
+                else "Пересоберите маршрут по PDF и сохраните версию."
+            )
+            raise WorkError(
+                HTTPStatus.UNPROCESSABLE_ENTITY,
+                "Маршрут устарел. " + instruction,
+            )
+
+
 def allowed(account, work):
     if not account.roles:
         raise forbidden()
@@ -514,6 +541,9 @@ class WorkStore:
             db.execute("BEGIN IMMEDIATE")
             work = self.record(db, account, work_id)
             self.check_change(account, work, action, payload.get("revision"))
+            if action in {"submit", "approve"}:
+                snapshot = self.version(db, work_id, work["version"])
+                require_current_routes(snapshot, action)
             version, status, assignee, approved = (
                 work["version"],
                 work["status"],

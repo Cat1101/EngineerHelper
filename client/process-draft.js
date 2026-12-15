@@ -116,10 +116,42 @@ function surfaceTree(draft, review, controls) {
     });
     label.prepend(check);
     body.append(label);
+    if (check.disabled) body.append(node("p", controls.blocked, "action-reason"));
     entry.append(heading, body);
     tree.append(entry);
   }
   return tree;
+}
+
+function commentField(issue, draft, controls) {
+  const form = node("form", "", "decision-field");
+  const list = node("div");
+  const show = item => list.append(node("p", item.author + " · " + item.note, "work-note"));
+  for (const item of draft.issue_comments || []) {
+    if (item.issue === issue) show(item);
+  }
+  form.append(list);
+  if (controls.readOnly || controls.stale || controls.pending) return form;
+  const label = node("label", "Комментарий к замечанию", "editor-field");
+  const input = node("textarea");
+  input.rows = 2;
+  input.maxLength = 600;
+  input.placeholder = "Без пересборки и отправки в Qwen";
+  const add = node("button", "Добавить комментарий", "button small");
+  add.disabled = true;
+  input.addEventListener("input", () => { add.disabled = !input.value.trim(); });
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const note = input.value.trim();
+    const author = controls.comment(issue, note);
+    if (!author) return;
+    show({ author, note });
+    input.value = "";
+    add.disabled = true;
+  });
+  label.append(input);
+  form.append(label, add);
+  return form;
 }
 
 function decisionField(issue, draft, controls) {
@@ -130,20 +162,22 @@ function decisionField(issue, draft, controls) {
   input.maxLength = 600;
   input.placeholder = "Уточнение для пересборки маршрута";
   input.disabled = controls.readOnly || controls.stale || controls.pending;
-  input.value = draft.decisions.find(item => item.issue === issue)?.note || "";
-  const save = node("button", "Сохранить решение", "button small");
+  const original = draft.decisions?.find(item => item.issue === issue)?.note || "";
+  input.value = original;
+  const save = node("button", "Учесть при пересборке", "button small");
   save.disabled = true;
   input.addEventListener("input", () => {
-    save.disabled = false;
-    save.textContent = input.value.trim() ? "Сохранить решение" : "Снять решение";
+    save.disabled = input.value.trim() === original;
+    save.textContent = input.value.trim() ? "Учесть при пересборке" : "Снять решение";
   });
   form.addEventListener("submit", event => {
     event.preventDefault();
-    controls.decide(issue, input.value.trim());
+    if (!save.disabled) controls.decide(issue, input.value.trim());
   });
   label.append(input);
   form.append(label);
-  if (!controls.readOnly) form.append(save);
+  if (!controls.readOnly) form.append(save, node("p",
+    "Решение снимает расчёты и сверки. Qwen получит его при отдельной пересборке по PDF.", "operation-message"));
   return form;
 }
 
@@ -151,7 +185,7 @@ function auditPanel(draft, controls) {
   const panel = node("details", "", "audit-section audit-findings");
   const names = { conflict: "Противоречие", coverage: "Полнота маршрута", requirement: "Требование" };
   const issues = [...draft.findings].sort((a, b) => Number(b.kind === "conflict") - Number(a.kind === "conflict"));
-  const resolved = new Set(draft.decisions.map(item => item.issue));
+  const resolved = new Set((draft.decisions || []).map(item => item.issue));
   const conflicts = issues.filter(item => item.kind === "conflict" && !resolved.has(item.title));
   const message = conflicts.length ? " · Противоречия " + conflicts.length : "";
   panel.append(node("summary", "Замечания · " + issues.length + message));
@@ -167,6 +201,7 @@ function auditPanel(draft, controls) {
     body.append(node("strong", names[issue.kind]), node("p", issue.impact),
       evidenceLinks(issue.drawing_refs, draft, controls),
       routeLinks(issue.surface_ids, issue.operation_numbers, draft),
+      commentField(issue.title, draft, controls),
       decisionField(issue.title, draft, controls));
     entry.append(heading, body);
     heading.addEventListener("click", () => {
@@ -276,6 +311,7 @@ function operationEntry(operation, draft, review, controls) {
   });
   label.prepend(checkbox);
   body.append(label);
+  if (checkbox.disabled && !operation.setups) body.append(node("p", controls.blocked, "action-reason"));
   detail.append(summary, body);
   entry.append(detail);
   return entry;
@@ -294,6 +330,7 @@ export function processPanel(draft, review, controls) {
   header.append(intro);
   if (!controls.readOnly) header.append(run);
   panel.append(header);
+  if (controls.readOnly) panel.append(node("p", controls.blocked, "action-reason"));
 
   if (controls.variants.length) {
     const field = node("label", "Исполнение", "editor-field process-variant-field");
@@ -317,8 +354,13 @@ export function processPanel(draft, review, controls) {
     if (controls.variant?.view_box) panel.append(button("Показать вид", controls.showView));
   }
 
+  if (controls.build) {
+    const { stage, time } = controls.build;
+    const status = node("p", stage + " · " + time, "operation-message process-message");
+    status.dataset.buildStatus = "";
+    panel.append(status);
+  }
   const messages = [
-    controls.pending ? "Qwen читает лист, строит карту, проверяет маршрут и подбирает ресурсы…" : "",
     draft?.audit_status === "unavailable" ? "Проверка Qwen не завершена. Доступны локальные замечания." : "",
     draft?.audit_status === "partial" ? "Проверка неполная. Часть привязок не подтверждена." : "",
     draft?.decisions_pending ? "Решения сохранены. Пересоберите маршрут, чтобы учесть их." : "",

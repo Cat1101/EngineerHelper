@@ -151,6 +151,20 @@ async function json(url, options) {
   return result;
 }
 
+function workRestriction() {
+  if (!workState) return "";
+  const { work, conflict, viewed_version: viewed } = workState;
+  if (conflict || viewed !== work.version) return "Открыта старая версия. Нажмите «Открыть актуальное состояние».";
+  if (work.status === "approved") return "Версия утверждена. Для изменений создайте новую работу.";
+  if (work.status === "in_review") return work.actions.includes("approve")
+    ? "Версия на проверке. Для правок верните её исполнителю."
+    : "Версия на проверке. Дождитесь решения старшего технолога.";
+  if (!canEdit()) return work.actions.includes("assign")
+    ? "Правки и отправка доступны исполнителю. Назначьте исполнителя."
+    : "Правки и отправка доступны исполнителю. Запросите назначение у старшего технолога.";
+  return "";
+}
+
 function canEdit() {
   return !workState || (!workState.conflict && workState.viewed_version === workState.work.version
     && workState.work.actions.includes("save"));
@@ -161,8 +175,8 @@ function draftSnapshot() {
   return snapshot;
 }
 
-function workPost(path, fields) {
-  return json(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(fields) });
+function workPost(path, fields, headers = {}) {
+  return json(path, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(fields) });
 }
 
 function sharedPath(action = "") {
@@ -329,6 +343,18 @@ function showWorkReference(reference) {
   }
 }
 
+function staleRouteName(drawing) {
+  const outdated = (draft, stale) => draft && (stale || draft.stale ||
+    draft.status === "stale" || draft.decisions_pending);
+  if (outdated(drawing?.process_draft, drawing.process_stale)) return "Маршрут";
+  for (const [id, run] of Object.entries(drawing?.process_runs || {})) {
+    if (outdated(run.draft, run.stale)) {
+      return drawing.process_variants?.find(item => item.id === id)?.name || "Маршрут исполнения";
+    }
+  }
+  return "";
+}
+
 function renderWork() {
   if (!workState) return;
   byId("saved").textContent = workState.conflict ? "Конфликт версий" :
@@ -341,7 +367,11 @@ function renderWork() {
   ui.workControls.hidden = false;
   const selectedBox = current?.regions[selected]?.box || (current && activeProcess(current).draft?.evidence?.[selected]?.box);
   ui.workControls.replaceChildren(workPanel(workState, {
-    engineers: workEngineers, pending: workPending,
+    staleRoute: current && staleRouteName(current),
+    engineers: workEngineers, pending: workPending || processRequests.has(current),
+    reason: processRequests.has(current) ? "Дождитесь окончания сборки маршрута."
+      : workPending ? "Дождитесь ответа сервера."
+      : workRestriction() || (workState.unsaved ? "Перед отправкой сохраните версию." : ""),
     selected: selectedBox ? selected : null, canAnalyze,
   }, {
     latest: () => openWork(workState.work.id),
@@ -838,19 +868,58 @@ async function findPlantResources(drawing, panel, question, useQwen) {
   }
 }
 
+const buildStates = new WeakMap();
+
+function trackBuild(drawing) {
+  const headers = { "X-Build-Id": crypto.randomUUID().replaceAll("-", "") };
+  const started = performance.now();
+  const state = { stage: "Отправка запроса", time: "0:00", headers };
+  buildStates.set(drawing, state);
+  let busy = false;
+  function tick() {
+    const seconds = Math.floor((performance.now() - started) / 1000);
+    state.time = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+    const target = ui.details.querySelector("[data-build-status]");
+    if (drawing === current && target) target.textContent = state.stage + " · " + state.time;
+  }
+  const timer = setInterval(async () => {
+    tick();
+    if (busy) return;
+    busy = true;
+    try {
+      const { stage } = await json("./api/process-progress", { headers });
+      if (!state.done && stage) state.stage = stage;
+    } catch {
+      if (!state.done) state.stage = "Этап недоступен. Ожидаем ответ сервера";
+    } finally {
+      busy = false;
+    }
+  }, 1000);
+  state.finish = failed => {
+    clearInterval(timer);
+    state.done = true;
+    state.stage = failed ? "Ошибка сборки" : "Сборка завершена";
+    tick();
+  };
+  return state;
+}
+
 async function buildProcess(drawing) {
   if (!canEdit() || (!pdfFile && !workState) || processRequests.has(drawing) || drawing !== current) return;
   const { page, sha256 } = drawing.source;
   const variant = drawing.process_variant;
   if (drawing.process_variants?.length && !variant) return;
+  const previousDraft = activeProcess(drawing).draft;
+  if (previousDraft && !confirm("Пересобрать маршрут? Будет отправлен платный запрос к Qwen. После сборки потребуется повторная сверка.")) return;
   processRequests.add(drawing);
+  const build = trackBuild(drawing);
+  if (workState) renderWork();
   processErrors.delete(drawing);
   renderDetails();
   try {
     const query = new URLSearchParams({ page });
     if (variant) query.set("variant", variant);
     let changes = processChanges(drawing);
-    const previousDraft = activeProcess(drawing).draft;
     if (previousDraft?.decisions?.length || previousDraft?.edited) {
       changes ||= { sha256, page, records: [], removed: [] };
       changes.decisions = previousDraft.decisions;
@@ -859,15 +928,15 @@ async function buildProcess(drawing) {
     }
     let result;
     if (workState) {
-      result = await workPost(sharedPath("process"), { variant, changes, revision: workState.work.revision });
+      result = await workPost(sharedPath("process"), { variant, changes, revision: workState.work.revision }, build.headers);
     } else {
-      const request = { method: "POST", body: pdfFile };
+      const request = { method: "POST", body: pdfFile, headers: build.headers };
       if (changes) {
         request.body = new FormData();
         request.body.append("pdf", pdfFile);
         request.body.append("changes", JSON.stringify(changes));
       } else {
-        request.headers = { "Content-Type": "application/pdf" };
+        request.headers["Content-Type"] = "application/pdf";
       }
       result = await json(`./api/process-draft?${query}`, request);
     }
@@ -879,6 +948,7 @@ async function buildProcess(drawing) {
       throw new Error("Ответ относится к другому исполнению. Повторите построение.");
     }
     if (previousDraft) {
+      result.issue_comments = previousDraft.issue_comments || [];
       result.history = [...(previousDraft.history || []), {
         action: "Пересборка", author: result.model, at: new Date().toISOString(),
         note: "Сформирована новая версия. Требуется повторная сверка.",
@@ -890,7 +960,9 @@ async function buildProcess(drawing) {
   } catch (error) {
     processErrors.set(drawing, error.message);
   } finally {
+    build.finish(processErrors.has(drawing));
     processRequests.delete(drawing);
+    if (workState) renderWork();
     if (drawing === current && activeTab === "process") renderDetails();
   }
 }
@@ -1028,7 +1100,13 @@ function renderProcess(drawing) {
     run.draft.status = "draft";
   }
   const chooseVariant = Boolean(drawing.process_variants?.length && !variant);
+  const blocked = workRestriction() || (processRequests.has(drawing) ? "Дождитесь окончания сборки маршрута."
+    : run.stale ? "Карточка изменилась. Пересоберите маршрут по PDF."
+    : run.draft?.decisions_pending ? "Есть новые решения. Нажмите «Пересобрать по PDF»."
+    : "");
   return processPanel(displayDraft(drawing), run.review || {}, {
+    build: buildStates.get(drawing),
+    blocked,
     readOnly: !canEdit(),
     approvedWork: workState?.work.approved_version === workState?.viewed_version &&
       workState?.work.status === "approved" ? workState.work : null,
@@ -1045,6 +1123,7 @@ function renderProcess(drawing) {
     showView: () => highlightView(variant),
     choose: (identity) => {
       drawing.process_variant = identity;
+      buildStates.delete(drawing);
       processErrors.delete(drawing);
       renderDetails();
       selectRegion(null, false);
@@ -1109,14 +1188,24 @@ function renderProcess(drawing) {
       renderDetails();
       persistDraft();
     },
+    comment: (issue, note) => {
+      if (!note || !canEdit() || current !== drawing || run.stale || processRequests.has(drawing)) return;
+      const event = record("Комментарий к замечанию", session.display_name, issue + " — " + note);
+      (run.draft.issue_comments ||= []).push({ issue, note, author: event.author, at: event.at });
+      persistDraft();
+      return event.author;
+    },
     decide: (issue, note) => {
-      if (current !== drawing || run.stale || processRequests.has(drawing)) return;
+      if (!canEdit() || current !== drawing || run.stale || processRequests.has(drawing)) return;
+      if (!confirm("Изменить решение? Расчёты и сверки будут сняты. Для обновления отдельно нажмите «Пересобрать по PDF».")) return;
       const draft = run.draft;
       withdrawApproval("Изменено решение по замечанию.");
       record("Решение по замечанию", session.display_name, issue + " — " + (note || "решение снято"));
-      draft.decisions = draft.decisions.filter(item => item.issue !== issue);
+      draft.decisions = (draft.decisions || []).filter(item => item.issue !== issue);
       if (note) draft.decisions.push({ issue, note });
       draft.decisions_pending = true;
+      processErrors.delete(drawing);
+      buildStates.delete(drawing);
       withdrawStandard(draft);
       run.review = {};
       if (!variant) drawing.process_review = {};

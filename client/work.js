@@ -119,7 +119,7 @@ export function queuePanel({ works, engineers, filter, imported, message, pendin
   return panel;
 }
 
-export function workPanel(state, { engineers, pending, selected, canAnalyze }, controls) {
+export function workPanel(state, { engineers, pending, selected, canAnalyze, reason, staleRoute }, controls) {
   const { work, viewed_version: viewed, history, conflict, unsaved } = state;
   const panel = node("section", "", "panel work-toolbar");
   const header = node("div", "", "work-title");
@@ -168,8 +168,17 @@ export function workPanel(state, { engineers, pending, selected, canAnalyze }, c
   }
   if (viewed === work.version && !conflict && !unsaved) {
     if (canAnalyze) actions.append(button("Распознать лист", controls.analyze));
-    if (work.actions.includes("submit")) actions.append(button("Отправить на проверку", () => controls.change("submit"), "button primary small"));
-    if (work.actions.includes("approve")) actions.append(button("Утвердить версию", () => controls.change("approve"), "button primary small"));
+    for (const [action, title] of [["submit", "Отправить на проверку"], ["approve", "Утвердить версию"]]) {
+      if (!work.actions.includes(action)) continue;
+      const control = button(title, () => controls.change(action), "button primary small");
+      actions.append(control);
+      if (staleRoute) {
+        control.disabled = true;
+        reason = staleRoute + " · " + (action === "approve"
+          ? "Верните работу на доработку для пересборки по PDF."
+          : "Пересоберите по PDF и сохраните версию перед отправкой.");
+      }
+    }
     if (work.actions.includes("assign") && engineers?.length) {
       const form = node("form", "", "work-inline-form");
       form.append(field("Назначить исполнителя", engineerSelect(engineers, work.assignee || "")));
@@ -191,7 +200,8 @@ export function workPanel(state, { engineers, pending, selected, canAnalyze }, c
       actions.append(details);
     }
   }
-  for (const control of actions.querySelectorAll("button")) control.disabled = pending;
+  if (pending) for (const control of actions.querySelectorAll("button")) control.disabled = true;
+  if (reason) actions.append(node("p", reason, "action-reason"));
   panel.append(actions);
   return panel;
 }

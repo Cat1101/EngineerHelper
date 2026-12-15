@@ -142,6 +142,35 @@ class WorkApiTest(unittest.TestCase):
     def open(self, account, work, suffix=""):
         return self.request(account, "GET", f"/api/work/{work['id']}{suffix}")
 
+    def test_build_progress_is_private_and_cleared_on_failure(self):
+        token = "b" * 32
+        path = "/api/process-progress"
+        for account in (self.engineer, self.other):
+            self.headers[account]["X-Build-Id"] = token
+
+        def stage(account):
+            return self.request(account, "GET", path).json()["stage"]
+
+        def simulate(*args, progress):
+            self.assertEqual(stage(self.engineer), "Чтение листа")
+            progress("Подбор ресурсов")
+            self.assertEqual(stage(self.engineer), "Подбор ресурсов")
+            self.assertIsNone(stage(self.other))
+            self.headers[self.engineer]["X-Build-Id"] = "a" * 32
+            self.assertIsNone(stage(self.engineer))
+            self.headers[self.engineer]["X-Build-Id"] = token
+            raise ValueError("Ошибка сборки")
+
+        self.headers[self.engineer]["Content-Type"] = "application/pdf"
+        with patch.object(self.server, "process_draft", side_effect=simulate):
+            result = self.request(
+                self.engineer, "POST", "/api/process-draft?page=1",
+                data=b"%PDF-test",
+            )
+        self.assertEqual(result.status_code, 400, result.text)
+        self.assertIn("Ошибка сборки", result.json()["error"])
+        self.assertIsNone(stage(self.engineer))
+
     def test_provider_outage_blocks_data_but_allows_logout(self):
         with patch.object(
             self.auth, "provider_endpoints", side_effect=ProviderUnavailable
@@ -250,6 +279,31 @@ class WorkApiTest(unittest.TestCase):
             ).json()["works"],
             [],
         )
+
+    def test_submit_and_approve_recheck_stored_routes(self):
+        for flag in ({"decisions_pending": True}, {"status": "stale"}):
+            draft = snapshot()
+            draft["process_draft"].update(flag)
+            work = self.created(self.engineer, draft=draft)
+            response = self.change(self.engineer, work, "submit")
+            self.assertEqual(response.status_code, 422, response.text)
+
+        draft = snapshot()
+        draft["process_draft"]["standard"] = {"rows": [{"piece": None}]}
+        work = self.created(self.engineer, draft=draft)
+        work = self.changed(self.engineer, work, "submit")
+        # A legacy version already in review, with another execution stale.
+        draft["process_runs"] = {
+            "other": {"stale": True, "draft": {"status": "draft"}}
+        }
+        with self.server.works.connect() as db:
+            db.execute(
+                "UPDATE versions SET snapshot=? WHERE work_id=?",
+                (json.dumps(draft), work["id"]),
+            )
+        response = self.change(self.senior, work, "approve")
+        self.assertEqual(response.status_code, 422, response.text)
+        self.changed(self.senior, work, "return", comment="Пересобрать")
 
     def test_review_round_trip_and_immutable_history(self):
         work = self.created(self.senior, assignee=self.engineer)
