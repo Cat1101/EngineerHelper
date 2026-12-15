@@ -174,10 +174,12 @@ def snapshot_json(snapshot, size, source, variants):
 
 def require_current_routes(snapshot, action):
     runs = list((snapshot.get("process_runs") or {}).values())
-    runs.append({
-        "draft": snapshot.get("process_draft"),
-        "stale": snapshot.get("process_stale"),
-    })
+    runs.append(
+        {
+            "draft": snapshot.get("process_draft"),
+            "stale": snapshot.get("process_stale"),
+        }
+    )
     for run in runs:
         draft = run.get("draft")
         if not draft:
@@ -606,7 +608,8 @@ class WorkStore:
                     )
                 comment = value.strip()
                 region = payload.get("region")
-                if region:
+                operation = payload.get("operation")
+                if region or operation is not None:
                     snapshot = self.version(db, work_id, version)
                     variant = payload.get("variant") or snapshot.get(
                         "process_variant"
@@ -630,20 +633,41 @@ class WorkStore:
                         if isinstance(draft, dict)
                         else None
                     )
-                    if not isinstance(region, str) or not (
-                        region in snapshot["regions"]
-                        or isinstance(evidence, dict)
-                        and isinstance(evidence.get(region), dict)
-                        and evidence[region].get("box")
+                    if region and (
+                        not isinstance(region, str)
+                        or not (
+                            region in snapshot["regions"]
+                            or isinstance(evidence, dict)
+                            and isinstance(evidence.get(region), dict)
+                            and evidence[region].get("box")
+                        )
                     ):
                         raise WorkError(
                             HTTPStatus.BAD_REQUEST,
                             "Выберите выноску текущей версии.",
                         )
-                    reference = {"region": region, "version": version}
-                    if (
-                        run
-                        and isinstance(evidence, dict)
+                    reference = {"version": version}
+                    if region:
+                        reference["region"] = region
+                    if operation is not None:
+                        if not (
+                            isinstance(operation, str)
+                            and operation
+                            and isinstance(draft, dict)
+                            and any(
+                                isinstance(item, dict)
+                                and item.get("number") == operation
+                                for item in draft.get("operations", [])
+                            )
+                        ):
+                            raise WorkError(
+                                HTTPStatus.BAD_REQUEST,
+                                "Выберите операцию текущей версии.",
+                            )
+                        reference["operation"] = operation
+                    if run and (
+                        operation
+                        or isinstance(evidence, dict)
                         and region in evidence
                     ):
                         reference["variant"] = variant

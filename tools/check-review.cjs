@@ -70,10 +70,13 @@ async function main() {
     await senior.locator("#selection").waitFor();
     await senior.locator(".work-return summary").click();
     await senior.locator(".work-return .operation-message").waitFor();
+    await senior.locator(".work-return select[name=operation]").selectOption("030");
     await senior.locator(".work-return textarea").fill("Уточните отметку сверки.");
     await click(senior, "Вернуть");
     await senior.locator(".work-status").filter({ hasText: "На доработке" }).waitFor();
     await open(engineer);
+    await click(engineer.locator(".work-note"), "Операция 030");
+    await engineer.locator('[data-operation="030"][aria-selected=true]').waitFor();
     await click(engineer.locator(".work-note"), "Открыть выноску");
     await engineer.locator("#selection").waitFor();
     assert.equal(await engineer.locator("#pick").textContent(), await senior.locator("#pick").textContent());
@@ -85,6 +88,7 @@ async function main() {
     assert.match(await senior.locator(".engineer-view").innerText(), /Утверждена версия 3/);
     await click(senior, "История");
     const events = senior.locator(".work-history-entry");
+    await events.getByRole("button", { name: "Операция 030" }).waitFor();
     assert.equal(await events.count(), 8);
     await click(events.filter({ hasText: "Возврат на доработку" }), "Открыть версию 2");
     await senior.locator("#works-dialog").waitFor({ state: "hidden" });
