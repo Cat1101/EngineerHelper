@@ -168,6 +168,7 @@ class Login:
     verifier: str
     expires_at: float
     endpoints: dict[str, str]
+    review_id: str = ""
 
 
 def matches(value, expected):
@@ -246,7 +247,7 @@ class Authentication:
         client.trust_env = False
         return client
 
-    def begin_login(self, previous):
+    def begin_login(self, previous, *, review_id=""):
         endpoints = self.provider_endpoints()
         login = Login(
             token_urlsafe(32),
@@ -254,6 +255,7 @@ class Authentication:
             token_urlsafe(48),
             self.clock() + LOGIN_SECONDS,
             endpoints,
+            review_id=review_id,
         )
         with self.oidc_client() as client:
             url, _ = client.create_authorization_url(

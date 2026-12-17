@@ -450,7 +450,7 @@ class DrawingHandler(BaseHTTPRequestHandler):
             else:
                 self.send_error(HTTPStatus.METHOD_NOT_ALLOWED)
         elif self.command == "GET" and url.path == "/auth/login":
-            self.start_login()
+            self.start_login(url.query)
         elif self.command == "GET" and url.path == "/auth/callback":
             self.login_callback(url.query)
         elif self.command in ("GET", "HEAD"):
@@ -550,13 +550,22 @@ class DrawingHandler(BaseHTTPRequestHandler):
             status, "text/html; charset=utf-8", body, headers=headers
         )
 
-    def start_login(self):
+    @staticmethod
+    def login_destination(review_id):
+        if re.fullmatch(r"[a-f0-9]{32}", review_id):
+            return f"/cowork-review.html?id={review_id}"
+        return "/"
+
+    def start_login(self, query):
+        match = re.fullmatch(r"review=([a-f0-9]{32})", query)
+        review_id = match.group(1) if match else ""
         if self.auth.get_session(self.cookie_value(self.auth.session_cookie)):
-            self.auth_redirect("/")
+            self.auth_redirect(self.login_destination(review_id))
             return
         try:
             url, cookie = self.auth.begin_login(
-                self.cookie_value(self.auth.login_cookie)
+                self.cookie_value(self.auth.login_cookie),
+                review_id=review_id,
             )
         except ProviderUnavailable:
             self.auth_error(
@@ -606,7 +615,11 @@ class DrawingHandler(BaseHTTPRequestHandler):
                 identity,
                 self.auth.settings.session_seconds,
             )
-            self.auth_redirect("/", clear_login, session_cookie)
+            self.auth_redirect(
+                self.login_destination(login.review_id),
+                clear_login,
+                session_cookie,
+            )
 
     def run_process(self, data, page, variant, changes, work_id=None):
         # analysis_lock admits one build at a time. Never retain past sessions.

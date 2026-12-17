@@ -1,4 +1,5 @@
 const id = new URLSearchParams(location.search).get("id");
+const login = document.querySelector("#login");
 const endpoint = "/api/work/catalog/" + encodeURIComponent(id);
 const button = document.querySelector("#confirm");
 const status = document.querySelector("#status");
@@ -8,14 +9,15 @@ async function request(path, options) {
   const response = await fetch(path, options);
   const data = await response.json();
   if (!response.ok) {
-    if (response.status === 401) document.querySelector("#login").hidden = false;
+    if (response.status === 401) login.hidden = false;
     throw new Error(data.error);
   }
   return data;
 }
 try {
-  const session = await request("/api/session");
   if (!id || !/^[a-f0-9]{32}$/.test(id)) throw new Error("Откройте ссылку из предложения GigaCowork.");
+  login.href = "/auth/login?review=" + id;
+  const session = await request("/api/session");
   const change = await request(endpoint);
   const labelValue = value => change.field === "availability" ? availabilityLabels[value] : value;
   for (const [label, value] of Object.entries({

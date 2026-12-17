@@ -171,9 +171,9 @@ class AuthenticationTest(unittest.TestCase):
             **options,
         )
 
-    def start_login(self, browser=None):
+    def start_login(self, browser=None, *, path="/auth/login"):
         browser = browser or self.browser
-        login = self.request("GET", "/auth/login", browser=browser)
+        login = self.request("GET", path, browser=browser)
         self.assertEqual(login.status_code, 303)
         self.assertIn("HttpOnly", login.headers["Set-Cookie"])
         self.assertIn("SameSite=Lax", login.headers["Set-Cookie"])
@@ -205,6 +205,26 @@ class AuthenticationTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         return response.json()
+
+    def test_review_login_returns_to_original_proposal(self):
+        review_id = "ab12" * 8
+        path = f"/auth/login?review={review_id}"
+        destination = f"/cowork-review.html?id={review_id}"
+        callback = self.start_login(path=path)
+        response = self.request("GET", callback + "&review=" + "c" * 32)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["Location"], destination)
+        self.assertEqual(self.request("GET", destination).status_code, 200)
+        self.assertEqual(
+            self.request("GET", path).headers["Location"], destination
+        )
+
+    def test_invalid_or_duplicate_review_falls_back_to_home(self):
+        path = "/auth/login?review="
+        callback = self.start_login(path=path + "//example.org")
+        self.assertEqual(self.request("GET", callback).headers["Location"], "/")
+        duplicate = path + "a" * 32 + "&review=" + "b" * 32
+        self.assertEqual(self.request("GET", duplicate).headers["Location"], "/")
 
     def test_api_and_source_links_require_a_session(self):
         for path in ("/", "/app.js", "/draft.js"):
