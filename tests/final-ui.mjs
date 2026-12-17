@@ -1,6 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { disputedPiece, groupFindings, issueDecision, pieceGuidance } from "../backend/engineer_helper/engineer_view.js";
+import {
+  disputedPiece, engineeringText, groupFindings, issueDecision, missingDetails, parameterTitle, pieceGuidance,
+} from "../backend/engineer_helper/engineer_view.js";
+
+test("calculation labels preserve setup, transition and pass, leaving designations intact", () => {
+  assert.equal(parameterTitle("step.2.3.pass.4.feed"), "Установ 2, переход 3 · Проход 4 · Подача");
+  assert.equal(parameterTitle("action.mount", [{ action: "mount", name: "Установить вал" }]), "Установить вал");
+  assert.equal(engineeringText("setup.1.prepare · Нет значения"), "Установ 1 · Подготовка · Нет значения");
+  assert.equal(engineeringText("piece · Нет значения"), "Тшт · Нет значения");
+  assert.equal(engineeringText("needs_review"), "требуется проверка");
+  const raw = "Ø140h7 · M12-6H · HSSE-TiN · 1К625 · operation.pdf · https://example.org/step.1.1.speed";
+  assert.equal(engineeringText(raw), raw);
+});
+
+test("missing inputs are grouped separately from downstream calculation errors", () => {
+  const lines = Object.freeze([
+    "Установ 1, переход 1 · Проходы", "Установ 1, переход 1 · Проходы",
+    "Установ 1, переход 1 · Подвод, мм", "Установ 1, переход 2 · Проходы",
+    "step.1.1.main · Нет значения", "piece · Нет значения",
+  ]);
+  const { primary, dependent } = missingDetails(lines);
+  assert.deepEqual(primary, ["Установ 1, переход 1 · Проходы · Подвод, мм", "Установ 1, переход 2 · Проходы"]);
+  assert.deepEqual(dependent, ["Установ 1, переход 1 · Основное время · Нет значения", "Тшт · Нет значения"]);
+  const reason = pieceGuidance({ draft: {} }, { setups: [], calculation: {} }, { missing: ["step.1.2.speed · Нет значения"] });
+  assert.match(reason, /переход 2 · Скорость резания/);
+});
 
 test("piece guidance selects the transition and ignores missing batch setup", () => {
   const run = { draft: {} };

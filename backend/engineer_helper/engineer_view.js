@@ -1,12 +1,104 @@
+// Shared by the workspace and the self-contained HTML report. Keep stored keys intact.
+const calculationLabels = {
+  piece: "Тшт", setup: "Тпз", batch: "Время партии", unit: "Тшт-к", batch_size: "Размер партии",
+  main: "Основное время", auxiliary: "Вспомогательное время", load: "Загрузка",
+  cycle: "Цикл оборудования", minutes: "Время приёма", count: "Повторы", before: "Размер до обработки",
+  after: "Размер после обработки", approach: "Подвод", overrun: "Перебег", length: "Рабочий ход",
+  feed: "Подача", speed: "Скорость резания", passes: "Число проходов", diameter: "Диаметр",
+  service_rest_percent: "Обслуживание и отдых", service: "Обслуживание", rest: "Отдых",
+  setup_total: "Наладка", prepare: "Подготовка", finish: "Завершение", seconds: "Длительность",
+  supplements: "Обслуживание и отдых", teeth: "Число зубьев", occupancy: "Занятость оборудования", loads: "Загрузки",
+  rpm: "Частота вращения", allowance: "Припуск", depth: "Глубина резания",
+  travel: "Путь инструмента", minute_feed: "Минутная подача", rpm_limit: "Предел оборотов",
+  rpm_min: "Минимум оборотов", feed_limit: "Предел подачи", diameter_limit: "Предельный диаметр",
+  stroke_mm: "Ход станка", start_speed: "Начальная скорость", end_speed: "Конечная скорость",
+  actual_speed: "Фактическая скорость", service_percent: "Обслуживание", rest_percent: "Отдых",
+  handling_gross: "Установка и снятие с добавками", transition_time: "Время на проход",
+  mount: "Установка детали", remove: "Снятие детали", adjust: "Наладка оборудования",
+  measure: "Измерение", position: "Перемещение инструмента", change: "Смена инструмента",
+};
+
+export function parameterTitle(key, actions = []) {
+  const parts = key.split(".");
+  const [type, first, second, pass, index] = parts;
+  const name = parts.at(-1);
+  const label = Object.hasOwn(calculationLabels, name) ? calculationLabels[name] : "Параметр расчёта";
+  if (type === "action") {
+    const action = actions?.find(item => item.action === first)?.name ||
+      (Object.hasOwn(calculationLabels, first) ? calculationLabels[first] : "Действие");
+    return second ? action + " · " + label : action;
+  }
+  const scope = type === "step" ? "Установ " + first + ", переход " + second
+    : type === "setup" && first ? "Установ " + first : "";
+  return [scope, pass === "pass" && "Проход " + index, label].filter(Boolean).join(" · ");
+}
+
+const terms = {
+  needs_review: "требуется проверка", review_required: "требуется проверка",
+  length_refs: "выноски длины", key_no_alignment: "патрон с ключом без выверки",
+  manual_vise: "ручные тиски", table_unclamped: "на столе без крепления",
+  radial_two_bolts: "крепление двумя болтами", spline_centres: "установка в центрах",
+  "change_fixture=true": "со сменой приспособления", "change_fixture=false": "без смены приспособления",
+  "higher_shoulder=true": "есть более высокий уступ", "higher_shoulder=false": "нет более высокого уступа",
+  "edge=start": "со стороны начала", "edge=end": "со стороны конца",
+  higher_shoulder: "более высокий уступ", light_interrupt: "слабое прерывистое резание",
+  "assume_p3=true": "принято допущение о группе P3", swing_mm: "Диаметр над станиной",
+};
+
+export function engineeringText(value) {
+  return String(value ?? "")
+    .split(/(https?:\/\/\S+)/g)
+    .map((part, index) => index % 2 ? part : translateFields(part))
+    .join("");
+}
+
+function translateFields(text) {
+  return text
+    .replace(/\b(?:step\.\d+\.\d+(?:\.pass\.\d+)?|setup\.\d+|operation|order|action)\.[a-z_]+(?:\.(?:seconds|count))?\b/g,
+      key => /\.(?:pdf|xlsx|doc|djvu)$/.test(key) ? key : parameterTitle(key))
+    .replace(/(^| · )(piece|setup|batch|unit|main)(?= · |$)/g, (_, prefix, key) => prefix + calculationLabels[key])
+    .replace(/\bbefore и after\b/g, "до и после обработки")
+    .replace(/по handbook\b/g, "по справочнику")
+    .replace(/см\. conditions\b/g, "см. условия обработки")
+    .replace(/в previous\b/g, "на предыдущем переходе")
+    .replace(/по designation\b/g, "по обозначению")
+    .replace(/в action указано/g, "в описании операции указано")
+    .replace(/\blabels содержат/g, "подписи содержат")
+    .replace(/\b[a-z][a-z0-9_]*(?:=(?:true|false|start|end))?\b/g, key =>
+      Object.hasOwn(terms, key) ? terms[key] : key.includes("_") && Object.hasOwn(calculationLabels, key)
+        ? calculationLabels[key] : key);
+}
+
+export function missingDetails(lines = []) {
+  const inputs = new Map();
+  const reasons = new Set();
+  const dependent = new Set();
+  for (const line of lines) {
+    const match = /^(Установ \d+(?:, переход \d+)?) · (.+)$/.exec(line);
+    if (match) {
+      if (!inputs.has(match[1])) inputs.set(match[1], new Set());
+      inputs.get(match[1]).add(engineeringText(match[2]));
+    } else if (/^(?:step|setup|operation|order|action|main|piece|batch|unit)(?:\.| · )/.test(line)) {
+      dependent.add(engineeringText(line));
+    } else if (line) {
+      reasons.add(engineeringText(line));
+    }
+  }
+  const groups = [...inputs].map(([scope, fields]) => scope + " · " + [...fields].join(" · "));
+  return { primary: [...groups, ...reasons], dependent: [...dependent] };
+}
+
 export function pieceGuidance(run, op, time, restriction) {
   if (run.stale || run.draft.status === "stale" || run.draft.decisions_pending) {
     return "Тшт требует пересборки. " + (restriction || "Пересоберите маршрут по PDF.");
   }
   if (time?.piece != null) return "";
-  const missing = [...new Set([...(time?.missing || []), ...(op.calculation?.missing || [])])]
+  const allMissing = [...new Set([...(time?.missing || []), ...(op.calculation?.missing || [])])];
+  const missing = allMissing
     .filter(text => !/Тпз|подготовка, мин|завершение, мин|размер партии|^(operation|step|setup|main|piece|batch|unit|order|action)\b/i.test(text));
   const reason = missing.find(text => /переход \d+/.test(text)) || missing[0] ||
-    op.direct_issues?.[0] || op.hold || (op.calculation ? "Нет итоговой оценки" : "Нет расчёта");
+    op.direct_issues?.[0] || op.hold || missingDetails(allMissing).dependent[0] ||
+    (op.calculation ? "Нет итоговой оценки" : "Нет расчёта");
   let step = op.calculation ? "Откройте «Все параметры» → «Изменить параметры» и уточните данные."
     : "Откройте «Все параметры» → «Рассчитать режимы и время».";
   if (!op.setups || /разбивки труда|состав переходов/i.test(reason)) {
@@ -160,28 +252,16 @@ export function engineerView(draft, openDrawing, reviewStatus) {
   const number = value => value == null ? "—" : format.format(value);
   const statuses = { calculated: "По источникам", estimate: "Инженерная оценка", incomplete: "Недостаточно данных" };
   const labels = { piece: "Тшт", setup: "Тпз", unit: "Тшт-к", batch: "Партия" };
-  const names = {
-    ...labels, main: "Основное время", auxiliary: "Вспомогательное время", load: "Загрузка",
-    cycle: "Цикл оборудования", minutes: "Время приёма", count: "Повторы", before: "До обработки",
-    after: "После обработки", approach: "Подвод", overrun: "Перебег", length: "Длина",
-    feed: "Подача", speed: "Скорость", passes: "Проходы", diameter: "Диаметр",
-    service_rest_percent: "Обслуживание и отдых", service: "Обслуживание", rest: "Отдых",
-    setup_total: "Наладка", prepare: "Подготовка", finish: "Завершение", batch_size: "Размер партии",
-    supplements: "Добавки", teeth: "Число зубьев", occupancy: "Занятость оборудования",
-    rpm: "Частота вращения", allowance: "Припуск", depth: "Глубина резания",
-    travel: "Рабочий ход", minute_feed: "Минутная подача"
-  };
+  const names = calculationLabels;
   function clean(value) {
-    return String(value ?? "")
+    return engineeringText(value)
       .replace(/\b(?:pdf|text|sheet)\d+\b/gi, id => evidence[id]?.label || "выноска")
       .replace(/\b\d{3}\/[A-Z]\d+\b/g, "ресурс участка")
-      .replace(/\bS\d{2,}\b/g, id => surfaces.get(id) || "поверхность")
-      .replace(/\b(?:step|setup|operation|order|action)\.[\w.]+/g, key => names[key.split(".").at(-1)] || "параметр")
-      .replace(/\b(?:piece|setup|batch|unit|main)\b/g, key => names[key]);
+      .replace(/\bS\d{2,}\b/g, id => surfaces.get(id) || "поверхность");
   }
-  function add(parent, tag, content) {
+  function add(parent, tag, content, verbatim = false) {
     const node = document.createElement(tag);
-    if (content != null) node.textContent = clean(content);
+    if (content != null) node.textContent = verbatim ? content : clean(content);
     parent.append(node);
     return node;
   }
@@ -210,10 +290,10 @@ export function engineerView(draft, openDrawing, reviewStatus) {
       const ref = evidence[id];
       if (!ref) continue;
       if (openDrawing && ref.box) {
-        const button = add(group, "button", ref.label);
+        const button = add(group, "button", ref.label, true);
         button.type = "button";
         button.onclick = () => openDrawing(id);
-      } else add(group, "span", ref.label);
+      } else add(group, "span", ref.label, true);
     }
   }
   function showCalculation(parent, op, row) {
@@ -309,7 +389,7 @@ export function engineerView(draft, openDrawing, reviewStatus) {
     if (row.piece != null) return statuses[row.status];
     const priority = row.missing.find(issue => /^\d+\/\d+\/\d+ · /.test(issue));
     const first = row.missing.find(issue => !/^(?:operation|step|setup|main|piece|batch|unit|order|action)\b/.test(issue));
-    const reason = op.hold || op.direct_issues?.[0] || priority || first || "Уточнить исходные данные";
+    const reason = op.hold || op.direct_issues?.[0] || priority || first || row.missing[0] || "Уточнить исходные данные";
     return reason.replace(/^\d+\/(\d+)\/(\d+) · /, "Переход $1.$2 · ");
   }
   add(panel, "h2", data.partial ? "Частичная сумма" : "Трудоёмкость детали");
@@ -368,11 +448,11 @@ export function engineerView(draft, openDrawing, reviewStatus) {
     for (const issue of draft.findings || []) {
       if (issue.kind !== "conflict" || !issue.operation_numbers.includes(op.number)) continue;
       const decision = issueDecision(draft, issue);
-      const warning = add(details, "p", (decision ? "Решение · " + decision.note + " · " : "Противоречие · ") + issue.title);
+      const warning = add(details, "p", (decision ? "Решение · " + decision.note + " · " : "Противоречие · ") + clean(issue.title), true);
       warning.className = decision ? "" : "conflict";
       if (issue.members) add(details, "p", issue.impact);
       for (const comment of draft.issue_comments || []) {
-        if (issueTitles(issue).includes(comment.issue)) add(details, "p", comment.author + " · " + comment.note);
+        if (issueTitles(issue).includes(comment.issue)) add(details, "p", comment.author + " · " + comment.note, true);
       }
       drawing(details, issue.drawing_refs);
     }
@@ -381,10 +461,10 @@ export function engineerView(draft, openDrawing, reviewStatus) {
     if (row.tools.length) add(details, "p", "Инструмент · " + row.tools.join(", "));
     if (op.explanation) add(details, "p", "Комментарий Qwen · " + op.explanation);
     if (row.missing.length) {
-      const issues = [...new Set(row.missing.filter(issue => !/^(?:operation|step|setup|main|piece|batch|unit|order|action)\b/.test(issue)))];
+      const { primary, dependent } = missingDetails(row.missing);
       add(details, "p", "Требуется уточнить · " + blocker(op, row));
       const list = fold(details, "Ограничения расчёта");
-      for (const issue of issues) add(list, "p", issue);
+      for (const issue of primary.length ? primary : dependent) add(list, "p", issue);
     }
     showCalculation(details, op, row);
   }

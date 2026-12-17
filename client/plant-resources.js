@@ -21,10 +21,11 @@ export function sourceEntry(item) {
     link.href = `./api/plant-document?id=${encodeURIComponent(item.source_id)}#page=${item.page}`;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    entry.append(element("strong", `${item.id} · `), link, element("p", item.text));
+    entry.append(link, element("p", item.text));
   } else {
     const { document, sheet, row, date, warehouse, file_id: fileId } = item.source;
-    const amount = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 20 }).format(item.quantity);
+    const amount = item.quantity == null ? "Остаток неизвестен" :
+      "Остаток " + new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 20 }).format(item.quantity) + " " + (item.unit || "");
     const location = element("p", `${sheet}, строка ${row}`);
     if (fileId) {
       const link = element("a", document);
@@ -34,8 +35,8 @@ export function sourceEntry(item) {
       location.prepend(`${document} · `);
     }
     entry.append(
-      element("strong", `${item.id} · ${item.name}`),
-      element("p", `Остаток ${amount} ${item.unit || ""} · ${warehouse} · ${date}`),
+      element("strong", item.name),
+      element("p", [amount, warehouse, date].filter(Boolean).join(" · ")),
       location,
     );
     if (item.match === "unknown_tolerance") entry.append(element("p", "Допуск в строке не указан. Сверьте применимость."));
@@ -43,12 +44,13 @@ export function sourceEntry(item) {
   return entry;
 }
 
-function renderResults(target, result, stale) {
+function renderResults(target, result, stale, readOnly) {
   if (!result) return;
   const selected = new Set(result.advice?.stock_ids || []);
-  const machines = new Set(result.advice?.items.flatMap((item) => item.sources) || []);
-  const byId = new Map(result.sources.map((item) => [item.id, item]));
-  const otherSources = result.sources.filter((item) => !selected.has(item.id) && !machines.has(item.id));
+  const machines = new Set(result.advice?.items?.flatMap((item) => item.sources) || []);
+  const found = result.sources || [];
+  const byId = new Map(found.map((item) => [item.id, item]));
+  const otherSources = found.filter((item) => !selected.has(item.id) && !machines.has(item.id));
   const sources = element("details");
   const sourceList = element("ul");
   for (const item of otherSources) sourceList.append(sourceEntry(item));
@@ -57,7 +59,12 @@ function renderResults(target, result, stale) {
 
   if (stale) target.append(element("p", "Карточка изменилась. Повторите подбор по актуальным данным.", "operation-message"));
   if (result.error) target.append(element("p", result.error, "operation-message"));
-  if (!result.sources.length) target.append(element("p", "По выполненным запросам совпадений нет.", "operation-message"));
+  if (!found.length) {
+    const hint = readOnly ? "" : " Укажите модель станка или размер инструмента и нажмите «Искать по словам».";
+    target.append(element("p", "Совпадений нет." + hint, "operation-message"));
+  } else if (result.model && !machines.size && !selected.size) {
+    target.append(element("p", "Ни одна позиция не выбрана. Сверьте найденные записи с условиями операции.", "operation-message"));
+  }
 
   if (machines.size) {
     const list = element("ul");
@@ -69,18 +76,19 @@ function renderResults(target, result, stale) {
   }
   if (selected.size) {
     const list = element("ul");
-    for (const item of result.sources) {
+    for (const item of found) {
       if (selected.has(item.id)) list.append(sourceEntry(item));
     }
     target.append(element("h4", "Складские позиции, выбранные Qwen"), list);
   }
-  if (result.advice?.checks.length) {
+  if (result.advice?.checks?.length) {
     const list = element("ul");
     for (const check of result.advice.checks) list.append(element("li", check));
     target.append(element("h4", "Сверить технологу"), list);
   }
   if (otherSources.length) target.append(sources);
 
+  if (!result.queries?.length) return;
   const queries = element("details");
   const queriesList = element("ul");
   for (const query of result.queries) {
@@ -111,7 +119,8 @@ export function plantLookup(saved, stale, pending, search, readOnly = false) {
   if (!readOnly) panel.append(form);
   const results = element("div", "", "plant-results");
   panel.append(results);
-  renderResults(results, saved, stale);
+  results.setAttribute("aria-live", "polite");
+  renderResults(results, saved, stale, readOnly);
 
   for (const control of form.elements) control.disabled = pending;
   form.addEventListener("submit", async (event) => {
@@ -127,7 +136,7 @@ export function plantLookup(saved, stale, pending, search, readOnly = false) {
       const result = await search(question, event.submitter?.value !== "local");
       if (result) {
         results.replaceChildren();
-        renderResults(results, result, false);
+        renderResults(results, result, false, readOnly);
       }
       status.textContent = "";
     } catch (error) {

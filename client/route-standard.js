@@ -1,46 +1,30 @@
 import { button, element } from "./process-editor.js";
+import { engineeringText, missingDetails, parameterTitle } from "./engineer-view.js";
 
 const format = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 5 });
 const statusNames = { calculated: "По источникам", incomplete: "Недостаточно данных", estimate: "Инженерная оценка" };
 const measures = ["piece", "setup", "batch_size", "batch", "unit"];
 const modeTitles = { sources: "Только источники", assistant: "Помощник" };
 const labels = { piece: "Тшт", setup: "Тпз", batch: "Партия", unit: "Тшт-к" };
-const parameters = { ...labels, batch_size: "Партия", auxiliary: "Тв", service: "Обслуживание",
-  service_percent: "Обслуживание", rest_percent: "Отдых", handling_gross: "Установка и снятие с добавками",
-  transition_time: "Вспомогательное время на проход",
-  rest: "Отдых", service_rest_percent: "Обслуживание и отдых", prepare: "Подготовка",
-  finish: "Завершение", setup_total: "Комплекс Тпз", before: "До обработки", after: "После обработки",
-  length: "Длина", diameter: "Диаметр", approach: "Подвод", overrun: "Перебег", passes: "Проходы",
-  count: "Повторы", minutes: "Время", speed: "Скорость", feed: "Подача", main: "Основное время",
-  load: "Загрузка", cycle: "Цикл", teeth: "Зубья", rpm_limit: "Предел оборотов",
-  rpm_min: "Минимум оборотов", feed_limit: "Предел подачи", diameter_limit: "Предел диаметра",
-  stroke_mm: "Ход станка", seconds: "Длительность", allowance: "Припуск на сторону",
-  depth: "Глубина за проход", travel: "Путь инструмента", supplements: "Обслуживание и отдых",
-  start_speed: "Начальная скорость", end_speed: "Конечная скорость", rpm: "Частота вращения",
-  actual_speed: "Фактическая скорость", minute_feed: "Минутная подача", loads: "Загрузки",
-  occupancy: "Занятость оборудования" };
 const origins = { drawing: "Чертёж", document: "Документ", model: "Qwen",
   engineer: "Технолог", derived: "Расчёт" };
 
 export function parameterLines(op) {
   const rows = [];
   for (const [key, item] of Object.entries(op.calculation?.parameters || {})) {
-    const name = key.split(".").at(-1);
-    const scope = key.startsWith("step.") ? "Переход " + key.split(".").slice(1, 3).join(".") :
-      key.startsWith("setup.") ? "Установ " + key.split(".")[1] :
-      key.startsWith("action.") ? op.calculation.fields.actions?.find(a => a.action === key.split(".")[1])?.name : "";
-    const pass = key.includes(".pass.") ? "Проход " + key.split(".")[4] : "";
-    const title = [scope, pass, parameters[name] || name].filter(Boolean).join(" · ");
+    const title = parameterTitle(key, op.calculation.fields?.actions);
     const value = item.status === "incomplete" ? "—" : number(item.value) + " " + item.unit;
-    const reference = item.source ? [item.source.metadata.title, item.source.table,
-      item.source.sheet || "с. " + item.source.page, item.source.row + "/" + item.source.column].join(" · ") : null;
+    const source = item.source;
+    const reference = source ? [source.metadata?.title, source.table,
+      source.sheet || (source.page && "с. " + source.page),
+      [source.row, source.column].filter(Boolean).join("/")].filter(Boolean).join(" · ") : null;
     const proposed = typeof item.proposal === "number" && item.proposal !== item.value ?
       "Предложение Qwen · " + number(item.proposal) + " " + item.unit : "";
     const links = (item.evidence_ids || []).filter(id =>
       /^https:\/\/(www\.kennametal\.com|www\.tallk\.ru|ru\.djvu\.online|meganorm\.ru)\//.test(id));
     const refs = [...new Set([...(item.drawing_refs || []), ...(item.evidence_ids || [])])];
     const summary = [statusNames[item.status], origins[item.origin], reference, proposed, item.reason,
-      ...item.issues].filter(Boolean).join(" · ");
+      ...(item.issues || [])].filter(Boolean).map(engineeringText).join(" · ");
     const note = [summary, item.verify, item.alternative].filter(Boolean).join(" · ");
     rows.push({ key, title, value, summary, note, state: item.status, id: item.source?.id, links, refs,
       dependencies: item.depends || [], affects: item.affects || [], verify: item.verify, alternative: item.alternative });
@@ -51,7 +35,7 @@ export function parameterLines(op) {
 export function searchLines(op) {
   const search = op.retrieval;
   if (!search) return [];
-  const lines = ["Поиск · " + search.stop];
+  const lines = search.stop ? ["Поиск · " + search.stop] : [];
   for (const check of search.visual_checks || []) lines.push(check.message);
   if (search.requests != null) {
     lines.push(["Запросов " + search.requests, "токенов " + search.tokens,
@@ -64,7 +48,7 @@ export function searchLines(op) {
   for (const target of search.prefetch_errors || []) {
     lines.push("Не удалось заранее проверить таблицу · " + target);
   }
-  for (const row of [...(search.initial_tables || []), ...search.events.flat()]) {
+  for (const row of [...(search.initial_tables || []), ...(search.events || []).flat()]) {
     if (row.result.error) lines.push(row.result.error);
     lines.push(...(row.result.issues || []));
     for (const key of ["matches", "unknown", "rejected"]) {
@@ -102,7 +86,6 @@ export function evidenceLines(op) {
   }
   const sources = op.sources.filter(item => op.machines.includes(item.id) || toolIds.has(item.id));
   const result = sources.map(item => [item.id, item.name || item.text, location(item.source || item)].join(" · "));
-  result.push(...searchLines(op));
   if (op.action_review) {
     const review = op.action_review;
     result.push("Уточнение Qwen · принято исправлений " + review.accepted.length +
@@ -160,7 +143,7 @@ export function evidenceLines(op) {
       for (const issue of step.issues || []) result.push(prefix + issue);
     }
   }
-  return [...reviews, ...result];
+  return [...reviews, ...result].filter(Boolean).map(engineeringText);
 }
 
 function section(title, content, print) {
@@ -421,11 +404,18 @@ export function standardPanel(draft, print = false) {
     body.append(summaryTable(data, print));
   }
   if (!data.modes && data.excluded.length) body.append(element("p", "Исключены из суммы · " + data.excluded.join(", "), "scenario-note"));
-  const limits = [...data.issues];
+  const limits = data.issues.map(engineeringText);
+  const consequences = [];
   for (const row of data.rows) {
-    for (const text of [...row.missing, ...row.warnings]) limits.push(row.number + " · " + text);
+    const { primary, dependent } = missingDetails([...row.missing, ...row.warnings]);
+    for (const text of primary) limits.push(row.number + " · " + text);
+    for (const text of dependent) consequences.push(row.number + " · " + text);
   }
-  if (limits.length) body.append(section("Что требуется для подтверждения", limits, print));
+  if (limits.length || consequences.length) {
+    const checks = section("Что требуется для подтверждения", limits, print);
+    if (consequences.length) checks.append(section("Связанные показатели расчёта", consequences, print));
+    body.append(checks);
+  }
   if (draft.stock) body.append(section("Заготовка и возможности участка", stockLines(draft.stock), print));
   body.append(section("Цепочки размеров", chainLines(draft), print));
   if (draft.preliminary) {

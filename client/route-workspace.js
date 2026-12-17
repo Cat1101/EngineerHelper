@@ -1,4 +1,4 @@
-import { distinctRefs, openConflicts, pieceGuidance } from "./engineer-view.js";
+import { distinctRefs, missingDetails, openConflicts, pieceGuidance } from "./engineer-view.js";
 
 const formatter = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 5 });
 const number = value => value == null ? "—" : formatter.format(value);
@@ -73,6 +73,8 @@ export function routeTable(run, choose) {
     head.append(element("th", title));
   }
   const body = grid.createTBody();
+  const empty = element("p", "Все операции сверены. Снимите фильтр «Требуют проверки», чтобы увидеть весь маршрут.", "empty");
+  empty.hidden = true;
   for (const op of draft.operations) {
     const row = body.insertRow();
     const time = data?.rows?.find(item => item.number === op.number);
@@ -104,8 +106,9 @@ export function routeTable(run, choose) {
   }
   check.onchange = () => {
     for (const row of body.rows) row.hidden = check.checked && row.dataset.check === "done";
+    empty.hidden = !check.checked || [...body.rows].some(row => !row.hidden);
   };
-  scroll.append(grid);
+  scroll.append(grid, empty);
   dock.append(bar, scroll);
   return dock;
 }
@@ -160,9 +163,13 @@ export function inspector(run, op, ref, actions) {
   }
   if (!op.setups?.length) parameters.append(element("p", op.action));
   const equipment = group("Оборудование и инструмент", true);
-  equipment.append(element("strong", machine(op)), element("p", time?.tools?.join(", ") || op.tool_note || "Инструмент не указан"));
+  const tools = op.tools.map(id => op.sources.find(item => item.id === id)?.name).filter(Boolean);
+  const machineName = machine(op);
+  equipment.append(element("strong", machineName === "—" ? "Станок не указан" : machineName),
+    element("p", time?.tools?.join(", ") || tools.join(", ") || op.tool_note || "Инструмент не указан"));
   const basis = group("Основания", true);
-  for (const warning of [...(time?.warnings || []), ...(time?.missing || []).slice(0, 3)]) {
+  const { primary, dependent } = missingDetails(time?.missing);
+  for (const warning of [...(time?.warnings || []), ...(primary.length ? primary : dependent).slice(0, 3)]) {
     basis.append(element("p", warning, "caution"));
   }
   const step = op.calculation?.fields?.setups?.[0]?.transitions?.[0];
@@ -173,10 +180,13 @@ export function inspector(run, op, ref, actions) {
     if (item?.document) basis.append(element("p", [item.document, item.page && "с. " + item.page].filter(Boolean).join(" · ")));
   }
   const refs = distinctRefs(op.drawing_refs, draft.evidence);
+  if (basis.childElementCount === 1) basis.remove();
+  if (!refs.length) return panel;
   const links = group("Выноски · " + refs.length, false);
   for (const key of refs) {
     const item = draft.evidence[key];
     if (item?.box) links.append(button(item.label, () => actions.locate(key)));
+    else if (item?.label) links.append(element("p", item.label + " · без координат"));
   }
   return panel;
 }

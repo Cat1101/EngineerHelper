@@ -1,5 +1,6 @@
 import { button, element, field, openDialog } from "./process-editor.js";
-import { evidenceLines, parameterLines, standardPanel } from "./route-standard.js";
+import { evidenceLines, parameterLines, searchLines, standardPanel } from "./route-standard.js";
+import { missingDetails } from "./engineer-view.js";
 import { showSource } from "./knowledge.js";
 
 const methods = {
@@ -348,6 +349,25 @@ function parameterPanel(op, draft, controls) {
   return inputs;
 }
 
+function missingPanel(lines) {
+  const { primary, dependent } = missingDetails(lines);
+  const panel = element("div", "", "missing-inputs");
+  if (!primary.length && !dependent.length) {
+    panel.append(element("p", "Проверьте параметры переходов и источники времени."));
+  }
+  for (const reason of primary.slice(0, 3)) panel.append(element("p", reason));
+  function more(title, items) {
+    if (!items.length) return;
+    const details = element("details");
+    details.append(element("summary", title + " · " + items.length));
+    for (const item of items) details.append(element("p", item));
+    panel.append(details);
+  }
+  more("Другие ограничения", primary.slice(3));
+  more("Связанные показатели расчёта", dependent);
+  return panel;
+}
+
 export function calculationPanel(op, draft, controls) {
   const section = element("section", "", "time-section");
   const result = op.calculation;
@@ -359,7 +379,7 @@ export function calculationPanel(op, draft, controls) {
     const row = draft.standard?.rows.find(item => item.number === op.number);
     if (row?.status === "incomplete") {
       section.append(element("strong", "Время операции не подтверждено", "scenario-note"));
-      for (const reason of row.missing) section.append(element("p", reason));
+      section.append(missingPanel(row.missing));
     } else {
       section.append(title, table(result.summary));
     }
@@ -379,12 +399,19 @@ export function calculationPanel(op, draft, controls) {
     });
     for (const line of evidenceLines(op)) details.append(element("p", line, "audit-muted"));
     if (result.parameters) details.append(parameterPanel(op, draft, controls));
+    const logs = searchLines(op);
+    if (logs.length) {
+      const log = element("details", "", "search-log");
+      log.append(element("summary", "Технический журнал поиска по справочникам"));
+      for (const line of logs) log.append(element("p", line, "audit-muted"));
+      details.append(log);
+    }
     section.append(details);
     if (result.missing.length && !row) {
       const missing = element("details");
       missing.open = true;
       missing.append(element("summary", "Недостающие данные · " + result.missing.length));
-      for (const item of result.missing) missing.append(element("p", item));
+      missing.append(missingPanel(result.missing));
       section.append(missing);
     }
   }

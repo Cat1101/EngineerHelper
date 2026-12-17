@@ -657,6 +657,39 @@ fieldset.operation-time {
   .selection-point, .selection-line { background: var(--green); }
   .sheet-caption { padding: 6px 12px; font-size: 14px; }
   .card-panel { grid-column: 3; overflow: auto; border-left: 1px solid var(--border); }
+  .card-panel > .panel-header { position: sticky; top: 0; z-index: 2; justify-content: space-between; gap: 8px; }
+  .card-panel { scroll-padding-top: 46px; }
+  #quick-section, .record-search input {
+    min-width: 0; padding: 5px 8px; font: inherit; color: var(--ink);
+    background: white; border: 1px solid var(--border); border-radius: 3px;
+  }
+  #quick-section { max-width: 100%; font-weight: 600; }
+  .workspace:not(.collapsed) #quick-section, .workspace:has(#card-tabs[hidden]) #quick-section,
+  .collapsed:has(#card-tabs:not([hidden])) #card-panel-title,
+  .workspace:has(#properties[hidden]) #route-overview { display: none; }
+  .record-search {
+    display: flex; align-items: center; gap: 10px; background: white; padding: 6px 0;
+    border-bottom: 1px solid var(--border); position: sticky; top: 40px; z-index: 1;
+  }
+  .record-search input { flex: 1; font-size: 14px; }
+  .record-search span { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .record-group .record { scroll-margin-top: 52px; text-align: left; }
+  .record-group .empty { margin: 0; padding-top: 4px; }
+  .record-group .group-title { font-size: 14px; }
+  .record-group .record-extra { line-height: 1.4; }
+  .record-group .record-actions { flex-direction: row; align-items: center; padding-top: 2px; }
+  .record-group .record-hint { color: var(--muted); line-height: 1.4; font-size: 13px; padding: 6px 8px; background: #f3f6fa; margin: 4px 0; }
+  .record-group .editable-record:has(.record-extra) .record-actions { flex-direction: column; align-items: stretch; }
+  .record-group .record-value { font-size: 14px; }
+  .route-requirements .editable-record { grid-template-columns: minmax(0, 1fr); }
+  .route-requirements .record-value { font-weight: 500; white-space: pre-line; }
+  .record-group .record-edit { padding: 6px; text-decoration: none; }
+  .record-group .record-edit:hover { text-decoration: underline; }
+  .record-group .record[aria-pressed=true] { border-radius: 3px; border-color: var(--green); }
+  .missing-inputs summary, .search-log summary { padding: 6px 0; color: var(--green); cursor: pointer; }
+  .missing-inputs p { margin: 0 0 6px; }
+  .report-help { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px; background: var(--pale); }
+  .report-help p { margin: 0; }
   #passport { border-bottom: 1px solid var(--border); }
   #passport summary, #passport .actions { padding: 7px 12px; cursor: pointer; }
   .details { padding: 10px 12px; overflow-wrap: anywhere; }
@@ -725,7 +758,7 @@ fieldset.operation-time {
   .drawing-detail header { display: flex; padding: 10px 16px; background: #e9edf2; align-items: center; justify-content: space-between; }
   .drawing-detail canvas { width: 100%; display: block; }
   .drawing-detail::backdrop { background: #202b3699; }
-  .workspace[data-tab=report] :is(#passport,.card-panel > .panel-header) { display: none; }
+  .workspace[data-tab=report] #passport, .workspace[data-tab=report]:not(.collapsed) .card-panel > .panel-header { display: none; }
   .workspace[data-tab=report] .details { padding: 4px 24px 24px; }
   .report-controls .engineer-view { font-size: 16px; }
   .present .report-controls .engineer-view { font-size: 18px; }

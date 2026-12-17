@@ -8,7 +8,7 @@ import { processPanel } from "./process-draft.js";
 import { engineerRoute } from "./process-editor.js";
 import { calculationLabel, metricText, timeInputs } from "./process-time.js";
 import { evidenceLines, parameterLines, standardPanel } from "./route-standard.js";
-import { distinctRefs, engineerView, requirementView } from "./engineer-view.js";
+import { distinctRefs, engineeringText, engineerView, requirementView } from "./engineer-view.js";
 import { inspector, related, routeTable, surfaceRefs } from "./route-workspace.js";
 
 const byId = (id) => document.getElementById(id);
@@ -768,13 +768,108 @@ function resourceLookup(container, item, index) {
   container.append(button, panel);
 }
 
+const recordQueries = new WeakMap();
+
+function recordSearch() {
+  const records = [...ui.details.querySelectorAll(".editable-record")];
+  if (!records.length) return;
+  const drawing = current;
+  const tab = activeTab;
+  const queries = recordQueries.get(drawing) || {};
+  recordQueries.set(drawing, queries);
+  const bar = node("div", "record-search");
+  const input = node("input");
+  input.type = "search";
+  input.placeholder = tab === "dimensions" ? "Найти размер или допуск" : "Найти требование или обозначение";
+  input.setAttribute("aria-label", input.placeholder);
+  input.value = queries[tab] || "";
+  const count = node("span");
+  count.setAttribute("role", "status");
+  const empty = node("p", "empty", "Совпадений нет. Измените запрос или очистите поиск.");
+  const normalize = text => text.toLowerCase().replace(/[⌀ø]/g, "ø").replace(/м(?=\s*\d)/g, "m")
+    .replace(/(\d)\.(?=\d)/g, "$1,").replace(/\s+/g, "");
+  const values = records.map(record => normalize(record.querySelector(".record").textContent));
+  function filter() {
+    const query = normalize(input.value);
+    queries[tab] = input.value;
+    let matches = 0;
+    records.forEach((record, i) => {
+      record.hidden = !values[i].includes(query);
+      if (!record.hidden) matches++;
+    });
+    for (const group of ui.details.querySelectorAll(".record-group")) {
+      const visible = group.querySelectorAll(".editable-record:not([hidden])").length;
+      group.hidden = Boolean(query) && !visible;
+      group.querySelector(".group-count").textContent = " · " + visible;
+    }
+    count.textContent = matches + " из " + records.length;
+    empty.hidden = matches > 0;
+  }
+  input.oninput = filter;
+  input.onkeydown = event => {
+    if (event.key === "Escape" && input.value) {
+      event.preventDefault();
+      event.stopPropagation();
+      input.value = "";
+      filter();
+    }
+    if (event.key === "Enter") {
+      const first = ui.details.querySelector(".editable-record:not([hidden]) button.record");
+      first?.click();
+      first?.focus();
+    }
+  };
+  bar.append(input, count);
+  ui.details.prepend(bar, empty);
+  filter();
+}
+
+function routeRequirements() {
+  const run = activeProcess(current);
+  if (run.stale || run.draft?.status === "stale" || !run.draft?.surfaces?.length) return;
+  const draft = displayDraft(current);
+  const refs = draft.surfaces.flatMap(surface => surface.requirement_refs || []);
+  const keys = distinctRefs(refs, draft.evidence).filter(key => draft.evidence[key]?.label);
+  if (!keys.length) return;
+  const group = node("section", "record-group route-requirements");
+  const header = node("h3", "group-title", "Требования из маршрута");
+  header.append(node("span", "group-count", " · " + keys.length));
+  group.append(header, node("p", "record-hint", "Здесь только требования, связанные с поверхностями. Полный текст сверяйте по чертежу."));
+  for (const key of keys) {
+    const item = draft.evidence[key];
+    const wrapper = node("div", "editable-record");
+    const record = node(item.box ? "button" : "div", "record single");
+    record.append(node("span", "record-value", item.label));
+    if (item.box) {
+      record.type = "button";
+      record.dataset.region = key;
+      record.setAttribute("aria-pressed", String(selected === key));
+      record.onclick = () => locate(key);
+    }
+    wrapper.append(record);
+    group.append(wrapper);
+  }
+  ui.details.append(group);
+}
+
 function editableGroup(section) {
   const [title, , addLabel] = RECORD_GROUPS[section];
+  const records = current.card[section] || [];
+  const group = node("section", "record-group");
   const header = node("div", "group-header");
-  header.append(node("h3", "group-title", title));
+  const heading = node("h3", "group-title", title);
+  heading.append(node("span", "group-count", " · " + records.length));
+  header.append(heading);
   if (canEdit()) header.append(action(addLabel, (event) => openEditor(section, null, event.currentTarget)));
-  ui.details.append(header);
-  for (const [index, item] of (current.card[section] || []).entries()) {
+  ui.details.append(group);
+  group.append(header);
+  if (!records.length) group.append(node("p", "empty", "В карточке нет записей. Сверьте с чертежом."));
+  const unbound = item => item.source === "pdf_text" &&
+    item.feature === "Привязку к элементу нужно проверить по выноске.";
+  if (records.some(unbound)) {
+    group.append(node("p", "record-hint", "Выберите подпись, чтобы найти её на листе. Сверьте текст и привязку к элементу."));
+  }
+  for (const [index, item] of records.entries()) {
     const wrapper = node("div", "editable-record");
     const association = item.pdf_association;
     const proposal = association?.status === "linked"
@@ -782,25 +877,26 @@ function editableGroup(section) {
       : association?.status === "excluded" ? "Qwen предлагает исключить запись после сверки."
       : association ? "Qwen оставила привязку на сверку." : "";
     const reading = association?.visual_reading ? `Чтение Qwen · ${association.visual_reading}` : "";
-    const detail = [dimensionDescription(item), proposal, reading, ...(association?.questions || [])]
+    const description = dimensionDescription(unbound(item) ? { ...item, feature: "" } : item);
+    const detail = [description, proposal, reading, ...(association?.questions || [])]
       .filter(Boolean).join("\n");
-    const record = row(item.raw, detail, item.region, !item.feature);
+    const record = row(item.raw || "Надпись не прочитана", engineeringText(detail), item.region, true);
     if (item.source === "engineer") record.querySelector(".record-value").append(manualLabel());
     if (item.text_status === "needs_review") {
       record.querySelector(".record-value").append(node("span", "manual-label", "Сверить текст"));
     }
     const button = action("Править", (event) => openEditor(section, index, event.currentTarget), "record-edit");
-    button.setAttribute("aria-label", `Править ${item.raw}`);
+    button.setAttribute("aria-label", "Править " + (item.raw || "запись"));
     const buttons = node("div", "record-actions");
     if (canEdit()) buttons.append(button);
     if (canEdit() && item.source === "pdf_text" && current.pdf_text && (pdfFile || workState)) {
       const review = action("Сверить Qwen", () => verifyPdfDimensions([item.region]), "record-edit");
-      review.setAttribute("aria-label", `Сверить Qwen ${item.raw}`);
+      review.setAttribute("aria-label", "Сверить Qwen " + (item.raw || "запись"));
       review.disabled = pdfReviewPending;
       buttons.append(review);
     }
     wrapper.append(record, buttons);
-    ui.details.append(wrapper);
+    group.append(wrapper);
   }
 }
 
@@ -1287,6 +1383,7 @@ function renderDetails() {
   ui.details.replaceChildren();
   if (!current) return;
   ui.workspace.dataset.tab = activeTab;
+  byId("quick-section").value = activeTab;
   const variant = current.process_variants?.find(item => item.id === current.process_variant);
   byId("open-route").hidden = !canEdit() || !current.pdf_text || !current.process_variants || processRequests.has(current);
   byId("variant-name").textContent = [variant?.name, activeProcess(current).imported && "Сохранённый расчёт"]
@@ -1296,6 +1393,7 @@ function renderDetails() {
   if (activeTab === "dimensions") {
     editableGroup("dimensions");
     editableGroup("geometric_tolerances");
+    recordSearch();
     const gear = card.gear_table;
     const gearAction = action(gear ? "Править таблицу венца" : "Добавить параметры венца",
       (event) => openEditor("gear_table", null, event.currentTarget));
@@ -1305,9 +1403,11 @@ function renderDetails() {
     }
     if (canEdit()) ui.details.append(gearAction);
   } else if (activeTab === "requirements") {
+    routeRequirements();
     editableGroup("requirements");
     editableGroup("roughness");
     editableGroup("local_requirements");
+    recordSearch();
     group("Сверить по листу", card.review?.map((text) => row(text, "", null, true)));
   } else if (activeTab === "equipment") {
     const drawing = current;
@@ -1359,7 +1459,7 @@ function setTab(tab, focus = false) {
       };
     }
     if (activeTab !== "report") {
-      positions.sheet = { left: ui.viewport.scrollLeft, top: ui.viewport.scrollTop, zoom };
+      positions.sheet = { left: ui.viewport.scrollLeft, top: ui.viewport.scrollTop, height: ui.viewport.clientHeight, zoom };
     }
   }
   if (activeTab === "report") saveReportNote();
@@ -1388,6 +1488,7 @@ function setTab(tab, focus = false) {
     showRelations(selected);
     setZoom(positions.sheet.zoom);
     ui.viewport.scrollTo(positions.sheet.left, positions.sheet.top);
+    if (selected && positions.sheet.height !== ui.viewport.clientHeight) selectRegion(selected);
   }
   card.scrollTop = positions[tab] || 0;
 }
@@ -1611,6 +1712,14 @@ function renderReportControls() {
   const draft = displayDraft(current);
   if (draft?.standard?.modes && !stale && !draft.decisions_pending) {
     report.prepend(engineerView(draft, key => showReportDetail(draft.evidence[key]), routeStatus(draft)));
+  } else {
+    const reason = stale || draft?.decisions_pending
+      ? "Сводка времени скрыта. Пересоберите маршрут с последними изменениями."
+      : draft ? "В маршруте пока нет сводки времени. Проверьте параметры операций."
+      : "Для сводки времени соберите маршрут или загрузите сохранённый расчёт.";
+    const help = node("div", "report-help");
+    help.append(node("p", "", reason), action("Открыть техпроцесс", () => setTab("process")));
+    report.prepend(help);
   }
   ui.details.append(report);
 }
@@ -1729,7 +1838,7 @@ function buildPrintReport() {
         lines.push(op.setups[index].name, setup.reference);
         for (const step of setup.transitions) lines.push(step.reference, ...step.metrics.map(metricText));
       });
-      printSection(page, op.number + " · " + calculationLabel(result), [...lines, ...result.missing].filter(Boolean));
+      printSection(page, op.number + " · " + calculationLabel(result), [...lines, ...result.missing].filter(Boolean).map(engineeringText));
     }
   }
   if (draft) labelReferences(page, draft);
@@ -2043,7 +2152,17 @@ function addSymbol(button, key) {
   svg.append(path);
   button.prepend(svg);
 }
-for (const tab of tabs) addSymbol(tab, tab.dataset.tab);
+const quickSection = byId("quick-section");
+for (const tab of tabs) {
+  quickSection.add(new Option(tab.textContent, tab.dataset.tab));
+  addSymbol(tab, tab.dataset.tab);
+}
+quickSection.onchange = () => setTab(quickSection.value);
+byId("route-overview").onclick = () => {
+  resetOperation();
+  ui.details.parentElement.scrollTop = 0;
+  ui.details.focus({ preventScroll: true });
+};
 const sheetButton = action("Чертёж", () => {
   if (activeTab === "report") setTab("dimensions");
   setZoom(100);
@@ -2169,7 +2288,11 @@ function labelReferences(panel, draft) {
   const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const text = walker.currentNode;
-    if (text.parentElement.closest("style,script,textarea,option")) continue;
+    if (text.parentElement.closest("style,script,textarea,option,.search-log")) continue;
+    if (text.parentElement.closest(".process-operation-body, .op-properties, .audit-entry, .standard-group") &&
+        !text.parentElement.closest("a, .process-evidence, .resource-entry, form")) {
+      text.data = engineeringText(text.data);
+    }
     if (!/\b(?:(?:pdf|text|sheet)\d+|S\d{2,}|\d{3}\/[A-Z]\d+)\b/.test(text.data)) continue;
     text.data = text.data.replace(/\b(?:pdf|text|sheet)\d+\b/g, id => draft.evidence[id]?.label || "выноска")
       .replace(/\bS\d{2,}\b/g, id => names.get(id) || "поверхность")

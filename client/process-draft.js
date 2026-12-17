@@ -88,6 +88,7 @@ function routeLinks(surfaceIds, numbers, draft) {
 function surfaceTree(draft, review, controls) {
   const tree = node("details", "", "audit-section surface-map");
   tree.append(node("summary", "Карта поверхностей · " + draft.surfaces.length));
+  if (!draft.surfaces.length) tree.append(node("p", "Поверхности не выделены. Проверьте размеры и выноски на чертеже.", "empty"));
   for (const surface of draft.surfaces) {
     const entry = node("details", "", "audit-entry");
     entry.id = "surface-" + surface.id;
@@ -188,6 +189,7 @@ function auditPanel(draft, controls) {
   const conflicts = issues.filter(item => item.kind === "conflict" && !issueDecision(draft, item));
   const message = conflicts.length ? " · Противоречия " + conflicts.length : "";
   panel.append(node("summary", "Замечания · " + issues.length + message));
+  if (!issues.length) panel.append(node("p", "В маршруте нет записанных замечаний. Сверьте операции с чертежом.", "empty"));
   panel.open = conflicts.length > 0;
   for (const issue of issues) {
     const entry = node("details", "", "audit-entry");
@@ -198,7 +200,7 @@ function auditPanel(draft, controls) {
     const decision = issueDecision(draft, issue);
     if (decision) heading.append(node("span", "Есть решение", "process-operation-meta"));
     const body = node("div", "", "audit-body");
-    body.append(node("strong", names[issue.kind]));
+    body.append(node("strong", names[issue.kind] || "Требуется проверка"));
     if (issue.members) {
       for (const item of issue.members) {
         const source = { drawing: "Чертёж", route: "Маршрут", qwen: "Проверка Qwen" }[item.source] || "Основание";
@@ -232,7 +234,7 @@ function feasibilityPanel(draft) {
       node("span", assessment.status === "candidate" ? "Кандидаты" : "На подбор", "process-operation-meta"));
     const body = node("div", "", "audit-body");
     for (const [title, value] of [["Участок", assessment.shop], ["Оснастка", assessment.tooling], ["Ограничения", assessment.limits]]) {
-      body.append(node("h4", title), node("p", value));
+      body.append(node("h4", title), node("p", value || "Нет данных. Сверьте с документацией участка."));
     }
     for (const action of assessment.actions) body.append(node("p", action, "operation-message"));
     const resources = operation.sources.filter(item => [...operation.machines, ...operation.tools, ...assessment.alternatives].includes(item.id));
@@ -240,9 +242,13 @@ function feasibilityPanel(draft) {
       const links = node("div", "", "actions");
       for (const item of resources) {
         const name = assessment.alternatives.includes(item.id) ? "Альтернатива" : "Источник";
-        links.append(button(name + " · " + item.id, () => {
+        const label = item.name || [item.document, item.page && "стр. " + item.page].filter(Boolean).join(" · ");
+        links.append(button([name, label].filter(Boolean).join(" · "), () => {
           const source = document.getElementById("plant-source-" + item.id);
-          source.closest(".process-operation > details").open = true;
+          if (!source) return;
+          for (let parent = source.parentElement; parent; parent = parent.parentElement) {
+            if (parent.tagName === "DETAILS") parent.open = true;
+          }
           source.focus();
         }));
       }
