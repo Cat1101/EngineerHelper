@@ -247,10 +247,14 @@ def read_step(operation, request, raw):
         elif mode == "longitudinal" and step["internal"]:
             issues.append("Внутренний проход несовместим с наружным точением")
         elif mode in {"drilling", "boring"}:
+            step["cut"] = ""
             step.pop("turning_phase", None)
             step["internal"] = True
-            if not DIAMETER.search(label):
+            designation = DIAMETER.search(label)
+            if not designation:
                 issues.append("Нужна выноска диаметра отверстия")
+            elif (positive(step.get("after")) or 0) > positive(designation[1]):
+                issues.append("Диаметр отверстия превышает номинал выноски")
     if raw.get("method") and raw["method"] != method:
         issues.append(f"Метод не соответствует поверхности, требуется {mode}")
     if request.get("phase"):
@@ -536,7 +540,12 @@ def mark_stock_entries(requests, stock):
                     continue
                 seen.add(key)
                 label = zone.get("labels", {}).get(key[1], "")
-                if request["kind"] == "turning" and DIAMETER.search(label):
+                if (
+                    request["kind"] == "turning"
+                    and item.get("surface_mode", "longitudinal")
+                    == "longitudinal"
+                    and DIAMETER.search(label)
+                ):
                     entries.append(
                         {
                             "surface_id": key[0],

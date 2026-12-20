@@ -349,3 +349,23 @@ class BudgetTests(unittest.TestCase):
         )
         self.assertEqual(calls, ["020"])
         self.assertIn("бюджет", early["parameter_stop"])
+
+
+class StockEntryTests(unittest.TestCase):
+    def test_center_hole_does_not_inherit_bar(self):
+        from engineer_helper.route_estimates import (
+            mark_stock_entries,
+            requests_for,
+        )
+
+        item = {
+            "label": "Центральное отверстие",
+            "surface_id": "A",
+            "drawing_ref": "a",
+        }
+        operation = {"kind": "turning", "work": [[item]]}
+        steps = list(requests_for(operation, {"A": {"a": "⌀6,3"}}))
+        request = {"kind": "turning", "steps": steps}
+        mark_stock_entries([request], {"form": "round", "diameter": 109})
+        self.assertNotIn("stock_entries", request)
+        self.assertEqual(steps[0]["method"], "drilling")

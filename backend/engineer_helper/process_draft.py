@@ -1017,6 +1017,14 @@ def estimate_operations(
         with_drawing = task.get("axial_dimensions") or task.get(
             "travel_dimensions"
         )
+        with_drawing = (
+            with_drawing
+            or any(
+                row.get("geometry") for row in task.get("targets", {}).values()
+            )
+            if isinstance(task.get("targets"), dict)
+            else with_drawing
+        )
         visuals = images[:2] if with_drawing else ()
         return model_json(client, task, images=visuals, max_tokens=8500)
 

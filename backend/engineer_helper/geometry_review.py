@@ -45,6 +45,7 @@ def geometry_target(operation, position, step, stock, evidence):
         "issues": step.get("issues", []),
         "drawing_ref": ref,
         "label": evidence[ref].get("label"),
+        "box": evidence[ref].get("box"),
         "count": planned.get("count") or 1,
     }
     missing = {}
