@@ -1083,8 +1083,13 @@ def collect_actions(ask, operations, stock, requests):
             {"stage": "actions", "operations": requests, "stock": stock}
         )
     except MODEL_ERRORS:
-        return
+        reply = None
     if not isinstance(reply, dict):
+        for operation in operations:
+            if operation["number"] in requests:
+                operation["action_issues"] = [
+                    "Не получен ответ по действиям. Повторите запрос Тв и Тпз."
+                ]
         return
     screened = review_actions(ask, operations, requests, reply)
     for operation in operations:

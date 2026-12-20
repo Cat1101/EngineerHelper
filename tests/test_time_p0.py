@@ -389,3 +389,42 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(step["drawing_ref"], "a")
         self.assertIn("step.1.1.length", step["parameters"])
         self.assertEqual(report["causes"]["step.1.1.length"]["review"], "Qwen")
+
+
+class FailureTests(unittest.TestCase):
+    def test_missing_response_is_not_a_rejected_setup(self):
+        from engineer_helper.route_estimates import collect_actions
+
+        def fail(task):
+            raise RuntimeError("unavailable")
+
+        ops = [{"number": "010"}, {"number": "020"}]
+        collect_actions(fail, ops, {}, {"010": {}})
+        self.assertIn("Не получен ответ", ops[0]["action_issues"][0])
+        self.assertNotIn("action_issues", ops[1])
+
+    def test_unknown_cost_is_not_zero(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from engineer_helper.time_diagnostics import transport_report
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            calls = [
+                {"http": 200, "usage": {"cost_rub": 0.1}},
+                {"seconds": 151},
+            ]
+            task = {"stage": "actions", "operations": {"010": {}, "020": {}}}
+            payload = {"messages": [{"content": json.dumps(task)}]}
+            (root / "calls.json").write_text(
+                json.dumps(calls), encoding="utf8"
+            )
+            (root / "call-02.request.json").write_text(
+                json.dumps(payload), encoding="utf8"
+            )
+            report = transport_report(root)
+            self.assertEqual(report["unpriced"], 1)
+            self.assertEqual(report["known_rub"], 0.1)
+            self.assertEqual(report["failures"][0]["numbers"], ["010", "020"])

@@ -401,7 +401,11 @@ def review_group(ask, operation, stock, evidence, targets, budget, usage):
         if not targets:
             return
         if budget.exhausted():
-            operation["parameter_stop"] = "Исчерпан бюджет уточнений"
+            operation["parameter_stop"] = (
+                "После сбоя не подтверждены затраты на уточнение"
+                if budget.unknown
+                else "Исчерпан бюджет уточнений"
+            )
             return
         task = fill_task(operation, stock, targets)
         if previous is not None:

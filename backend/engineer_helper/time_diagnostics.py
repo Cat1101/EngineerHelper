@@ -208,6 +208,62 @@ def audit(draft):
     return {"counts": counts, "details": details}
 
 
+def transport_report(directory):
+    """Read Trace metadata beside a local draft without exposing request text."""
+    path = directory / "calls.json"
+    if not path.exists():
+        return None
+    calls = json.loads(path.read_bytes())
+    failures = []
+    priced = []
+    for index, call in enumerate(calls, 1):
+        amount = call.get("usage", {}).get("cost_rub")
+        if amount is not None:
+            priced.append(float(amount))
+        if call.get("http") == 200:
+            continue
+        row = {
+            "index": index,
+            "http": call.get("http"),
+            "seconds": call.get("seconds"),
+        }
+        request_path = directory / f"call-{index:02}.request.json"
+        if request_path.is_file():
+            try:
+                payload = json.loads(request_path.read_bytes())
+                body = payload["messages"][-1]["content"]
+                task = json.loads(
+                    body[0]["text"] if isinstance(body, list) else body
+                )
+                row["stage"] = task.get("stage")
+                operations = task.get("operations", {})
+                if isinstance(operations, list):
+                    operations = [op["number"] for op in operations]
+                numbers = set(operations)
+                if task.get("number"):
+                    numbers.add(task["number"])
+                for chain in task.get("chains", {}).values():
+                    numbers.update(
+                        step["key"].split("/")[0] for step in chain["steps"]
+                    )
+                row["numbers"] = sorted(numbers)
+            except (
+                KeyError,
+                ValueError,
+                TypeError,
+                IndexError,
+                AttributeError,
+            ):
+                row["stage"] = "unknown"
+        failures.append(row)
+    return {
+        "requests": len(calls),
+        "failures": failures,
+        "known_rub": round(sum(priced), 8),
+        "unpriced": len(calls) - len(priced),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", type=Path, nargs="+")
@@ -215,6 +271,8 @@ def main():
     args = parser.parse_args()
     for path in args.paths:
         report = audit(json.loads(path.read_bytes()))
+        if trace := transport_report(path.parent):
+            report["counts"]["transport"] = trace
         print(
             json.dumps(
                 report if args.details else report["counts"],
