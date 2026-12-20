@@ -164,3 +164,103 @@ class HoldTests(unittest.TestCase):
             self.assertTrue(held(operation, {"zones": [a, b]}))
         first["hold"] = "Неизвестная проблема"
         self.assertTrue(held(first, b))
+
+
+class GeometryTests(unittest.TestCase):
+    def operation(self):
+        from engineer_helper.machining_time import calculate_operation
+
+        work = {"surface_id": "A", "drawing_ref": "a", "label": "Отверстие"}
+        step = {
+            **work,
+            "method": "drilling",
+            "before": 3,
+            "after": 5,
+            "diameter": 5,
+            "mode_reference": "Режим",
+            "passes": 1,
+            "count": 1,
+            "speed": 30,
+            "feed": 0.1,
+            "approach": 1,
+            "overrun": 1,
+            "issues": ["Не задана осевая длина ступени"],
+        }
+        fields = {
+            "scenario": True,
+            "setups": [{"transitions": [step]}],
+            "service_rest_percent": 8,
+        }
+        return {
+            "number": "010",
+            "kind": "drilling",
+            "work": [[work]],
+            "surface_ids": ["A"],
+            "setups": [{"name": "А", "transitions": ["Сверлить"]}],
+            "calculation": calculate_operation(fields),
+        }
+
+    def test_scoped_length_and_no_manual_overwrite(self):
+        from engineer_helper.missing_parameters import fill_missing_parameters
+
+        evidence = {
+            "a": {"label": "⌀5"},
+            "b": {"label": "10", "box": [0, 0, 10, 5]},
+        }
+
+        def answer(task):
+            self.assertIn(
+                "b", task["targets"]["step.1.1"]["geometry"]["dimensions"]
+            )
+            return {
+                "tool": "check_parameters",
+                "values": {
+                    "step.1.1": {
+                        "length": {
+                            "length_refs": ["b"],
+                            "length_basis": "Глубина на разрезе",
+                        },
+                        "speed": 900,
+                    }
+                },
+            }
+
+        op = self.operation()
+        fill_missing_parameters(answer, [op], {}, evidence)
+        step = op["calculation"]["fields"]["setups"][0]["transitions"][0]
+        self.assertEqual(step["length"], 10)
+        self.assertEqual(step["speed"], 30)
+        self.assertEqual(step["issues"], [])
+        self.assertIsNotNone(op["calculation"]["summary"][0]["value"])
+        self.assertIsNone(op["calculation"]["summary"][1]["value"])
+        op = self.operation()
+        op["engineer_inputs"] = ["step.1.1.length"]
+        self.assertEqual(
+            fill_missing_parameters(answer, [op], {}, evidence).calls, 0
+        )
+
+    def test_invalid_ref_stops_without_improvement(self):
+        from engineer_helper.missing_parameters import fill_missing_parameters
+
+        evidence = {
+            "a": {"label": "⌀5"},
+            "b": {"label": "10", "box": [0, 0, 10, 5]},
+        }
+        op = self.operation()
+        reply = {
+            "tool": "check_parameters",
+            "values": {
+                "step.1.1": {
+                    "length": {
+                        "length_refs": ["foreign"],
+                        "length_basis": "Чужой вид",
+                    }
+                }
+            },
+        }
+        budget = fill_missing_parameters(
+            lambda task: reply, [op], {}, evidence
+        )
+        self.assertEqual(budget.calls, 1)
+        self.assertEqual(op["parameter_review"][0]["stop"], "Нет улучшения")
+        self.assertIsNone(op["calculation"]["summary"][0]["value"])

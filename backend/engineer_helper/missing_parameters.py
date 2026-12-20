@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from time import perf_counter
 
+from . import geometry_review
 from .machining_time import calculate_operation
 from .plant_resources import MODEL_ERRORS
 from .route_knowledge import missing_targets
@@ -22,6 +23,7 @@ from .time_holds import held
 from .turning_schedule import OPTIONS
 
 PURPOSE = {
+    **geometry_review.PURPOSE,
     "approach": "Подвод на рабочей подаче вне длины зоны",
     "overrun": "Выход за конец зоны на рабочей подаче",
     "passes": "Число проходов для снятия припуска",
@@ -163,11 +165,17 @@ def gap_groups(operation, stock, evidence):
             for key, unit in step_gaps(step, fields, stock).items()
             if f"{scope}.{key}" not in locked
         }
+        geometry, context = geometry_review.geometry_target(
+            operation, (i, j), step, stock, evidence
+        )
+        if geometry and not any(key.startswith(scope + ".") for key in locked):
+            missing.update(geometry)
         if not missing:
             continue
         group[scope] = {
             "missing": missing,
             "context": step_context(step, evidence),
+            **({"geometry": context} if geometry else {}),
             "setup": operation["setups"][i]["name"],
         }
         edges = adjacent_edges(fields["setups"][i]["transitions"], step)
@@ -229,12 +237,28 @@ def apply_values(fields, scope, values, target, stock):
     else:
         _, setup, step = scope.split(".")
         row = fields["setups"][int(setup) - 1]["transitions"][int(step) - 1]
+    geometry = {
+        key: value
+        for key, value in values.items()
+        if key in geometry_review.PURPOSE
+        and key in units
+        and value is not None
+    }
+    if geometry:
+        try:
+            geometry_review.apply_geometry(
+                row, geometry, target["geometry"], fields
+            )
+        except (ValueError, TypeError, KeyError) as error:
+            errors["geometry"] = str(error)
     mode = {}
     for name, proposal in values.items():
         if proposal is None:
             continue
         if name not in units:
             errors[name] = "Поле не запрошено"
+            continue
+        if name in geometry:
             continue
         if name in MODE:
             mode[name] = proposal
@@ -326,6 +350,8 @@ def apply_answer(operation, targets, reply, stock):
         issues = apply_values(fields, scope, changes, targets[scope], stock)
         if issues:
             rejected[scope] = issues
+    if any("geometry" in target for target in targets.values()):
+        geometry_review.verify_repairs(operation, fields, stock)
     result = calculate_operation(fields)
     for (i, j), _, calculated in input_steps(result):
         scope = f"step.{i + 1}.{j + 1}"
@@ -344,6 +370,26 @@ def remaining_targets(operation, stock, evidence, original):
             if scope in original:
                 remaining[scope] = row
     return remaining
+
+
+def changed_inputs(old, new, scope):
+    if scope != "operation":
+        _, i, j = scope.split(".")
+        old, new = [
+            fields["setups"][int(i) - 1]["transitions"][int(j) - 1]
+            for fields in (old, new)
+        ]
+    changes = {key for key in new if new.get(key) != old.get(key)}
+    if (
+        "issues" in changes
+        and new.get("method") == old.get("method")
+        and any(
+            item.startswith("Метод не соответствует")
+            for item in old.get("issues", [])
+        )
+    ):
+        changes.add("method")
+    return changes
 
 
 def review_group(ask, operation, stock, evidence, targets, budget, usage):
@@ -397,8 +443,12 @@ def review_group(ask, operation, stock, evidence, targets, budget, usage):
             for scope, row in targets.items()
             for name in row["missing"]
             if name not in remaining.get(scope, {}).get("missing", {})
+            and name
+            in changed_inputs(
+                operation["calculation"]["fields"], candidate["fields"], scope
+            )
         ]
-        if not accepted and not settings:
+        if not accepted and (not settings or issues):
             event["stop"] = "Нет улучшения"
             return
         event["accepted"] = accepted

@@ -42,6 +42,8 @@ def diagnose(operation, draft):
         if f"setup.{i + 1}.setup_total" not in graph:
             for field in ("prepare", "finish"):
                 keys.setdefault(f"setup.{i + 1}.{field}")
+    for key in targets:
+        keys.setdefault(key)
     metrics = {}
     causes = {}
     for key in keys:
@@ -57,6 +59,12 @@ def diagnose(operation, draft):
             causes[root] = {
                 "issues": node.get("issues")
                 or [operation.get("hold") or "Нет расчёта"],
+                "next": "Запросить уточнение и проверить ответ"
+                if root in targets
+                else (
+                    node.get("verify")
+                    or "Проверить исходные данные перехода и источник"
+                ),
                 "review": "Qwen" if root in targets else "технолог",
             }
     return {
@@ -72,10 +80,13 @@ def audit(draft):
     operations = draft["operations"]
     details = {op["number"]: diagnose(op, draft) for op in operations}
     counts = {"operations": len(operations)}
+    resolved = {
+        decision.get("issue") for decision in draft.get("decisions", [])
+    }
     conflicts = {
         number
         for item in draft.get("findings", [])
-        if item["kind"] == "conflict"
+        if item["kind"] == "conflict" and item.get("title") not in resolved
         for number in item["operation_numbers"]
     }
     counts["holds"] = sum(bool(op.get("hold")) for op in operations)
@@ -115,7 +126,8 @@ def audit(draft):
         ]
         counts[mode]["steps"] = [sum(map(available, steps)), len(steps)]
     counts["target_operations"] = sum(
-        bool(row["targets"]) for row in details.values()
+        bool(row["targets"]) and row["metrics"]["piece"]["value"] is None
+        for row in details.values()
     )
     return {"counts": counts, "details": details}
 
