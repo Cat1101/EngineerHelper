@@ -177,12 +177,14 @@ def requested_actions(fields):
             tools = positive(basis["conditions"].get("tool_count"))
             if basis.get("batch_setups"):
                 tools = 1.0
-            if not tools or not tools.is_integer():
-                return {}
+            if (
+                not tools
+                or not tools.is_integer()
+                or (tools > 1 and len(unknown) != len(steps))
+            ):
+                return batch_only(fields)
             if tools > 1 and len(unknown) == len(steps):
                 actions["change"] = int(tools) - 1
-            if tools > 1 and len(unknown) != len(steps):
-                return {}
             actions["measure"] = len(unknown)
             actions["position"] = sum(
                 int(positive(step.get("passes")) or 0)
@@ -192,7 +194,15 @@ def requested_actions(fields):
             if not actions["position"] or any(
                 not positive(step.get("passes")) for step in steps
             ):
-                return {}
+                return batch_only(fields)
+    return batch_only(fields, actions)
+
+
+def batch_only(fields, actions=None):
+    """Add independent setup requests even when piece actions are unknown."""
+    actions = dict(actions or {})
+    basis = fields["time_basis"]
+    setups = fields["setups"]
     if (
         not basis.get("batch_setups")
         and all(
@@ -441,18 +451,25 @@ def review_actions(ask, operations, requests, reply):
         checked, issues = screen_actions(request, raw)
         operation["action_issues"] = issues
         screened[number] = checked
-        main = operation["calculation"]["summary"][0]
         if (
             not issues
             or not isinstance(raw, dict)
-            or not main["value"]
-            or operation.get("hold")
-            or operation.get("unpriced_work")
+            or operation.get("approval")
+            or operation.get("engineer_inputs")
         ):
             continue
         correction = repair_request(request, checked, issues)
-        if correction:
-            pending[number] = correction
+        if not correction:
+            continue
+        if operation.get("hold") or operation.get("unpriced_work"):
+            correction["actions"] = {
+                key: item
+                for key, item in correction["actions"].items()
+                if item["scope"] == "batch"
+            }
+            if not correction["actions"] and not correction["setup_needed"]:
+                continue
+        pending[number] = correction
     if not pending:
         return screened
     try:

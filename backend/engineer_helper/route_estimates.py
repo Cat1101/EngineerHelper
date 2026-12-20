@@ -977,6 +977,8 @@ def plan_batches(ask, candidates):
 
 
 def action_inputs(operation):
+    if operation.get("approval") or operation.get("engineer_inputs"):
+        return None
     element_basis(operation)
     fields = operation.get("calculation", {}).get("fields", {})
     required = action_request(fields)
@@ -1009,11 +1011,7 @@ def action_inputs(operation):
             return None
         request["contacts"] = contacts
         option = batch_option(fields, contacts)
-        if (
-            option
-            and not operation.get("hold")
-            and operation["calculation"]["summary"][0]["value"]
-        ):
+        if option and not operation.get("hold"):
             request["batch_option"] = option
             request["batch_size"] = fields.get("batch_size")
     return request

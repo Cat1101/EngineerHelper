@@ -40,3 +40,37 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(raw["finish"]["seconds"], 40)
         with self.assertRaises(ValueError):
             ask({**task, "stage": "other"})
+
+
+class IndependentTests(unittest.TestCase):
+    def test_setup_repair_without_cutting_time(self):
+        from engineer_helper.time_actions import review_actions
+
+        spec = {"name": "Сдать", "scope": "batch", "count": 1}
+        valid = {
+            **spec,
+            "seconds": 60,
+            "verify": "Замер",
+            "reason": "Сдача",
+            "alternative": "Склад",
+        }
+        op = {"number": "010", "hold": "Уточнить размер"}
+        request = {"actions": {"finish": spec}, "setups": [{}]}
+        result = review_actions(
+            lambda task: {"010": {"finish": valid}},
+            [op],
+            {"010": request},
+            {"010": {"finish": {}}},
+        )
+        self.assertEqual(result["010"]["finish"], valid)
+
+    def test_unknown_tool_count_does_not_remove_batch(self):
+        from engineer_helper.time_actions import action_request
+
+        fields = {
+            "time_basis": {"conditions": {}},
+            "setups": [{"transitions": [{"cut": "unknown", "passes": 1}]}],
+        }
+        self.assertEqual(
+            set(action_request(fields)), {"prepare", "adjust", "finish"}
+        )
