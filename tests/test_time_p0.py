@@ -535,3 +535,48 @@ class TimeoutTests(unittest.TestCase):
             self.assertEqual(
                 client.session.post.call_args.kwargs["timeout"], (15, 215)
             )
+
+
+class RecoveryTests(unittest.TestCase):
+    def test_require_same_plan_and_missing_time(self):
+        from engineer_helper.time_recovery import eligible
+
+        op = {"number": "010", "setups": [{"name": "A"}]}
+        piece = {"name": "Тшт", "value": 4, "status": "estimate"}
+        prior = {**op, "calculation": {"summary": [piece]}}
+        self.assertTrue(eligible(op, prior))
+        self.assertFalse(eligible(prior, prior))
+        for key in ("approval", "hold", "engineer_inputs", "stale"):
+            protected = {**op, key: True}
+            self.assertFalse(eligible(protected, prior))
+            self.assertFalse(eligible(op, {**prior, key: True}))
+        self.assertFalse(eligible({**op, "setups": []}, prior))
+        self.assertFalse(eligible({**op, "work": ["other"]}, prior))
+
+    def test_keep_source_and_partial_values(self):
+        from engineer_helper.time_recovery import eligible
+
+        main = {"name": "То", "value": 1, "status": "calculated"}
+        op = {"setups": [], "calculation": {"summary": [main]}}
+        summary = [{"name": "Тшт", "value": 3}]
+        old = {"setups": [], "calculation": {"summary": summary}}
+        self.assertFalse(eligible(op, old))
+        summary.append({**main, "value": 2})
+        self.assertFalse(eligible(op, old))
+
+    def test_refuse_different_or_stale_route(self):
+        from engineer_helper.time_recovery import recover
+
+        draft = {
+            "status": "draft",
+            "source": {"sha256": "a"},
+            "operations": [],
+        }
+        for change in (
+            {"source": {"sha256": "b"}},
+            {"stock": {"size": 1}},
+            {"variant": "other"},
+            {"decisions_pending": True},
+        ):
+            with self.assertRaises(ValueError):
+                recover(draft, {**draft, **change})
