@@ -428,3 +428,40 @@ class FailureTests(unittest.TestCase):
             self.assertEqual(report["unpriced"], 1)
             self.assertEqual(report["known_rub"], 0.1)
             self.assertEqual(report["failures"][0]["numbers"], ["010", "020"])
+
+
+class InvalidJsonTests(unittest.TestCase):
+    def test_bad_json_only_stops_its_own_group_with_fresh_usage(self):
+        import json
+
+        from engineer_helper.missing_parameters import fill_missing_parameters
+
+        evidence = {
+            "a": {"label": "⌀5"},
+            "b": {"label": "10", "box": [0, 0, 10, 5]},
+        }
+        first = GeometryTests().operation()
+        second = GeometryTests().operation()
+        second["number"] = "020"
+        costs = []
+
+        def ask(task):
+            costs.append({"cost_rub": 0.1, "total_tokens": 500})
+            return json.loads("{")
+
+        budget = fill_missing_parameters(
+            ask,
+            [first, second],
+            {},
+            evidence,
+            usage=lambda: costs[-1] if costs else None,
+        )
+        self.assertEqual(budget.calls, 2)
+        self.assertAlmostEqual(budget.rubles, 0.2)
+        self.assertIn("JSON", first["parameter_review"][0]["stop"])
+        old = costs[-1]
+        budget = fill_missing_parameters(
+            ask, [first, second], {}, evidence, usage=lambda: old
+        )
+        self.assertTrue(budget.unknown)
+        self.assertEqual(budget.calls, 1)

@@ -1,5 +1,6 @@
 """Bounded review of unfilled inputs after evidence and diameter reconciliation."""
 
+import json
 import re
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -415,8 +416,14 @@ def review_group(ask, operation, stock, evidence, targets, budget, usage):
         event = {"targets": targets, "accepted": []}
         history.append(event)
         budget.calls += 1
+        previous_usage = usage() if usage else None
         try:
             reply = ask(task)
+        except json.JSONDecodeError:
+            event["stop"] = "Некорректный JSON ответа модели"
+            current = usage() if usage else None
+            budget.account(current if current is not previous_usage else None)
+            return
         except MODEL_ERRORS:
             event["stop"] = "Ошибка запроса"
             budget.unknown = True
