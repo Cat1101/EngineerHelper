@@ -80,7 +80,7 @@ class Trace:
             name = f"call-{len(self.calls) + 1:02d}"
             save(self.directory / f"{name}.request.json", json)
             started = perf_counter()
-            call = {"id": name, "cost": None}
+            call = {"id": name, "cost": None, "timeout": timeout}
             self.calls.append(call)
             try:
                 response = send(url, json=json, timeout=timeout)
@@ -92,6 +92,9 @@ class Trace:
                     call["usage"] = usage
                     call["cost"] = usage.get("cost")
                 return response
+            except Exception as error:
+                call["exception"] = type(error).__name__
+                raise
             finally:
                 call["seconds"] = perf_counter() - started
                 save(self.directory / "calls.json", self.calls)

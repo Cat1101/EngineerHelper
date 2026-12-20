@@ -246,10 +246,15 @@ class QwenClient:
         self.session.headers["Authorization"] = f"Bearer {api_key}"
 
     def post(self, payload):
+        read_timeout = int(os.getenv("QWEN_READ_TIMEOUT", "240"))
+        if not 1 <= read_timeout <= 900:
+            raise ValueError(
+                "QWEN_READ_TIMEOUT должен быть от 1 до 900 секунд"
+            )
         with API_LOCK:
             for attempt in range(4):
                 response = self.session.post(
-                    self.url, json=payload, timeout=(15, 150)
+                    self.url, json=payload, timeout=(15, read_timeout)
                 )
                 if (
                     response.status_code not in (429, 502, 503, 504)

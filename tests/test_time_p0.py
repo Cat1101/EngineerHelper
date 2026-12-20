@@ -489,3 +489,49 @@ class PayloadTests(unittest.TestCase):
                 time_payload(task, text)
         with self.assertRaises(json.JSONDecodeError):
             time_payload({"stage": "plan"}, "Пояснение. " + payload)
+
+
+class TimeoutTests(unittest.TestCase):
+    def test_isolate_timeout_and_retry_only_one_ready_operation(self):
+        from unittest.mock import patch
+
+        from engineer_helper.route_estimates import request_actions
+        from requests.exceptions import ReadTimeout
+
+        ops = [
+            {"number": number, "calculation": {"summary": [{"value": value}]}}
+            for number, value in (
+                ("005", None),
+                ("010", 1),
+                ("015", 2),
+                ("020", None),
+            )
+        ]
+        calls = []
+
+        def ask(task):
+            calls.append(list(task["operations"]))
+            raise ReadTimeout()
+
+        with patch(
+            "engineer_helper.route_estimates.action_inputs",
+            return_value={"actions": {"finish": {}}},
+        ):
+            request_actions(ask, ops, {})
+        self.assertEqual(calls, [["010", "015"], ["005", "020"], ["010"]])
+        self.assertEqual(ops[1]["action_failures"], ["ReadTimeout"] * 2)
+
+    def test_configured_read_deadline(self):
+        from unittest.mock import Mock, patch
+
+        from engineer_helper.qwen import QwenClient
+
+        with patch.dict(
+            "os.environ", {"QWEN_API_KEY": "test", "QWEN_READ_TIMEOUT": "215"}
+        ):
+            client = QwenClient()
+            client.session = Mock()
+            client.post({})
+            self.assertEqual(
+                client.session.post.call_args.kwargs["timeout"], (15, 215)
+            )

@@ -3,6 +3,8 @@
 import math
 import re
 
+from requests.exceptions import Timeout
+
 from .axial_lengths import axial_spans, check_length, length_candidates
 from .batch_setups import apply_batch_setups, batch_option, batch_selection
 from .diameter_review import reconcile_diameters
@@ -1071,10 +1073,43 @@ def request_actions(ask, operations, stock):
             requests[number] = request
     if not requests:
         return
-    numbers = list(requests)
-    for start in range(0, len(numbers), 4):
-        group = {key: requests[key] for key in numbers[start : start + 4]}
-        collect_actions(ask, operations, stock, group)
+    ready = {
+        op["number"]
+        for op in operations
+        if op["number"] in requests
+        and not op.get("hold")
+        and not op.get("unpriced_work")
+        and op["calculation"]["summary"][0]["value"] is not None
+    }
+    retry = None
+    for group in action_groups(requests, ready):
+        timed_out = collect_actions(ask, operations, stock, group)
+        if timed_out and retry is None:
+            retry = next((key for key in group if key in ready), None)
+    # One delayed, single-operation retry. Never repeat a successful group.
+    if retry is not None:
+        collect_actions(ask, operations, stock, {retry: requests[retry]})
+
+
+def action_groups(requests, ready):
+    """Bound the requested output by action count and isolate ready work."""
+    group = {}
+    count = 0
+    for number in sorted(requests, key=lambda key: key not in ready):
+        row = requests[number]
+        size = len(row["actions"])
+        if group and (
+            count + size > 10
+            or len(group) >= 2
+            or (number in ready) != (next(iter(group)) in ready)
+        ):
+            yield group
+            group = {}
+            count = 0
+        group[number] = row
+        count += size
+    if group:
+        yield group
 
 
 def collect_actions(ask, operations, stock, requests):
@@ -1082,15 +1117,23 @@ def collect_actions(ask, operations, stock, requests):
         reply = ask(
             {"stage": "actions", "operations": requests, "stock": stock}
         )
-    except MODEL_ERRORS:
+    except MODEL_ERRORS as error:
         reply = None
+        failure = type(error).__name__
+        timed_out = isinstance(error, Timeout)
+    else:
+        failure = "InvalidResponse"
+        timed_out = False
     if not isinstance(reply, dict):
         for operation in operations:
             if operation["number"] in requests:
+                operation.setdefault("action_failures", []).append(failure)
                 operation["action_issues"] = [
-                    "Не получен ответ по действиям. Повторите запрос Тв и Тпз."
+                    "Превышено время ожидания ответа по Тв и Тпз."
+                    if timed_out
+                    else "Не получен ответ по действиям. Повторите запрос Тв и Тпз."
                 ]
-        return
+        return timed_out
     screened = review_actions(ask, operations, requests, reply)
     for operation in operations:
         number = operation["number"]
