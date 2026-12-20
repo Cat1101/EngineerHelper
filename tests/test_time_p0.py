@@ -264,3 +264,33 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(budget.calls, 1)
         self.assertEqual(op["parameter_review"][0]["stop"], "Нет улучшения")
         self.assertIsNone(op["calculation"]["summary"][0]["value"])
+
+
+class ArchiveTests(unittest.TestCase):
+    def test_recorded_stages_are_separate(self):
+        from engineer_helper.time_replay import ArchiveModel
+
+        op = {
+            "number": "010",
+            "estimate_history": [{"proposal": {"steps": {}}}],
+            "direct_review": {
+                "previous": {"complete": False},
+                "answer": {"complete": True},
+            },
+            "parameter_review": [
+                {"targets": {"step.1.1": {}}, "reply": {"values": {}}}
+            ],
+        }
+        model = ArchiveModel({"operations": [op]})
+        task = {"operations": {"010": {}}, "stage": "direct_work"}
+        self.assertFalse(model(task)["010"]["complete"])
+        self.assertTrue(model({**task, "repair": True})["010"]["complete"])
+        request = {
+            "stage": "fill_missing_parameters",
+            "number": "010",
+            "targets": {"step.1.1": {}},
+        }
+        self.assertEqual(model(request), {"values": {}})
+        self.assertEqual(model(request), {})
+        self.assertEqual(model.missing, ["fill_missing_parameters/010"])
+        self.assertEqual(op["parameter_review"][0]["reply"], {"values": {}})

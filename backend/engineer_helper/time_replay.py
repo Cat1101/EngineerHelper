@@ -7,7 +7,8 @@ import subprocess
 from copy import deepcopy
 from pathlib import Path
 
-from .route_estimates import action_inputs, collect_actions
+from .route_estimates import action_inputs, collect_actions, estimate_route
+from .route_totals import summarize
 from .time_acceptance import recheck_route
 from .time_diagnostics import audit
 
@@ -67,12 +68,133 @@ def replay_actions(operation, stock):
     return True
 
 
+class ArchiveModel:
+    """Return stored payloads by stage, operation and original step addresses."""
+
+    def __init__(self, draft):
+        self.rows = {op["number"]: op for op in draft["operations"]}
+        self.missing = []
+        self.used = []
+        self.offsets = {}
+
+    def answer(self, task, number):
+        op = self.rows[number]
+        stage = task["stage"]
+        if stage in {"estimate", "estimate_tapping"}:
+            history = op.get("estimate_history", [])
+            index = int("corrections" in task)
+            if index < len(history):
+                return history[index].get("proposal")
+            return None if index else op.get("proposal")
+        if stage == "fill_missing_parameters":
+            events = op.get("parameter_review", [])
+            for index in range(self.offsets.get(number, 0), len(events)):
+                event = events[index]
+                if not set(event.get("targets", {})).intersection(
+                    task["targets"]
+                ):
+                    continue
+                self.offsets[number] = index + 1
+                return event.get("reply")
+            return None
+        if stage == "direct_work" and op.get("direct_review"):
+            return op["direct_review"].get(
+                "answer" if task.get("repair") else "previous"
+            )
+        if stage in {"actions", "direct_work"}:
+            name = "action" if stage == "actions" else "direct"
+            if task.get("repair"):
+                return op.get(name + "_review", {}).get("proposal")
+            return op.get(name + "_proposal")
+        if stage == "batch_plan":
+            return op.get("batch_proposal")
+        return None
+
+    def __call__(self, task):
+        stage = task["stage"]
+        if stage == "diameter_review":
+            chains = {}
+            for key, chain in task["chains"].items():
+                number = chain["steps"][0]["key"].split("/")[0]
+                record = (
+                    self.rows[number].get("diameter_review", {}).get(key, {})
+                )
+                if record.get("proposal") is None:
+                    self.missing.append(f"{stage}/{key}")
+                else:
+                    self.used.append(f"{stage}/{key}")
+                    chains[key] = deepcopy(record["proposal"])
+            return {"chains": chains}
+        if stage == "fill_missing_parameters":
+            numbers = [task["number"]]
+        elif isinstance(task.get("operations"), list):
+            numbers = [item["number"] for item in task["operations"]]
+        else:
+            numbers = list(task.get("operations", {}))
+        answer = {}
+        if not numbers:
+            self.missing.append(stage)
+        for number in numbers:
+            raw = self.answer(task, number)
+            record = f"{stage}/{number}"
+            if raw is None:
+                self.missing.append(record)
+            else:
+                self.used.append(record)
+                answer[number] = deepcopy(raw)
+        if stage == "fill_missing_parameters":
+            return answer.get(task["number"], {})
+        return answer
+
+
+def replay_route(draft):
+    model = ArchiveModel(draft)
+    copy = deepcopy(draft)
+    for op in copy["operations"]:
+        if op.get("approval") or op.get("engineer_inputs"):
+            return None, {"skipped": "Согласованные или ручные поля"}
+        if op.get("original_setups"):
+            op["setups"] = op["original_setups"]
+        for name in (
+            "calculation",
+            "proposal",
+            "direct_proposal",
+            "action_proposal",
+            "action_review",
+            "direct_review",
+            "diameter_review",
+            "estimate_history",
+            "parameter_review",
+            "retrieval",
+            "action_issues",
+            "direct_issues",
+            "parameter_gaps",
+        ):
+            op.pop(name, None)
+    estimate_route(
+        model,
+        copy["operations"],
+        copy.get("surfaces", []),
+        copy.get("evidence", {}),
+        copy.get("blank", ""),
+        copy.get("stock", {}),
+        None,
+        None,
+    )
+    copy["standard"] = summarize(copy)
+    return copy, {"used": model.used, "missing": model.missing}
+
+
 def compare(draft, details=False):
     def report(data):
         result = audit(data)
         return result if details else result["counts"]
 
     result = {"saved": report(draft)}
+    replayed, log = replay_route(draft)
+    result["archive_log"] = log
+    if replayed:
+        result["raw_route"] = report(replayed)
     for stage in ("fields", "proposals"):
         copy = deepcopy(draft)
         if stage == "proposals":
