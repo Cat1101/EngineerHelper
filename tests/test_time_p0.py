@@ -320,3 +320,32 @@ class ChainTests(unittest.TestCase):
         self.assertNotEqual(graph["step.1.2.main"]["status"], "incomplete")
         self.assertIsNone(standard["rows"][0]["piece"])
         self.assertEqual(standard["rows"][0]["setup"], 15)
+
+
+class BudgetTests(unittest.TestCase):
+    def test_confirmed_geometry_first(self):
+        from engineer_helper.missing_parameters import (
+            FillBudget,
+            fill_missing_parameters,
+        )
+
+        early = GeometryTests().operation()
+        ready = GeometryTests().operation()
+        ready["number"] = "020"
+        step = ready["calculation"]["fields"]["setups"][0]["transitions"][0]
+        step.update(length=5, issues=[], approach=None)
+        evidence = {
+            "a": {"label": "⌀5"},
+            "b": {"label": "10", "box": [0, 0, 10, 5]},
+        }
+        calls = []
+
+        def ask(task):
+            calls.append(task["number"])
+            return {}
+
+        fill_missing_parameters(
+            ask, [early, ready], {}, evidence, budget=FillBudget(max_calls=1)
+        )
+        self.assertEqual(calls, ["020"])
+        self.assertIn("бюджет", early["parameter_stop"])

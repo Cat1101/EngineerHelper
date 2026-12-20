@@ -460,11 +460,18 @@ def fill_missing_parameters(
     ask, operations, stock, evidence, *, budget=None, usage=None
 ):
     budget = budget or FillBudget()
-    for operation in operations:
-        for targets in list(gap_groups(operation, stock, evidence)):
-            review_group(
-                ask, operation, stock, evidence, targets, budget, usage
-            )
+    pending = [
+        (operation, targets)
+        for operation in operations
+        for targets in gap_groups(operation, stock, evidence)
+    ]
+    # Preserve route order within a tier. Spend the bounded budget on
+    # directly actionable inputs before revisiting unresolved geometry.
+    pending.sort(
+        key=lambda pair: any("geometry" in row for row in pair[1].values())
+    )
+    for operation, targets in pending:
+        review_group(ask, operation, stock, evidence, targets, budget, usage)
     if budget.calls:
         validation = route_coverage(
             {"operations": operations, "stock": stock, "evidence": evidence}

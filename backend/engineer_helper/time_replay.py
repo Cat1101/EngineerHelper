@@ -98,9 +98,14 @@ class ArchiveModel:
                 return event.get("reply")
             return None
         if stage == "direct_work" and op.get("direct_review"):
-            return op["direct_review"].get(
-                "answer" if task.get("repair") else "previous"
-            )
+            review = op["direct_review"]
+            if (
+                not review.get("accepted")
+                and op.get("direct_proposal")
+                and op["direct_proposal"] != review.get("previous")
+            ):
+                return None if task.get("repair") else op["direct_proposal"]
+            return review.get("answer" if task.get("repair") else "previous")
         if stage in {"actions", "direct_work"}:
             name = "action" if stage == "actions" else "direct"
             if task.get("repair"):
