@@ -294,3 +294,29 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(model(request), {})
         self.assertEqual(model.missing, ["fill_missing_parameters/010"])
         self.assertEqual(op["parameter_review"][0]["reply"], {"values": {}})
+
+
+class ChainTests(unittest.TestCase):
+    def test_partial_hold_blocks_total_but_keeps_independent_step(self):
+        from engineer_helper.route_totals import summarize
+        from test_time_coverage import sample_route
+
+        draft = sample_route()
+        draft["parameter_version"] = 2
+        op = draft["operations"][0]
+        steps = op["calculation"]["fields"]["setups"][0]["transitions"]
+        work = []
+        for step, ref in zip(steps, ["a", "b"], strict=True):
+            step["drawing_ref"] = ref
+            work.append({"drawing_ref": ref, "surface_id": step["surface_id"]})
+        op.update(
+            work=[work],
+            hold="Спорный зажим",
+            hold_scope={"reason": "Спорный зажим", "surfaces": ["S01"]},
+        )
+        standard = summarize(draft)
+        graph = op["calculation"]["parameters"]
+        self.assertEqual(graph["step.1.1.main"]["status"], "incomplete")
+        self.assertNotEqual(graph["step.1.2.main"]["status"], "incomplete")
+        self.assertIsNone(standard["rows"][0]["piece"])
+        self.assertEqual(standard["rows"][0]["setup"], 15)

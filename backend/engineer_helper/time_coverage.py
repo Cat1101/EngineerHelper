@@ -141,7 +141,13 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
             )
             reasons.append(f"{key} · {mode_gaps[key]}")
             linked.add(planned["surface_id"])
-            chains.setdefault(planned["surface_id"], []).append((key, {}, {}))
+            chains.setdefault(planned["surface_id"], []).append(
+                (
+                    key,
+                    {"drawing_ref": planned.get("drawing_ref")},
+                    {"metrics": []},
+                )
+            )
             continue
         if step.get("phase"):
             if not planned or not checked_card(step, evidence):
@@ -364,14 +370,18 @@ def chain_review(entries, draft, surface):
     }
 
 
-def check_chains(identity, entries, draft, surface):
+def grouped_chains(identity, entries):
     groups = {}
     for key, step, result in entries:
         ref = step.get("drawing_ref")
         groups.setdefault(ref or identity, []).append((key, step, result))
+    return list(groups.values()) or [[]]
+
+
+def check_chains(identity, entries, draft, surface):
     return [
         chain_review(group, draft, surface)
-        for group in groups.values() or [[]]
+        for group in grouped_chains(identity, entries)
     ]
 
 
@@ -449,16 +459,19 @@ def route_coverage(draft):
         )
         if reason:
             surface_gaps[identity] = reason
-            affected = (
-                entries[1:]
-                if independent_rough_cut(entries, draft)
-                else entries
-            )
-            for key, _, _ in affected:
-                number = key.split("/")[0]
-                time_gaps.setdefault(number, []).append(
-                    f"{identity} · {reason}"
+            groups = grouped_chains(identity, entries)
+            for group, review in zip(groups, reviews, strict=True):
+                if not review["issues"]:
+                    continue
+                affected = (
+                    group[1:] if independent_rough_cut(group, draft) else group
                 )
+                message = " · ".join(review["issues"])
+                for key, _, _ in affected:
+                    number = key.split("/")[0]
+                    time_gaps.setdefault(number, []).append(
+                        f"{identity} · {message}"
+                    )
     return {
         "chains": details,
         "allowances": counter(set(chains), surface_gaps),
