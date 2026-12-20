@@ -74,3 +74,21 @@ class IndependentTests(unittest.TestCase):
         self.assertEqual(
             set(action_request(fields)), {"prepare", "adjust", "finish"}
         )
+
+
+class MethodTests(unittest.TestCase):
+    def test_hole_and_face_are_not_longitudinal(self):
+        from engineer_helper.machining_time import transition
+        from engineer_helper.thread_preparation import method_for, surface_mode
+
+        hole = {"label": "Центральное отверстие"}
+        face = {"label": "Торцевая поверхность у фланца"}
+        self.assertEqual(method_for("turning", hole), "drilling")
+        self.assertEqual(surface_mode("turning", face), "facing")
+        row = transition({"method": "turning", "surface_mode": "facing"})
+        self.assertIsNone(row["minutes"])
+        self.assertIn("радиального", str(row["missing"]))
+        self.assertEqual(
+            surface_mode("turning", {"label": "Цилиндр у торца"}),
+            "longitudinal",
+        )

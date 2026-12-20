@@ -23,6 +23,7 @@ from .thread_preparation import (
     apply_pilot,
     attach_options,
     method_for,
+    surface_mode,
     verify_pair,
 )
 from .time_actions import (
@@ -65,6 +66,9 @@ def requests_for(operation, labels):
             yield {
                 "id": f"{i}.{j}",
                 "surface": item.get("label"),
+                "label": item.get("label"),
+                "method": method_for(operation["kind"], item),
+                "surface_mode": surface_mode(operation["kind"], item),
                 "surface_id": item["surface_id"],
                 "labels": labels.get(item["surface_id"], {}),
                 "drawing_ref": item.get("drawing_ref"),
@@ -231,6 +235,22 @@ def read_step(operation, request, raw):
         step.setdefault("overrun", None)
     label = request["labels"].get(request["drawing_ref"], "")
     issues = []
+    mode = surface_mode(kind, request)
+    if kind == "turning":
+        step["surface_mode"] = mode
+        if mode == "facing":
+            issues.append(
+                "Торцевание требует радиального хода, методика не поддерживается"
+            )
+        elif mode == "longitudinal" and step["internal"]:
+            issues.append("Внутренний проход несовместим с наружным точением")
+        elif mode in {"drilling", "boring"}:
+            step.pop("turning_phase", None)
+            step["internal"] = True
+            if not DIAMETER.search(label):
+                issues.append("Нужна выноска диаметра отверстия")
+    if raw.get("method") and raw["method"] != method:
+        issues.append(f"Метод не соответствует поверхности, требуется {mode}")
     if request.get("phase"):
         step["phase"] = request["phase"]
         issue = apply_pilot(step, request, raw)
@@ -255,7 +275,7 @@ def read_step(operation, request, raw):
         )
     if step.get("turning_phase") == "rough" and step["cut"] == "precision":
         issues.append("Чистовой рез противоречит черновому переходу")
-    if kind == "turning" and step.get("cut"):
+    if method == "turning" and step.get("cut"):
         zones = request.get("zones") or [request]
         for zone in zones:
             target = final_interval(
@@ -276,7 +296,9 @@ def read_step(operation, request, raw):
                 issues.append(
                     f"{zone['drawing_ref']} · Ø{after:g} меньше нижней границы Ø{target[0]:g} мм"
                 )
-    if "axial_dimensions" in request and step.get("cut"):
+    if "axial_dimensions" in request and (
+        step.get("cut") or method in {"drilling", "boring"}
+    ):
         check_length(step, raw, request["axial_dimensions"], issues)
         if request.get("profile_candidates") and not request.get("zones"):
             verify_profile(step, request["profile_candidates"], issues)

@@ -217,7 +217,21 @@ def attach_options(requests, stock, evidence):
                     )
 
 
+def surface_mode(kind, item):
+    label = (item.get("label") or "").casefold()
+    if kind == "turning":
+        if re.search(r"\bотверсти\w*|\bотв\.", label):
+            return "boring" if "растач" in label else "drilling"
+        if re.match(r"(?:левый |правый )?тор(?:ец|цев)", label):
+            return "facing"
+        return "longitudinal"
+    return kind
+
+
 def method_for(kind, item):
+    mode = surface_mode(kind, item)
+    if mode in {"drilling", "boring"} and kind == "turning":
+        return mode
     if kind == "drilling" and item.get("phase") == "tap":
         return "threading"
     return kind

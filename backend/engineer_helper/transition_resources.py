@@ -145,7 +145,22 @@ def apply_machine(operation, row, fields, book, stock=None):
                 step["diameter_limit"] = bounds["steel_drill_mm"]
             if operation["kind"] == "splines" and "cutter_mm" in bounds:
                 step["diameter_limit"] = bounds["cutter_mm"]
-            if operation["kind"] == "turning" and "swing_mm" in bounds:
+            if (
+                operation["kind"] == "turning"
+                and step["method"]
+                in {
+                    "drilling",
+                    "boring",
+                }
+                and (
+                    not bounds.get("steel_drill_mm")
+                    or step["method"] == "boring"
+                )
+            ):
+                step.setdefault("issues", []).append(
+                    "Подтвердите возможность обработки отверстия на выбранном станке"
+                )
+            if step["method"] == "turning" and "swing_mm" in bounds:
                 step["diameter_limit"] = bounds["swing_mm"]
     if not book:
         return

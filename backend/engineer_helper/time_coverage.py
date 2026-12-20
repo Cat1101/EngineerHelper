@@ -5,7 +5,12 @@ import re
 
 from .finishing_allowance import allowance_issue
 from .pdf_dimensions import spline_signatures
-from .thread_preparation import checked_card, method_for, verify_pair
+from .thread_preparation import (
+    checked_card,
+    method_for,
+    surface_mode,
+    verify_pair,
+)
 
 CUTTING = {
     "turning",
@@ -112,6 +117,12 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
         modes.add(key)
         identity = step.get("surface_id")
         planned = work.get(position)
+        if planned and surface_mode(operation["kind"], planned) == "facing":
+            mode_gaps[key] = (
+                "Торцевание требует радиального хода, методика не поддерживается"
+            )
+            reasons.append(f"{key} · {mode_gaps[key]}")
+            continue
         if planned and (
             step.get("method") != method_for(operation["kind"], planned)
             or step.get("phase") != planned.get("phase")

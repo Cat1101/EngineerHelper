@@ -322,7 +322,12 @@ def transition(row, batch=None):
     reference = source(
         row, "mode_reference", "Источник режима и хода", missing
     )
-    if method in TIMED:
+    if row.get("surface_mode") == "facing":
+        missing.append(
+            "Торцевание требует радиального хода, методика не поддерживается"
+        )
+        metrics, minutes = [], None
+    elif method in TIMED:
         metrics, minutes = direct_time(row, method, missing, batch)
     else:
         metrics, minutes = cutting(row, method, missing)
