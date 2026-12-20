@@ -92,3 +92,53 @@ class MethodTests(unittest.TestCase):
             surface_mode("turning", {"label": "Цилиндр у торца"}),
             "longitudinal",
         )
+
+
+class ThreadTests(unittest.TestCase):
+    def test_two_groups_keep_distinct_refs_and_counts(self):
+        from engineer_helper.thread_preparation import plan_tapping
+
+        refs = ["a", "b", "c"]
+        work = [
+            {"drawing_ref": ref, "count": 7 if ref != "c" else 1}
+            for ref in refs
+        ]
+        op = {
+            "kind": "drilling",
+            "action": "Сверление и нарезание резьбы",
+            "work": [work],
+            "setups": [{"transitions": refs}],
+        }
+        evidence = {
+            ref: {"label": "7 отв. M5-6Н" if ref != "c" else "M12-6H"}
+            for ref in refs
+        }
+        plan_tapping([op], evidence)
+        self.assertEqual(op["tapping_pairs"], refs)
+        self.assertEqual(
+            [(s["drawing_ref"], s["count"]) for s in op["work"][0]],
+            [("a", 7)] * 2 + [("b", 7)] * 2 + [("c", 1)] * 2,
+        )
+
+    def test_nearby_thread_does_not_change_plain_turning(self):
+        from engineer_helper.route_estimates import read_step
+
+        request = {
+            "labels": {"a": "⌀48", "b": "M48×1,5-6g"},
+            "count": 1,
+            "surface_id": "s",
+            "drawing_ref": "a",
+        }
+        operation = {"kind": "turning", "sources": []}
+        raw = {"before": 60, "after": 50}
+        step = read_step(operation, request, raw)
+        self.assertEqual(step["after"], 50)
+        request["drawing_ref"] = "b"
+        self.assertEqual(
+            read_step(operation, request, raw)["thread_stage"],
+            "external_blank",
+        )
+        operation["kind"] = "threading"
+        self.assertEqual(
+            read_step(operation, request, raw)["thread_stage"], "external_cut"
+        )

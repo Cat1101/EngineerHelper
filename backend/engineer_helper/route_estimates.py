@@ -16,7 +16,6 @@ from .route_plan import positive
 from .stroke_edges import check_proposed_exits
 from .thread_labels import (
     external_thread_callout,
-    normalize_thread_text,
     thread_callout,
 )
 from .thread_preparation import (
@@ -139,22 +138,26 @@ def validate_geometry(step, request):
     ):
         step["after"] = None
         issues.append("Диаметр сверла не соответствует отверстию")
-    thread = next(
-        (
-            text
-            for text in labels.values()
-            if re.search(r"m\d", normalize_thread_text(text))
-        ),
-        None,
-    )
-    if thread and not step.get("pilot_card"):
-        diameters = {
-            positive(match[1])
-            for text in labels.values()
-            if (match := DIAMETER.search(text))
-        }
+    if group:
+        if (group.get("count") or 1) != step.get("count"):
+            issues.append("Число повторов не совпадает с выноской резьбы")
+        if external:
+            step["thread_stage"] = (
+                "external_cut" if method == "threading" else "external_blank"
+            )
+            if method not in {"threading", "turning"}:
+                issues.append("Наружную резьбу нельзя подготовить сверлением")
+        elif method in {"drilling", "threading"}:
+            step["thread_stage"] = step.get("phase") or (
+                "internal_cut" if method == "threading" else "pilot"
+            )
+        else:
+            issues.append("Уточните способ обработки резьбовой поверхности")
+    if group and not step.get("pilot_card"):
+        ref = step.get("preparation_ref")
+        match = DIAMETER.fullmatch(labels.get(ref, "").strip())
         field = "before" if method == "threading" else "after"
-        if positive(step.get(field)) not in diameters:
+        if not match or positive(step.get(field)) != positive(match[1]):
             step[field] = None
             if method == "drilling":
                 step["diameter"] = None
@@ -162,8 +165,6 @@ def validate_geometry(step, request):
     if method == "threading" and not step.get("pilot_card"):
         if external and step.get("internal"):
             issues.append("Наружная резьба обозначена как внутренняя")
-        if not group:
-            group = thread_callout(thread or "")
         if not group or not group["pitch_mm"]:
             issues.append("Не подтверждён шаг резьбы по выноске")
         else:
@@ -262,6 +263,8 @@ def read_step(operation, request, raw):
             step["reverse_basis"] = check_text(raw.get("reverse_basis"), 400)
             if not step["reverse_basis"] or not step["reverse_same_speed"]:
                 issues.append("Не обоснован обратный ход метчика")
+    if isinstance(raw.get("preparation_ref"), str):
+        step["preparation_ref"] = raw["preparation_ref"]
     issues.extend(validate_geometry(step, request))
     if "travel_dimensions" in request:
         check_length(step, raw, request["travel_dimensions"], issues)

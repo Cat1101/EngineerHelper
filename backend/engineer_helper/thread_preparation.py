@@ -97,7 +97,10 @@ def plan_tapping(operations, evidence):
         if not re.search(r"\b(?:про)?сверл", op["action"], re.IGNORECASE):
             continue
         items = [item for group in op["work"] for item in group]
-        if len(items) != 1:
+        refs = [item.get("drawing_ref") for item in items]
+        if len(refs) != len(set(refs)) or any(
+            item.get("phase") for item in items
+        ):
             continue
         groups = []
         pairs = []
@@ -202,19 +205,16 @@ def attach_options(requests, stock, evidence):
                 continue
             if evidence.get(ref, {}).get("status") != "extracted":
                 continue
-            if any(
-                re.search(r"[⌀Ø∅]\s*\d", value)
-                for value in item["labels"].values()
-            ):
-                continue
             option = pilot_option(label, material)
             if option:
                 item["pilot_option"] = option
                 if item["phase"] == "tap":
-                    request["depth_groups"] = depth_groups(
+                    item["depth_groups"] = depth_groups(
                         request.get("travel_dimensions", {}),
                         evidence[ref].get("box"),
                     )
+                    if len(request["steps"]) == 2:
+                        request["depth_groups"] = item["depth_groups"]
 
 
 def surface_mode(kind, item):
