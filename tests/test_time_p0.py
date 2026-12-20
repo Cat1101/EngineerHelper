@@ -369,3 +369,23 @@ class StockEntryTests(unittest.TestCase):
         mark_stock_entries([request], {"form": "round", "diameter": 109})
         self.assertNotIn("stock_entries", request)
         self.assertEqual(steps[0]["method"], "drilling")
+
+
+class ScopeTests(unittest.TestCase):
+    def test_setup_navigates_to_step_and_root(self):
+        from engineer_helper.time_diagnostics import diagnose
+
+        op = GeometryTests().operation()
+        report = diagnose(
+            op,
+            {
+                "evidence": {
+                    "a": {"label": "⌀5"},
+                    "b": {"label": "10", "box": [0, 0, 10, 5]},
+                }
+            },
+        )
+        step = report["setups"][0]["steps"][0]
+        self.assertEqual(step["drawing_ref"], "a")
+        self.assertIn("step.1.1.length", step["parameters"])
+        self.assertEqual(report["causes"]["step.1.1.length"]["review"], "Qwen")

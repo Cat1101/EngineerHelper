@@ -2,11 +2,13 @@
 
 import argparse
 import json
+from copy import deepcopy
 from pathlib import Path
 
 from .missing_parameters import gap_groups
 from .parameters import MODES, permitted
-from .time_coverage import CUTTING, planned_steps
+from .time_coverage import CUTTING, input_steps, planned_steps
+from .time_holds import held
 from .time_parameters import OUTPUTS
 
 
@@ -24,6 +26,66 @@ def dependencies(graph, key, path=()):
     ):
         roots.add(key)
     return roots
+
+
+def local_recovery(operation, stock):
+    """Report only fields actually restored by validating the stored reply."""
+    if not operation.get("action_issues") or not operation.get(
+        "action_proposal"
+    ):
+        return set()
+    from .time_replay import replay_actions
+
+    trial = deepcopy(operation)
+    if not replay_actions(trial, stock):
+        return set()
+    result = set()
+    original = operation["calculation"]["fields"]
+    candidate = trial["calculation"]["fields"]
+    if (
+        original.get("auxiliary") is None
+        and candidate.get("auxiliary") is not None
+    ):
+        result.add("operation.auxiliary")
+    for index, (old, new) in enumerate(
+        zip(original["setups"], candidate["setups"], strict=True), 1
+    ):
+        for name in ("prepare", "finish", "setup_total"):
+            if old.get(name) is None and new.get(name) is not None:
+                result.add(f"setup.{index}.{name}")
+    return result
+
+
+def scope_details(operation, metrics):
+    setups = []
+    transitions = {
+        (i, j): step
+        for (i, j), step, _ in input_steps(operation.get("calculation", {}))
+    }
+    for i, setup in enumerate(operation.get("setups", [])):
+        prefix = f"setup.{i + 1}."
+        row = {
+            "name": setup.get("name"),
+            "parameters": [k for k in metrics if k.startswith(prefix)],
+            "steps": [],
+        }
+        for j, name in enumerate(setup["transitions"]):
+            step = transitions.get((i, j), {})
+            prefix = f"step.{i + 1}.{j + 1}."
+            row["steps"].append(
+                {
+                    "name": name,
+                    "drawing_ref": step.get("drawing_ref"),
+                    "surface": step.get("surface_id"),
+                    "method": step.get("method"),
+                    "hold": held(operation, step),
+                    "parameters": [k for k in metrics if k.startswith(prefix)],
+                    "mode_gap": step.get("mode_gap"),
+                    "rejected": step.get("rejected_inputs", {}),
+                }
+            )
+        setups.append(row)
+    return setups
 
 
 def diagnose(operation, draft):
@@ -44,6 +106,7 @@ def diagnose(operation, draft):
                 keys.setdefault(f"setup.{i + 1}.{field}")
     for key in targets:
         keys.setdefault(key)
+    recovered = local_recovery(operation, draft.get("stock", {}))
     metrics = {}
     causes = {}
     for key in keys:
@@ -53,6 +116,9 @@ def diagnose(operation, draft):
             "status": item.get("status", "incomplete"),
             "value": item.get("value") if not roots else None,
             "causes": roots,
+            "depends": item.get("depends", []),
+            "unit": item.get("unit"),
+            "origin": item.get("origin"),
         }
         for root in roots:
             node = graph.get(root, {})
@@ -67,12 +133,22 @@ def diagnose(operation, draft):
                 ),
                 "review": "Qwen" if root in targets else "технолог",
             }
+    for key in recovered.intersection(causes):
+        causes[key].update(
+            review="Python",
+            next="Перепроверить сохранённое предложение действий без вызова модели",
+            issues=operation["action_issues"],
+        )
     return {
+        "setups": scope_details(operation, metrics),
         "metrics": metrics,
         "causes": causes,
         "targets": sorted(targets),
         "hold": operation.get("hold"),
         "actions": operation.get("action_issues", []),
+        "unpriced": operation.get("unpriced_work", []),
+        "direct_issues": operation.get("direct_issues", []),
+        "stop": operation.get("parameter_stop"),
     }
 
 
