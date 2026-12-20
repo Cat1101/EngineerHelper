@@ -18,6 +18,7 @@ from .time_assumptions import (
     select_assumption,
 )
 from .time_coverage import CUTTING, input_steps, route_coverage
+from .time_holds import held
 from .turning_schedule import OPTIONS
 
 PURPOSE = {
@@ -149,15 +150,13 @@ def step_context(step, evidence):
 def gap_groups(operation, stock, evidence):
     calculation = operation.get("calculation", {})
     fields = calculation.get("fields", {})
-    if (
-        not fields.get("scenario")
-        or operation.get("hold")
-        or operation.get("approval")
-    ):
+    if not fields.get("scenario") or operation.get("approval"):
         return
     locked = set(operation.get("engineer_inputs", []))
     group = {}
     for (i, j), step, _ in input_steps(calculation):
+        if held(operation, step):
+            continue
         scope = f"step.{i + 1}.{j + 1}"
         missing = {
             key: unit
@@ -181,7 +180,8 @@ def gap_groups(operation, stock, evidence):
             yield group
             group = {}
     if (
-        "operation.service_rest_percent" not in locked
+        not operation.get("hold")
+        and "operation.service_rest_percent" not in locked
         and (group or calculation["summary"][0]["value"] is not None)
         and supplement_allowed(operation)
     ):

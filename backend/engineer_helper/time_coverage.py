@@ -11,6 +11,7 @@ from .thread_preparation import (
     surface_mode,
     verify_pair,
 )
+from .time_holds import dependency_holds, held
 
 CUTTING = {
     "turning",
@@ -115,6 +116,9 @@ def inspect_operation(operation, chains, modes, mode_gaps, evidence):
                     )
             continue
         modes.add(key)
+        if reason := held(operation, step):
+            mode_gaps[key] = str(reason)
+            reasons.append(f"{key} · {reason}")
         identity = step.get("surface_id")
         planned = work.get(position)
         if planned and surface_mode(operation["kind"], planned) == "facing":
@@ -413,6 +417,9 @@ def independent_rough_cut(entries, draft):
 
 
 def route_coverage(draft):
+    dependency_holds(
+        [op for op in draft["operations"] if op["kind"] in CUTTING]
+    )
     chains = {
         row["id"]: []
         for row in draft.get("surfaces", [])

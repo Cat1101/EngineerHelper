@@ -3,6 +3,7 @@
 from .machining_time import calculate_operation
 from .route_plan import positive
 from .time_coverage import CUTTING, input_steps
+from .time_holds import held
 
 
 def chain_inputs(operations, stock):
@@ -12,7 +13,7 @@ def chain_inputs(operations, stock):
         if operation["kind"] not in CUTTING:
             continue
         result = operation.get("calculation")
-        if not result or operation.get("hold"):
+        if not result:
             for identity in operation.get("surface_ids", []):
                 touched.add(identity)
                 previous.pop(identity, None)
@@ -20,6 +21,11 @@ def chain_inputs(operations, stock):
         fields = result["fields"]
         changed = False
         for _, step, _ in input_steps(result):
+            if held(operation, step):
+                for zone in step.get("zones") or [step]:
+                    touched.add(zone.get("surface_id"))
+                    previous.pop(zone.get("surface_id"), None)
+                continue
             if zones := step.get("zones"):
                 for zone in zones:
                     identity = zone["surface_id"]

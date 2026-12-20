@@ -4,6 +4,7 @@ from collections import defaultdict
 
 from .parameters import permitted, status_of
 from .time_coverage import CUTTING, input_steps
+from .time_holds import held
 
 
 def measured_steps(draft):
@@ -24,7 +25,7 @@ def measured_steps(draft):
             prefix = f"step.{i + 1}.{j + 1}."
             for zone in step.get("zones") or [step]:
                 planned[zone.get("drawing_ref")].add(key)
-            if operation.get("hold") or step.get("issues"):
+            if held(operation, step) or step.get("issues"):
                 continue
             observed[key] = {
                 name: graph.get(prefix + name, {"status": "incomplete"})

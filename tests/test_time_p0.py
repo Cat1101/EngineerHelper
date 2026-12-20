@@ -142,3 +142,25 @@ class ThreadTests(unittest.TestCase):
         self.assertEqual(
             read_step(operation, request, raw)["thread_stage"], "external_cut"
         )
+
+
+class HoldTests(unittest.TestCase):
+    def test_scoped_and_dependent_holds(self):
+        from engineer_helper.time_holds import dependency_holds, held
+
+        a = {"surface_id": "A", "drawing_ref": "a"}
+        b = {"surface_id": "B", "drawing_ref": "b"}
+        first = {
+            "number": "010",
+            "work": [[a, b]],
+            "hold": "Зажим",
+            "hold_scope": {"reason": "Зажим", "surfaces": ["A"]},
+        }
+        second = {"number": "020", "work": [[a, b]]}
+        dependency_holds([first, second])
+        for operation in [first, second]:
+            self.assertTrue(held(operation, a))
+            self.assertFalse(held(operation, b))
+            self.assertTrue(held(operation, {"zones": [a, b]}))
+        first["hold"] = "Неизвестная проблема"
+        self.assertTrue(held(first, b))

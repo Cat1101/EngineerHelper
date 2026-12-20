@@ -5,6 +5,7 @@ from .parameters import derive, parameter, status_of
 from .route_plan import positive
 from .thread_preparation import checked_card
 from .time_coverage import CUTTING, input_steps
+from .time_holds import held
 from .turning_norms import PASSPORT, model_profile
 from .turning_schedule import CATALOG, SETTINGS, verified_passes
 
@@ -272,7 +273,15 @@ def step_graph(graph, operation, evidence):
             "мин/шт.",
             "То перехода",
             dependencies,
-            [*result["missing"], *step.get("issues", [])],
+            [
+                *result["missing"],
+                *step.get("issues", []),
+                *(
+                    [str(held(operation, step))]
+                    if held(operation, step)
+                    else []
+                ),
+            ],
         )
         steps.append(key)
     return steps

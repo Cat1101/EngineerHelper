@@ -34,6 +34,7 @@ from .time_actions import (
 )
 from .time_assumptions import TRAVEL, read_assumptions, resolve_modes
 from .time_coverage import CUTTING, final_interval
+from .time_holds import dependency_holds, held
 from .time_partition import review_partition
 from .time_supplements import chain_inputs
 from .transition_resources import apply_machine, tool_review
@@ -805,10 +806,10 @@ def previous_sizes(operations, initial=()):
                 operation.get("hold") or key[0] not in covered
             ):
                 sizes.pop(key)
-        if operation.get("hold"):
-            continue
         for setup in fields.get("setups", []):
             for step in setup["transitions"]:
+                if held(operation, step):
+                    continue
                 for zone in step.get("zones") or [step]:
                     identity = zone.get("surface_id")
                     ref = zone.get("drawing_ref")
@@ -903,6 +904,7 @@ def estimate_route(
     maximum=0,
     findings=None,
 ):
+    dependency_holds([op for op in operations if op["kind"] in CUTTING])
     by_number, requests = route_requests(operations, surfaces, evidence, stock)
     common = {
         "stage": "estimate",

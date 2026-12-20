@@ -220,11 +220,17 @@ def plan_work(plan, operations, surfaces, evidence, variant):
                 selected = known_ids(row.get("surface_ids"), by_id, limit=100)
                 held = known_ids(row.get("clamped_ids"), by_id, limit=100)
                 overlap = sorted(set(held).intersection(selected))
-                if overlap:
+                if overlap and not operation.get("hold"):
                     operation["hold"] = (
                         "Одновременный зажим и обработка · "
                         + ", ".join(overlap)
                     )
+                    operation["hold_scope"] = {
+                        "reason": operation["hold"],
+                        "surfaces": overlap,
+                    }
+                elif overlap:
+                    operation.pop("hold_scope", None)
                 group = [
                     item for item in items if item["surface_id"] in selected
                 ]

@@ -41,6 +41,7 @@ from .surfaces import (
 from .thread_labels import normalize_thread_text, thread_callout
 from .time_coverage import CUTTING, input_steps
 from .time_explanation import explain_results
+from .time_holds import diameter_scope
 from .turning_scope import review_turning_plan
 from .vision import encode_image
 
@@ -487,6 +488,9 @@ def validate_variant_plan(
                 operation["hold"] = (
                     f"Подтвердите назначение {labels}. Диаметр на виде может "
                     "относиться к окружности расположения или наружной поверхности."
+                )
+                diameter_scope(
+                    operation, evidence or {}, unresolved, DIAMETER_LABEL
                 )
                 operation["searches"] = [
                     search

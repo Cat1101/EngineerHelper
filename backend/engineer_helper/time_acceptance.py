@@ -13,6 +13,7 @@ from .route_totals import summarize
 from .thread_labels import normalize_thread_text
 from .thread_preparation import method_for
 from .time_coverage import CUTTING, input_steps
+from .time_holds import held
 
 
 def read(path):
@@ -65,7 +66,7 @@ def transition_bindings(operations, ref, applicable, expected):
                         {
                             "key": f"{op['number']}/{i}/{j}",
                             "count": count,
-                            "hold": op.get("hold"),
+                            "hold": held(op, step),
                             "count_matches": count == expected,
                         }
                     )
