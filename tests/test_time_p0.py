@@ -465,3 +465,27 @@ class InvalidJsonTests(unittest.TestCase):
         )
         self.assertTrue(budget.unknown)
         self.assertEqual(budget.calls, 1)
+
+
+class PayloadTests(unittest.TestCase):
+    def test_only_unique_final_object_for_current_task(self):
+        import json
+
+        from engineer_helper.process_draft import time_payload
+
+        task = {"stage": "actions", "operations": {"070": {}}}
+        payload = '{"070":{"finish":{"seconds":20}}}'
+        self.assertEqual(
+            time_payload(task, "Пояснение. " + payload), json.loads(payload)
+        )
+        for text in (
+            "Два " + payload + payload,
+            "Пример " + payload + " текст",
+            "Ошибка " + payload[:-1],
+            'Ответ {"030":{}}',
+            '{"070":' + payload,
+        ):
+            with self.assertRaises(json.JSONDecodeError):
+                time_payload(task, text)
+        with self.assertRaises(json.JSONDecodeError):
+            time_payload({"stage": "plan"}, "Пояснение. " + payload)

@@ -865,6 +865,46 @@ def stage_instructions(stage):
     return header + "## Этап " + stage + section
 
 
+def time_payload(task, text):
+    """Accept an unambiguous final JSON object, never repair its contents."""
+    try:
+        return parse_response(text)
+    except json.JSONDecodeError:
+        stage = task.get("stage")
+        if stage in {"actions", "direct_work", "repair_direct"}:
+            expected = set(task.get("operations", {}))
+        elif stage == "knowledge":
+            expected = {"calls"}
+        elif stage == "fill_missing_parameters":
+            expected = {"tool", "values"}
+        else:
+            raise
+        content = text.strip()
+        if (
+            not content.endswith("}")
+            or content.startswith(("{", "[", "```"))
+            or len(content) > 100000
+            or content.count("{") > 250
+        ):
+            raise
+        decoder = json.JSONDecoder()
+        start = 0
+        matches = []
+        for match in re.finditer(r"\{", content):
+            if match.start() < start:
+                continue
+            try:
+                value, end = decoder.raw_decode(content, match.start())
+            except json.JSONDecodeError:
+                continue
+            start = end
+            if expected and set(value) == expected:
+                matches.append((value, end))
+        if len(matches) != 1 or matches[0][1] != len(content):
+            raise
+        return matches[0][0]
+
+
 def model_json(client, task, *, images=(), max_tokens):
     if task.get("stage") == "direct_work" and task.get("repair"):
         task = {**task, "stage": "repair_direct"}
@@ -907,7 +947,7 @@ def model_json(client, task, *, images=(), max_tokens):
             "Сохрани все привязки, используй короткие формулировки."
         )
         reply = request(instructions, 16384)
-    return parse_response(reply.get("content") or "")
+    return time_payload(task, reply.get("content") or "")
 
 
 def inspect_sheet(
